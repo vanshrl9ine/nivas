@@ -51,6 +51,14 @@ spring:
           max-active: 16
           max-idle: 8
           min-idle: 2
+          # Not optional. The default is -1, meaning a caller waits forever for
+          # a connection, and every path through Redis — including the rate
+          # limiter that runs on every /api/v1 request — then blocks with no
+          # timeout. Observed: once the pool was exhausted the whole API stopped
+          # answering while Redis itself sat idle and healthy, and the rate
+          # limiter's fail-open never fired because blocking is not an exception.
+          # A bounded wait turns that permanent outage into a brief degradation.
+          max-wait: 2s
     elasticsearch:
       repositories:
         enabled: true

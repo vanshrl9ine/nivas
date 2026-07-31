@@ -57,6 +57,24 @@ public interface PropertyRepository extends JpaRepository<Property, UUID> {
     @Query(value = "UPDATE properties SET view_count = view_count + :delta WHERE id = :id", nativeQuery = true)
     int incrementViewCount(@Param("id") UUID id, @Param("delta") long delta);
 
+    /**
+     * Adds the same delta to today's row in the per-day series.
+     *
+     * <p>Upserted rather than inserted: the flusher runs every thirty seconds,
+     * so a listing viewed all afternoon accumulates into one row per day. The
+     * running total on {@code properties} cannot answer "how did this do last
+     * week", which is the only question a seller actually asks.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = """
+            INSERT INTO property_view_daily (property_id, day, views)
+            VALUES (:id, CAST(:day AS date), :delta)
+            ON CONFLICT (property_id, day) DO UPDATE
+                SET views = property_view_daily.views + EXCLUDED.views
+            """, nativeQuery = true)
+    int recordDailyViews(@Param("id") UUID id, @Param("day") java.time.LocalDate day,
+            @Param("delta") long delta);
+
     /** Drives the full-reindex job; ids only, so a large catalogue stays streamable. */
     @Query("SELECT p.id FROM Property p WHERE p.status = :status ORDER BY p.publishedAt DESC")
     Page<UUID> findIdsByStatus(@Param("status") PropertyStatus status, Pageable pageable);

@@ -1,5 +1,6 @@
 package com.nivas.placement;
 
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -36,6 +37,9 @@ public class PlacementService {
 
     private static final Logger log = LoggerFactory.getLogger(PlacementService.class);
 
+    /** Postgres SQLSTATE for an exclusion constraint — here, a double booking. */
+    private static final String EXCLUSION_VIOLATION = "23P01";
+
     private final PlacementRepository placementRepository;
     private final JdbcClient jdbcClient;
 
@@ -52,12 +56,12 @@ public class PlacementService {
      * booking, somebody else may take the last slot. The database settles that.
      */
     @Transactional(readOnly = true)
-    public Availability availability(Surface surface, String city, LocalDate from, LocalDate to) {
-        String cityKey = surface.cityKey(city);
+    public Availability availability(Surface surface, String scope, LocalDate from, LocalDate to) {
+        String scopeKey = surface.scopeKey(scope);
         int capacity = capacityOf(surface);
 
         Set<Short> taken = Set.copyOf(
-                placementRepository.takenSlots(surface.name(), cityKey, from, to));
+                placementRepository.takenSlots(surface.name(), scopeKey, from, to));
 
         List<Short> free = new ArrayList<>();
         for (short slot = 0; slot < capacity; slot++) {
@@ -65,7 +69,7 @@ public class PlacementService {
                 free.add(slot);
             }
         }
-        return new Availability(surface, cityKey, capacity, free);
+        return new Availability(surface, scopeKey, capacity, free);
     }
 
     /**
@@ -82,26 +86,26 @@ public class PlacementService {
      */
     @Transactional
     public List<Placement> book(SalesPackage salesPackage, UUID propertyId, UUID orderId,
-            String city, LocalDate from, LocalDate to) {
+            String scope, LocalDate from, LocalDate to) {
 
         List<Placement> booked = new ArrayList<>();
 
         for (Map.Entry<Surface, Short> entry : salesPackage.getSlotsPerSurface().entrySet()) {
             Surface surface = entry.getKey();
             int wanted = entry.getValue();
-            String cityKey = surface.cityKey(city);
+            String scopeKey = surface.scopeKey(scope);
 
-            Availability availability = availability(surface, city, from, to);
+            Availability availability = availability(surface, scope, from, to);
             if (availability.freeSlots().size() < wanted) {
                 throw new ConflictException(
                         "Only %d of %d slots are free on %s%s between %s and %s."
                                 .formatted(availability.freeSlots().size(), wanted, surface,
-                                        cityKey.isEmpty() ? "" : " in " + cityKey, from, to));
+                                        scopeKey.isEmpty() ? "" : " in " + scopeKey, from, to));
             }
 
             for (int i = 0; i < wanted; i++) {
                 short slot = availability.freeSlots().get(i);
-                booked.add(insert(propertyId, orderId, salesPackage.getId(), surface, cityKey, slot, from, to));
+                booked.add(insert(propertyId, orderId, salesPackage.getId(), surface, scopeKey, slot, from, to));
             }
         }
 
@@ -117,19 +121,19 @@ public class PlacementService {
      * insert is clearer here than fighting the mapping.
      */
     private Placement insert(UUID propertyId, UUID orderId, UUID packageId, Surface surface,
-            String cityKey, short slot, LocalDate from, LocalDate to) {
+            String scopeKey, short slot, LocalDate from, LocalDate to) {
         try {
             UUID id = jdbcClient.sql("""
                     INSERT INTO placements
-                        (property_id, order_id, package_id, surface, city, slot_index, starts_on, ends_on)
-                    VALUES (:propertyId, :orderId, :packageId, :surface, :city, :slot, :startsOn, :endsOn)
+                        (property_id, order_id, package_id, surface, scope_key, slot_index, starts_on, ends_on)
+                    VALUES (:propertyId, :orderId, :packageId, :surface, :scopeKey, :slot, :startsOn, :endsOn)
                     RETURNING id
                     """)
                     .param("propertyId", propertyId)
                     .param("orderId", orderId)
                     .param("packageId", packageId)
                     .param("surface", surface.name())
-                    .param("city", cityKey)
+                    .param("scopeKey", scopeKey)
                     .param("slot", slot)
                     .param("startsOn", from)
                     .param("endsOn", to)
@@ -139,39 +143,57 @@ public class PlacementService {
             return placementRepository.findById(id).orElseThrow();
 
         } catch (DataIntegrityViolationException ex) {
-            // The exclusion constraint fired, which means somebody bought this
-            // slot between the availability check and now. That is the race the
-            // constraint exists for, and it is the correct outcome.
+            /*
+             * Only the exclusion constraint means "somebody else got there
+             * first". Anything else — a foreign key to an order that does not
+             * exist, a not-null violation — is a bug in the caller, and dressing
+             * it up as a booking race hides it behind a message that sounds
+             * routine. That is not hypothetical: an invalid order id reported
+             * itself as a lost slot and sent the search for the cause in exactly
+             * the wrong direction.
+             */
+            if (!isDoubleBooking(ex)) {
+                throw ex;
+            }
             throw new ConflictException(
                     "That slot was taken while you were checking out. Please pick another period.");
         }
     }
 
+    private static boolean isDoubleBooking(Throwable ex) {
+        for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException sql && EXCLUSION_VIOLATION.equals(sql.getSQLState())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Everything live on a surface today, best position first. */
     @Transactional(readOnly = true)
-    public List<Placement> live(Surface surface, String city, LocalDate onDay) {
-        return placementRepository.liveOn(surface.name(), surface.cityKey(city), onDay);
+    public List<Placement> live(Surface surface, String scope, LocalDate onDay) {
+        return placementRepository.liveOn(surface.name(), surface.scopeKey(scope), onDay);
     }
 
     /** Listing ids currently holding a slot on a surface, in slot order. */
     @Transactional(readOnly = true)
-    public List<UUID> livePropertyIds(Surface surface, String city, LocalDate onDay) {
-        return live(surface, city, onDay).stream()
+    public List<UUID> livePropertyIds(Surface surface, String scope, LocalDate onDay) {
+        return live(surface, scope, onDay).stream()
                 .map(Placement::getPropertyId)
                 .distinct()
                 .toList();
     }
 
     /**
-     * Whether a city's home page is under an exclusive takeover.
+     * Whether a scope's home page is under an exclusive takeover.
      *
      * <p>True when one listing holds every slot on the hero. Nothing sets a
      * "takeover" flag — this is derived from the inventory, which is the point
      * of modelling it as slots.
      */
     @Transactional(readOnly = true)
-    public boolean isTakenOver(String city, LocalDate onDay) {
-        List<Placement> hero = live(Surface.CITY_HOME_HERO, city, onDay);
+    public boolean isTakenOver(String scope, LocalDate onDay) {
+        List<Placement> hero = live(Surface.CITY_HOME_HERO, scope, onDay);
         return hero.size() >= capacityOf(Surface.CITY_HOME_HERO)
                 && hero.stream().map(Placement::getPropertyId).distinct().count() == 1;
     }
@@ -222,7 +244,7 @@ public class PlacementService {
         return result;
     }
 
-    public record Availability(Surface surface, String city, int capacity, List<Short> freeSlots) {
+    public record Availability(Surface surface, String scope, int capacity, List<Short> freeSlots) {
 
         public boolean soldOut() {
             return freeSlots.isEmpty();
@@ -234,12 +256,12 @@ public class PlacementService {
     }
 
     /** Convenience for the pricing page: what a package would cost in inventory terms. */
-    public Map<Surface, Availability> availabilityFor(SalesPackage salesPackage, String city,
+    public Map<Surface, Availability> availabilityFor(SalesPackage salesPackage, String scope,
             LocalDate from, LocalDate to) {
         return salesPackage.getSlotsPerSurface().keySet().stream()
                 .collect(Collectors.toMap(
                         surface -> surface,
-                        surface -> availability(surface, city, from, to),
+                        surface -> availability(surface, scope, from, to),
                         (a, b) -> a,
                         LinkedHashMap::new));
     }

@@ -133,16 +133,7 @@ public class SavedSearchService {
      * saved searches to evaluate.
      */
     static SearchRequest withWatermark(SearchRequest criteria, SavedSearch saved) {
-        return new SearchRequest(
-                criteria.q(), criteria.city(), criteria.localitySlugs(), criteria.listingType(),
-                criteria.propertyTypes(), criteria.minPrice(), criteria.maxPrice(), criteria.bedrooms(),
-                criteria.minAreaSqft(), criteria.maxAreaSqft(), criteria.furnishing(), criteria.amenities(),
-                criteria.verifiedOnly(),
-                saved.alertWatermark(),
-                criteria.lat(), criteria.lon(), criteria.radiusKm(),
-                criteria.topLeftLat(), criteria.topLeftLon(), criteria.bottomRightLat(),
-                criteria.bottomRightLon(),
-                criteria.sort(), 0, 1);
+        return criteria.refine(saved.alertWatermark(), criteria.sort(), 0, 1);
     }
 
     private String serialise(SearchRequest criteria) {

@@ -14,7 +14,10 @@ import org.springframework.data.redis.serializer.GenericJacksonJsonRedisSerializ
 
 import com.nivas.catalog.domain.Amenity;
 import com.nivas.catalog.domain.Furnishing;
+import com.nivas.catalog.domain.Facing;
 import com.nivas.catalog.domain.ListingType;
+import com.nivas.catalog.domain.PossessionStatus;
+import com.nivas.catalog.domain.TenantPreference;
 import com.nivas.catalog.domain.PropertyStatus;
 import com.nivas.catalog.domain.PropertyType;
 import com.nivas.catalog.dto.PropertyDtos.ImageResponse;
@@ -94,6 +97,9 @@ class CacheSerializerRoundTripTest {
                 "80 Feet Road", "Bengaluru", "Karnataka", "560095",
                 12.9352, 77.6245,
                 null,
+                PossessionStatus.READY_TO_MOVE,
+                TenantPreference.ANY,
+                Facing.EAST,
                 true,
                 1234L,
                 Set.of(Amenity.PARKING, Amenity.LIFT),

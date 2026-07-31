@@ -9,13 +9,16 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.nivas.catalog.domain.Amenity;
+import com.nivas.catalog.domain.Facing;
 import com.nivas.catalog.domain.Furnishing;
 import com.nivas.catalog.domain.ListingType;
 import com.nivas.catalog.domain.Locality;
 import com.nivas.catalog.domain.Property;
 import com.nivas.catalog.domain.PropertyImage;
 import com.nivas.catalog.domain.PropertyStatus;
+import com.nivas.catalog.domain.PossessionStatus;
 import com.nivas.catalog.domain.PropertyType;
+import com.nivas.catalog.domain.TenantPreference;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
@@ -69,6 +72,13 @@ public final class PropertyDtos {
             @Min(-180) @Max(180) Double longitude,
 
             @Size(max = 64) String reraId,
+
+            /** Defaults to READY_TO_MOVE when a seller does not say. */
+            PossessionStatus possessionStatus,
+            /** Rentals only — ignored on a sale listing. */
+            TenantPreference tenantPreference,
+            Facing facing,
+
             Set<Amenity> amenities,
             @Valid @Size(max = 30) List<ImagePayload> images) {
     }
@@ -149,6 +159,9 @@ public final class PropertyDtos {
             Double longitude,
 
             String reraId,
+            PossessionStatus possessionStatus,
+            TenantPreference tenantPreference,
+            Facing facing,
             boolean verified,
             long viewCount,
             Set<Amenity> amenities,
@@ -203,6 +216,9 @@ public final class PropertyDtos {
                     property.getLatitude(),
                     property.getLongitude(),
                     property.getReraId(),
+                    property.getPossessionStatus(),
+                    property.getTenantPreference(),
+                    property.getFacing(),
                     property.isVerified(),
                     property.getViewCount(),
                     Set.copyOf(property.getAmenities()),

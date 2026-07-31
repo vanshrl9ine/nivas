@@ -129,4 +129,29 @@ class ApplicationConfigBindingTest {
                         .as("this is the exact shape of the bug this test exists to catch")
                         .isInstanceOf(BindException.class));
     }
+
+    @Test
+    @DisplayName("the Redis pool waits for a bounded time, never forever")
+    void redisPoolDoesNotBlockIndefinitely() {
+        runner.run(context -> {
+            Duration maxWait = Binder.get(context.getEnvironment())
+                    .bind("spring.data.redis.lettuce.pool.max-wait", Bindable.of(Duration.class))
+                    .orElse(Duration.ofMillis(-1));
+
+            /*
+             * Spring's default is -1: wait forever. Redis sits behind the rate
+             * limiter, which runs on every /api/v1 request, so an unbounded wait
+             * means an exhausted pool takes the whole API down — and keeps it
+             * down, because the limiter's fail-open triggers on an exception and
+             * blocking never throws one.
+             *
+             * Observed on the running stack: every route hung indefinitely while
+             * Redis itself sat idle and healthy.
+             */
+            assertThat(maxWait)
+                    .as("an unbounded wait turns a brief pool shortage into a permanent outage")
+                    .isPositive()
+                    .isLessThanOrEqualTo(Duration.ofSeconds(5));
+        });
+    }
 }

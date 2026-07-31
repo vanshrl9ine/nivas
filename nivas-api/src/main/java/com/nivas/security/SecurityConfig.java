@@ -68,6 +68,21 @@ public class SecurityConfig {
                         // Anonymous enquiries are allowed; the endpoint is rate limited instead.
                         .requestMatchers(HttpMethod.POST, "/api/v1/properties/*/leads").permitAll()
                         /*
+                         * Describing what you want is search, and search is
+                         * public. It is a POST only because the message belongs
+                         * in a body rather than a query string, so it does not
+                         * pick up the GET allowlist above. Rate limited on the
+                         * same bucket as /search.
+                         */
+                        .requestMatchers(HttpMethod.POST, "/api/v1/assistant/search").permitAll()
+                        // Reading a locality page, comparing listings and seeing
+                        // what you just looked at are all browsing, not account
+                        // actions. Writing a review is not — that needs a person.
+                        .requestMatchers(HttpMethod.GET, "/api/v1/localities/*/overview").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/compare").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/me/recently-viewed").permitAll()
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/assistant/conversation").permitAll()
+                        /*
                          * The payment webhook cannot carry a bearer token — the
                          * gateway has no session. It authenticates by HMAC
                          * signature over the raw body instead, which is verified

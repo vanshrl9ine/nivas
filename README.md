@@ -4,7 +4,9 @@ A property search platform, built backend-first.
 
 Postgres is the system of record. Elasticsearch serves search and is kept in step
 through a **transactional outbox**, so it can always be rebuilt from the database.
-Redis handles caching, distributed rate limiting and view counting.
+Redis handles caching, distributed rate limiting and view counting. Paid
+promotion is modelled as slot inventory that Postgres itself refuses to
+double-book.
 
 ```mermaid
 flowchart LR
@@ -28,6 +30,10 @@ flowchart LR
 
 Sequence diagrams for the write and read paths are in
 [`docs/architecture.md`](docs/architecture.md).
+
+**New here?** [`docs/system-design.md`](docs/system-design.md) explains the whole
+system from first principles — every decision stated as the problem, the obvious
+solution, why it breaks, and what this one costs.
 
 ## Why it is built this way
 
@@ -61,6 +67,82 @@ request verbatim as `jsonb`, so replaying it runs the exact query the user built
 Each carries a watermark — the instant it last notified — and the next run asks
 only for listings published after it. Without that, every tick re-sends the same
 listings, which is how a product gets marked as spam.
+
+**A position on a page is inventory, not a flag.** See below.
+
+## Making money from it
+
+Every seller gets one free listing. Packs raise that limit; promotions buy
+position for a period. The interesting part is not the pricing — it is that
+**paid position is modelled as finite inventory**, so the guarantees a seller
+bought are enforced by the database rather than by rules the render path has to
+remember.
+
+```mermaid
+flowchart LR
+    SELLER["Seller"] -->|"POST /checkout"| ORD["Order<br/><i>PENDING</i>"]
+    ORD -->|"hosted checkout<br/><b>no card data reaches us</b>"| GW["Payment gateway"]
+    GW -->|"signed webhook"| HOOK["Webhook<br/><i>HMAC + replay check</i>"]
+    HOOK -->|"verified once"| FUL["Fulfil"]
+    FUL -->|"LISTING pack"| SUB["Subscription<br/><i>raises the quota</i>"]
+    FUL -->|"BOOST / MAXIMIZER"| SLOT["Placements<br/><i>slots, per city, per period</i>"]
+    SLOT -->|"EXCLUDE USING gist"| PGX[("Postgres<br/><b>cannot double-book</b>")]
+    SLOT --> HOME["City home page<br/><i>takeover is derived</i>"]
+
+    classDef guard fill:#fce8e6,stroke:#d93025,color:#1a1a1a
+    class HOOK,PGX guard
+```
+
+**One listing free, and the gate is on publish.** The quota counts what is *live*,
+not what was ever created, so archiving frees a slot. Publishing past the limit
+returns a 409 whose message says what to do about it.
+
+**An Audience Maximizer is not a special case.** It buys *every* slot on a city's
+home page. Exclusivity therefore needs no code — once the slots are gone there is
+nothing left to sell — and the takeover the page renders is derived from whether
+one listing holds them all, not stored as a flag that could disagree.
+
+**The database refuses to sell the same slot twice.** A GIST exclusion constraint
+over `(surface, city, slot_index)` with an overlapping `daterange` makes a double
+booking unrepresentable. The application checks availability first so a buyer is
+told "sold out" before paying, but that check is advisory: it and the insert are
+not atomic, and only the constraint settles a race. See
+[ADR 0006](docs/adr/0006-placement-slots.md).
+
+**Nothing is granted until a signed webhook says so.** The client is never
+believed. Every event is recorded — including ones whose signature failed, because
+those are the ones worth inspecting — and a unique `(gateway, event_id)` makes a
+replay inert. The default gateway is a mock that signs with real HMAC-SHA256, so
+the whole flow runs locally with no account, no keys and no possibility of a real
+charge. See [ADR 0007](docs/adr/0007-payments-and-webhooks.md).
+
+**Paid placement is labelled as paid.** Sections carry `PROMOTED` or `ORGANIC`
+from the API rather than leaving the client to infer it, so the distinction cannot
+be quietly dropped in a template.
+
+## What the seller sees
+
+`/api/v1/analytics/overview` answers the question a seller actually has, which is
+not "how many views" but "is that good, and which listing is the problem".
+
+- Every figure carries the previous equivalent period. "412 views" means nothing;
+  "412, up from 300" is actionable.
+- **Enquiries per 100 views** is the number that measures a listing. It is `null`
+  rather than `0` when nobody has looked yet — zero would read as a verdict on a
+  listing that has not had its chance.
+- A **needs attention** table: live listings people are seeing and nobody is
+  enquiring about. Usually the price or the photos.
+- The daily series is **gap-filled with zeroes**, because a chart that
+  interpolates between two distant points draws steady traffic on days that had
+  none.
+- **Price against the market** — quartiles over comparable live listings from
+  Elasticsearch, same city, listing type and bedroom count. Percentiles rather
+  than a mean: property prices are heavily right-skewed and an average is dragged
+  around by a handful of penthouses. Below three comparables it says so instead of
+  describing the sample.
+
+Views and enquiry counts are commercially sensitive, so ownership is checked in
+the service rather than trusted from a path parameter.
 
 ## Running it
 
@@ -123,6 +205,22 @@ which is what keeps `dynamic: strict` from turning a rename into a runtime failu
 Integration tests use Testcontainers and exercise the real seams: the full
 write → outbox → Kafka → index → search pipeline, refresh-token rotation, and the
 Lua rate limiter under genuine concurrency.
+
+The billing and placement suites go after the parts where being wrong costs money:
+the free-plan quota gate, a signed webhook fulfilling an order exactly once, a
+replayed webhook doing nothing, a forged signature granting nothing, and a booking
+against an order that does not exist failing *as itself* rather than being
+misreported as a lost slot. The double-booking test deliberately bypasses the
+availability check and writes straight to the table — the guarantee lives in the
+exclusion constraint, and a test that went through the friendly path would only
+prove the friendly path is friendly.
+
+```bash
+python3 scripts/demo-billing.py    # 24 checks against a running stack
+```
+
+That script walks the whole monetisation story end to end — quota, upgrade,
+takeover, sold-out inventory, webhook replay and forgery — against a live server.
 
 They **skip** rather than fail when no Docker daemon is reachable, so `./mvnw test`
 still works anywhere. That convenience has a sharp edge: a skipped suite still
@@ -201,6 +299,17 @@ system working, so those are excluded from the failure rate.
 | `GET` | `/api/v1/leads` | The owner's enquiry inbox |
 | `GET` | `/api/v1/saved-searches` | Stored filters, each with a new-match count |
 | `POST` | `/api/v1/saved-searches` | Saves criteria; optional alerting |
+| `GET` | `/api/v1/search/suggest` | Type-ahead from the completion suggester |
+| `GET` | `/api/v1/search/trending` | Today's most-viewed, from a Redis sorted set |
+| `GET` | `/api/v1/properties/{id}/similar` | More-like-this, narrowed by price and distance |
+| `GET` | `/api/v1/home` | The all-India home page, composed server-side |
+| `GET` | `/api/v1/home/{city}` | A city's page; collapses to a takeover when one is sold |
+| `GET` | `/api/v1/packages` | Catalogue; with `?city=` it reports real free slots |
+| `POST` | `/api/v1/checkout` | Creates an order on the gateway. Grants nothing yet |
+| `POST` | `/api/v1/payments/webhook` | Public, signature-verified, replay-proof |
+| `GET` | `/api/v1/me/entitlements` | Current plan, quota used and remaining |
+| `GET` | `/api/v1/analytics/overview` | Portfolio views, enquiries, conversion |
+| `GET` | `/api/v1/analytics/listings/{id}` | One listing, with its price against the market |
 | `POST` | `/api/v1/admin/index/rebuild` | Rebuilds the index from Postgres |
 
 A search combining most of it:
@@ -234,7 +343,10 @@ nivas/
 │       ├── indexing/   document projection and the Kafka consumer
 │       ├── outbox/     transactional outbox and relay
 │       ├── lead/       enquiries
-│       ├── analytics/  Redis view counters
+│       ├── billing/    packages, quotas, orders, the gateway port
+│       ├── placement/  slot inventory and booking
+│       ├── home/       server-composed city and national home pages
+│       ├── analytics/  Redis view counters, seller dashboards
 │       └── common/     errors, pagination, rate limiting
 ├── infra/              docker-compose, Prometheus, Grafana
 ├── docs/adr/           the decisions, and what they cost
@@ -256,3 +368,5 @@ Each of these is written up in [`docs/adr/`](docs/adr/), including what it costs
 3. [Stateless access tokens, stateful refresh tokens](docs/adr/0003-jwt-and-refresh-tokens.md)
 4. [Redis for caching, rate limiting and counters](docs/adr/0004-redis-usage.md)
 5. [Search relevance and the index mapping](docs/adr/0005-search-relevance.md)
+6. [Promotion is slot inventory, enforced by an exclusion constraint](docs/adr/0006-placement-slots.md)
+7. [Payments: a gateway port, and the webhook as the only source of truth](docs/adr/0007-payments-and-webhooks.md)

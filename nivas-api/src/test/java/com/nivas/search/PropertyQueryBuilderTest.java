@@ -127,6 +127,63 @@ class PropertyQueryBuilderTest {
         }
 
         @Test
+        @DisplayName("the newer filters are unscored too")
+        void newFiltersStayUnscored() {
+            SearchRequest req = request()
+                    .q("koramangala")
+                    .minBathrooms(2)
+                    .maxAgeYears(5)
+                    .maxPricePerSqft("8000")
+                    .minImageCount(3)
+                    .newInLastDays(7)
+                    .build();
+
+            JsonNode bool = boolNode(toJson(builder.build(req)));
+
+            // The same rule the older filters follow. Easy to break by adding a
+            // clause to the wrong builder, and invisible unless something asserts it.
+            assertThat(bool.path("must").toString())
+                    .doesNotContain("bathrooms")
+                    .doesNotContain("ageYears")
+                    .doesNotContain("pricePerSqft")
+                    .doesNotContain("imageCount");
+
+            String filter = bool.path("filter").toString();
+            assertThat(filter)
+                    .contains("bathrooms").contains("ageYears")
+                    .contains("pricePerSqft").contains("imageCount");
+            assertThat(filter)
+                    .as("relative date maths belongs to Elasticsearch, not to a value baked in at build time")
+                    .contains("now-7d/d");
+        }
+
+        @Test
+        @DisplayName("not-top-floor reads a precomputed field rather than running a script")
+        void notTopFloorAvoidsScriptQueries() {
+            String json = toJson(builder.build(request().notTopFloor().notGroundFloor().build()))
+                    .toString();
+
+            assertThat(json).contains("topFloor");
+            // A script query cannot live in the node query cache, which is the
+            // whole reason filters are kept out of the scoring clause.
+            assertThat(json)
+                    .as("no per-document scripting on a filter path")
+                    .doesNotContain("\"script\"");
+        }
+
+        @Test
+        @DisplayName("availability accepts listings that never stated a date")
+        void availableByKeepsUndatedListings() {
+            String json = toJson(builder.build(
+                    request().availableBy(java.time.LocalDate.of(2026, 9, 1)).build())).toString();
+
+            assertThat(json).contains("availableFrom");
+            // Sellers routinely leave the field empty to mean "available now".
+            // Treating that as "unknown, therefore exclude" would hide good listings.
+            assertThat(json).contains("exists");
+        }
+
+        @Test
         @DisplayName("boosts are multiplicative and capped")
         void boostsAreMultiplicativeAndCapped() {
             String json = toJson(builder.build(request().q("villa").build()))

@@ -89,6 +89,30 @@ public class PropertyDocument {
     private String listingType;
 
     @Field(type = FieldType.Keyword)
+    private String possessionStatus;
+
+    /** Rentals only; null on a sale listing. */
+    @Field(type = FieldType.Keyword)
+    private String tenantPreference;
+
+    @Field(type = FieldType.Keyword)
+    private String facing;
+
+    /** Whether the listing carries a RERA registration number. */
+    @Field(type = FieldType.Boolean)
+    private Boolean reraApproved;
+
+    /**
+     * How far below its recent peak this listing is priced, as a percentage.
+     *
+     * <p>Computed at index time from the price-change log. Zero when the price
+     * has not come down. Precomputed rather than joined at query time because
+     * search must not touch Postgres.
+     */
+    @Field(type = FieldType.Scaled_Float, scalingFactor = 10)
+    private BigDecimal priceDropPercent;
+
+    @Field(type = FieldType.Keyword)
     private String propertyType;
 
     @Field(type = FieldType.Keyword)
@@ -114,6 +138,17 @@ public class PropertyDocument {
 
     @Field(type = FieldType.Short)
     private Short totalFloors;
+
+    /**
+     * Precomputed at index time rather than derived by a script at query time.
+     *
+     * <p>"Not the top floor" is a common hard filter, and a script query cannot
+     * be cached in the node query cache — which is the entire reason filters are
+     * kept out of the scoring clause. Null when either floor field is missing,
+     * so a listing that cannot be judged is excluded rather than guessed at.
+     */
+    @Field(type = FieldType.Boolean)
+    private Boolean topFloor;
 
     @Field(type = FieldType.Short)
     private Short ageYears;
@@ -310,6 +345,14 @@ public class PropertyDocument {
         this.totalFloors = totalFloors;
     }
 
+    public Boolean getTopFloor() {
+        return topFloor;
+    }
+
+    public void setTopFloor(Boolean topFloor) {
+        this.topFloor = topFloor;
+    }
+
     public Short getAgeYears() {
         return ageYears;
     }
@@ -493,4 +536,45 @@ public class PropertyDocument {
     public void setSuggest(Completion suggest) {
         this.suggest = suggest;
     }
+
+    public String getPossessionStatus() {
+        return possessionStatus;
+    }
+
+    public void setPossessionStatus(String possessionStatus) {
+        this.possessionStatus = possessionStatus;
+    }
+
+    public String getTenantPreference() {
+        return tenantPreference;
+    }
+
+    public void setTenantPreference(String tenantPreference) {
+        this.tenantPreference = tenantPreference;
+    }
+
+    public String getFacing() {
+        return facing;
+    }
+
+    public void setFacing(String facing) {
+        this.facing = facing;
+    }
+
+    public Boolean getReraApproved() {
+        return reraApproved;
+    }
+
+    public void setReraApproved(Boolean reraApproved) {
+        this.reraApproved = reraApproved;
+    }
+
+    public BigDecimal getPriceDropPercent() {
+        return priceDropPercent;
+    }
+
+    public void setPriceDropPercent(BigDecimal priceDropPercent) {
+        this.priceDropPercent = priceDropPercent;
+    }
+
 }

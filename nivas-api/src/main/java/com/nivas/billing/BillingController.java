@@ -62,15 +62,27 @@ public class BillingController {
      */
     @GetMapping("/packages")
     @Operation(summary = "Everything available to buy, with live slot availability")
-    public List<PackageResponse> packages(@RequestParam(required = false) String city) {
+    public List<PackageResponse> packages(
+            /*
+             * What the inventory is partitioned by: a city for city surfaces, a
+             * locality slug for locality ones. Named `city` until locality
+             * inventory existed, and that name is still accepted so existing
+             * clients keep working — but it is no longer accurate, and new
+             * callers should send `scope`.
+             */
+            @RequestParam(required = false) String scope,
+            @Deprecated @RequestParam(required = false) String city) {
+
+        String effectiveScope = scope != null && !scope.isBlank() ? scope : city;
         LocalDate from = LocalDate.now();
 
         return billingService.catalogue().stream()
-                .map(salesPackage -> PackageResponse.from(salesPackage, freeSlots(salesPackage, city, from)))
+                .map(salesPackage -> PackageResponse.from(salesPackage,
+                        freeSlots(salesPackage, effectiveScope, from)))
                 .toList();
     }
 
-    private Map<String, Integer> freeSlots(SalesPackage salesPackage, String city, LocalDate from) {
+    private Map<String, Integer> freeSlots(SalesPackage salesPackage, String scope, LocalDate from) {
         if (salesPackage.getSlotsPerSurface().isEmpty()) {
             return null;
         }
@@ -78,11 +90,11 @@ public class BillingController {
 
         Map<String, Integer> free = new LinkedHashMap<>();
         salesPackage.getSlotsPerSurface().keySet().forEach(surface -> {
-            // A city-scoped surface with no city given has no meaningful answer.
-            if (surface.isCityScoped() && (city == null || city.isBlank())) {
+            // A scoped surface with no scope given has no meaningful answer.
+            if (surface.isScoped() && (scope == null || scope.isBlank())) {
                 return;
             }
-            free.put(surface.name(), placementService.availability(surface, city, from, to).freeCount());
+            free.put(surface.name(), placementService.availability(surface, scope, from, to).freeCount());
         });
         return free;
     }

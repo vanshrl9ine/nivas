@@ -121,6 +121,27 @@ public class Property extends AuditableEntity {
     @Column(name = "available_from")
     private LocalDate availableFrom;
 
+    /**
+     * When a buyer can take possession.
+     *
+     * <p>Not nullable, unlike the two below: a listing that cannot say whether
+     * it is ready to move into would drop out of the possession filter
+     * entirely, and every pre-existing row genuinely is ready.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "possession_status", nullable = false, length = 24)
+    private PossessionStatus possessionStatus = PossessionStatus.READY_TO_MOVE;
+
+    /** Rentals only — a sale listing has no tenant. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "tenant_preference", length = 16)
+    private TenantPreference tenantPreference;
+
+    /** Nullable: many sellers do not know, and a guess is worse than a gap. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "facing", length = 16)
+    private Facing facing;
+
     @Column(name = "address_line")
     private String addressLine;
 
@@ -274,13 +295,51 @@ public class Property extends AuditableEntity {
         this.listingType = listingType;
     }
 
-    public void updatePricing(BigDecimal price, BigDecimal maintenanceMonthly, BigDecimal securityDeposit,
-            boolean priceNegotiable) {
-        this.searchRelevantVersion |= this.price == null || this.price.compareTo(price) != 0;
+    /**
+     * @return the price this listing carried before the call, or empty when it
+     *         did not change. The caller writes the history row; keeping that
+     *         out of here stops the aggregate from needing a repository.
+     */
+    public java.util.Optional<BigDecimal> updatePricing(BigDecimal price, BigDecimal maintenanceMonthly,
+            BigDecimal securityDeposit, boolean priceNegotiable) {
+        boolean changed = this.price == null || this.price.compareTo(price) != 0;
+        BigDecimal previous = this.price;
+        this.searchRelevantVersion |= changed;
         this.price = price;
         this.maintenanceMonthly = maintenanceMonthly;
         this.securityDeposit = securityDeposit;
         this.priceNegotiable = priceNegotiable;
+        return changed ? java.util.Optional.ofNullable(previous) : java.util.Optional.empty();
+    }
+
+    /** Listing attributes buyers filter on but sellers often leave blank. */
+    public void updateAttributes(PossessionStatus possessionStatus, TenantPreference tenantPreference,
+            Facing facing) {
+        this.searchRelevantVersion |= this.possessionStatus != possessionStatus
+                || this.tenantPreference != tenantPreference
+                || this.facing != facing;
+        this.possessionStatus = possessionStatus == null ? PossessionStatus.READY_TO_MOVE : possessionStatus;
+        // Only rentals have a tenant, so a preference on a sale listing is
+        // dropped rather than stored to confuse a filter later.
+        this.tenantPreference = this.listingType == ListingType.RENT ? tenantPreference : null;
+        this.facing = facing;
+    }
+
+    public PossessionStatus getPossessionStatus() {
+        return possessionStatus;
+    }
+
+    public TenantPreference getTenantPreference() {
+        return tenantPreference;
+    }
+
+    public Facing getFacing() {
+        return facing;
+    }
+
+    /** RERA registration is the closest thing to a regulator-backed credential. */
+    public boolean isReraApproved() {
+        return reraId != null && !reraId.isBlank();
     }
 
     public void updateLayout(Short bedrooms, Short bathrooms, Short balconies, Furnishing furnishing,

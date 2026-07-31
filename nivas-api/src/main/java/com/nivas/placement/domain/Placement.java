@@ -19,7 +19,7 @@ import jakarta.persistence.Table;
  *
  * <p>A booking that spans several slots is several rows. That is what lets an
  * audience maximizer be expressed as ordinary inventory: it books every slot on
- * the city home surfaces, and the exclusion constraint then makes it exclusive
+ * the scopeKey home surfaces, and the exclusion constraint then makes it exclusive
  * without any code knowing the concept exists.
  *
  * <p>The period is stored as a Postgres {@code daterange} and mapped as two
@@ -49,9 +49,12 @@ public class Placement extends AuditableEntity {
     @Column(name = "surface", nullable = false, length = 32)
     private Surface surface;
 
-    /** Empty string for national surfaces — see {@link Surface#cityKey}. */
-    @Column(name = "city", nullable = false, length = 80)
-    private String city = "";
+    /**
+     * What this row's inventory is partitioned by: a scopeKey, a locality slug, or
+     * the empty string for national surfaces. See {@link Surface#scopeKey}.
+     */
+    @Column(name = "scope_key", nullable = false, length = 80)
+    private String scopeKey = "";
 
     @Column(name = "slot_index", nullable = false)
     private short slotIndex;
@@ -106,8 +109,8 @@ public class Placement extends AuditableEntity {
         return surface;
     }
 
-    public String getCity() {
-        return city;
+    public String getScopeKey() {
+        return scopeKey;
     }
 
     public short getSlotIndex() {

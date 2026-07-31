@@ -50,7 +50,7 @@ public class SearchIndexInitializer {
 
         try {
             if (indexOps.exists()) {
-                log.debug("Search index '{}' already exists", PropertyDocument.INDEX_NAME);
+                applyNewMappingFields(indexOps);
                 return;
             }
 
@@ -66,6 +66,43 @@ public class SearchIndexInitializer {
             // mapping and search quality degrades invisibly.
             log.error("Could not create the search index '{}'. Search will not work correctly "
                     + "until this is resolved — fix Elasticsearch, then POST /api/v1/admin/index/rebuild.",
+                    PropertyDocument.INDEX_NAME, ex);
+        }
+    }
+
+    /**
+     * Pushes newly-added fields into an index that already exists.
+     *
+     * <p>Creating the index was never the whole job. When a field is added to
+     * {@link PropertyDocument} and the mapping JSON, an existing index knows
+     * nothing about it — and because the mapping is {@code dynamic: strict},
+     * Elasticsearch <em>rejects</em> any document carrying the unknown field.
+     * The indexer then fails, never acknowledges the offset, and retries
+     * forever: every listing edit stops reaching search, and the only symptom is
+     * a growing consumer lag.
+     *
+     * <p>Observed on a running stack after the possession/tenant/facing fields
+     * were added. The index had been created weeks earlier, so none of the six
+     * new fields existed and search was one publish away from wedging.
+     *
+     * <p>Elasticsearch allows <em>adding</em> fields to a live mapping, which is
+     * exactly this case. Changing an existing field's type still needs a
+     * reindex, and that is what {@code POST /api/v1/admin/index/rebuild} and the
+     * alias swap are for — this only closes the additive gap, which is the one
+     * that happens on nearly every release.
+     */
+    private void applyNewMappingFields(IndexOperations indexOps) {
+        try {
+            indexOps.putMapping();
+            log.info("Search index '{}' already existed; mapping brought up to date",
+                    PropertyDocument.INDEX_NAME);
+
+        } catch (RuntimeException ex) {
+            // A rejected update means the mapping changed in a way that is not
+            // additive — a field's type moved, say — and that genuinely needs a
+            // reindex behind an alias. Loud, because writes are about to fail.
+            log.error("Could not update the mapping for '{}'. A non-additive mapping change needs a "
+                    + "reindex: POST /api/v1/admin/index/rebuild against a new index, then swap the alias.",
                     PropertyDocument.INDEX_NAME, ex);
         }
     }

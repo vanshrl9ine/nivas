@@ -17,6 +17,7 @@ import com.nivas.auth.domain.Role;
 import com.nivas.auth.domain.User;
 import com.nivas.billing.BillingService;
 import com.nivas.catalog.domain.Locality;
+import com.nivas.catalog.domain.PropertyPriceChange;
 import com.nivas.catalog.domain.Property;
 import com.nivas.catalog.domain.PropertyImage;
 import com.nivas.catalog.domain.PropertyStatus;
@@ -49,13 +50,16 @@ public class PropertyService {
     private static final Logger log = LoggerFactory.getLogger(PropertyService.class);
 
     private final PropertyRepository propertyRepository;
+    private final PropertyPriceChangeRepository priceChanges;
     private final LocalityRepository localityRepository;
     private final UserRepository userRepository;
     private final OutboxRecorder outboxRecorder;
     private final BillingService billingService;
 
     public PropertyService(PropertyRepository propertyRepository, LocalityRepository localityRepository,
-            UserRepository userRepository, OutboxRecorder outboxRecorder, BillingService billingService) {
+            UserRepository userRepository, OutboxRecorder outboxRecorder, BillingService billingService,
+            PropertyPriceChangeRepository priceChanges) {
+        this.priceChanges = priceChanges;
         this.propertyRepository = propertyRepository;
         this.localityRepository = localityRepository;
         this.userRepository = userRepository;
@@ -217,8 +221,15 @@ public class PropertyService {
         property.updateBasics(request.title().trim(), request.description(),
                 request.propertyType(), request.listingType());
 
+        /*
+         * The price log is written here rather than inside the aggregate, so the
+         * aggregate stays free of repositories. Same transaction as the price
+         * change itself, so the two cannot disagree.
+         */
         property.updatePricing(request.price(), request.maintenanceMonthly(),
-                request.securityDeposit(), request.priceNegotiable());
+                        request.securityDeposit(), request.priceNegotiable())
+                .ifPresent(previous -> priceChanges.save(
+                        new PropertyPriceChange(property.getId(), previous, request.price())));
 
         property.updateLayout(request.bedrooms(), request.bathrooms(), request.balconies(),
                 request.furnishing(), request.carpetAreaSqft(), request.builtUpAreaSqft(),
@@ -233,6 +244,8 @@ public class PropertyService {
 
         property.setAvailableFrom(request.availableFrom());
         property.setReraId(request.reraId());
+        property.updateAttributes(request.possessionStatus(), request.tenantPreference(),
+                request.facing());
 
         Set<com.nivas.catalog.domain.Amenity> amenities = request.amenities() == null
                 ? EnumSet.noneOf(com.nivas.catalog.domain.Amenity.class)

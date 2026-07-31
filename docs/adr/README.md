@@ -14,3 +14,5 @@ usually a decision nobody actually made.
 | [0003](0003-jwt-and-refresh-tokens.md) | Stateless access tokens, stateful refresh tokens |
 | [0004](0004-redis-usage.md) | Redis for caching, rate limiting and view counting |
 | [0005](0005-search-relevance.md) | Search relevance and the index mapping |
+| [0006](0006-placement-slots.md) | Promotion is slot inventory, enforced by an exclusion constraint |
+| [0007](0007-payments-and-webhooks.md) | Payments: a gateway port, and the webhook as the only source of truth |

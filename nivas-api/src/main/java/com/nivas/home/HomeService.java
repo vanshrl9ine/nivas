@@ -92,6 +92,10 @@ public class HomeService {
     public HomePage forCity(String city) {
         LocalDate today = LocalDate.now();
         String display = city == null ? "" : city.trim();
+        // Section headings are read by people. The city arrives from a URL path,
+        // so it is usually lowercase, and "Featured in pune" is what a client
+        // renders unless the label is made presentable here.
+        String label = titleCase(display);
         boolean takenOver = placementService.isTakenOver(display, today);
 
         List<HomeSection> sections = new ArrayList<>();
@@ -101,22 +105,22 @@ public class HomeService {
 
         if (takenOver && !hero.isEmpty()) {
             sections.add(new HomeSection("takeover",
-                    "Featured in " + display, "PROMOTED", hero));
+                    "Featured in " + label, "PROMOTED", hero));
             // Deliberately short. The advertiser bought the page; this exists so
             // the page is still navigable, not to compete with them.
-            sections.add(new HomeSection("also-here", "Also available in " + display, "ORGANIC",
+            sections.add(new HomeSection("also-here", "Also available in " + label, "ORGANIC",
                     recentlyListed(display, 4)));
             return new HomePage(display, true, sections);
         }
 
         if (!hero.isEmpty()) {
-            sections.add(new HomeSection("hero", "Featured in " + display, "PROMOTED", hero));
+            sections.add(new HomeSection("hero", "Featured in " + label, "PROMOTED", hero));
         }
 
         List<PropertySummary> featured = byIds(
                 placementService.livePropertyIds(Surface.CITY_HOME_FEATURED, display, today));
         if (!featured.isEmpty()) {
-            sections.add(new HomeSection("featured", "Promoted in " + display, "PROMOTED", featured));
+            sections.add(new HomeSection("featured", "Promoted in " + label, "PROMOTED", featured));
         }
 
         // Popularity, narrowed to this city. Trending is computed nationally, so
@@ -126,10 +130,10 @@ public class HomeService {
                 .limit(RAIL_SIZE)
                 .toList();
         if (!trending.isEmpty()) {
-            sections.add(new HomeSection("trending", "Trending in " + display, "ORGANIC", trending));
+            sections.add(new HomeSection("trending", "Trending in " + label, "ORGANIC", trending));
         }
 
-        sections.add(new HomeSection("recent", "Recently listed in " + display, "ORGANIC",
+        sections.add(new HomeSection("recent", "Recently listed in " + label, "ORGANIC",
                 recentlyListed(display, RAIL_SIZE)));
 
         return new HomePage(display, false, sections);
@@ -194,4 +198,24 @@ public class HomeService {
                 .map(PropertySummaryMapper::toSummary)
                 .toList();
     }
+
+    /**
+     * "pune" to "Pune", "new delhi" to "New Delhi".
+     *
+     * <p>Only for display. Every lookup still uses the lowercase key, because
+     * that is how placements are stored and how the index is queried.
+     */
+    private static String titleCase(String value) {
+        if (value.isEmpty()) {
+            return value;
+        }
+        StringBuilder out = new StringBuilder(value.length());
+        boolean startOfWord = true;
+        for (char ch : value.toCharArray()) {
+            out.append(startOfWord ? Character.toUpperCase(ch) : Character.toLowerCase(ch));
+            startOfWord = ch == ' ' || ch == '-';
+        }
+        return out.toString();
+    }
+
 }

@@ -113,7 +113,7 @@ public class OrderService {
 
         if (salesPackage.getPackageType() != PackageType.LISTING) {
             propertyId = requireOwnedProperty(request.propertyId(), userId);
-            city = requireCityFor(salesPackage, request.city(), propertyId);
+            city = requireScopeFor(salesPackage, request.city(), propertyId);
             assertInventoryAvailable(salesPackage, city);
         }
 
@@ -151,11 +151,11 @@ public class OrderService {
                 .getId();
     }
 
-    /** City-scoped surfaces need one; it defaults to the listing's own city. */
-    private String requireCityFor(SalesPackage salesPackage, String requested, UUID propertyId) {
-        boolean needsCity = salesPackage.getSlotsPerSurface().keySet().stream()
-                .anyMatch(Surface::isCityScoped);
-        if (!needsCity) {
+    /** Scoped surfaces need a key; it defaults to the listing's own city. */
+    private String requireScopeFor(SalesPackage salesPackage, String requested, UUID propertyId) {
+        boolean needsScope = salesPackage.getSlotsPerSurface().keySet().stream()
+                .anyMatch(Surface::isScoped);
+        if (!needsScope) {
             return null;
         }
         if (requested != null && !requested.isBlank()) {

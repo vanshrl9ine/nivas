@@ -25,12 +25,12 @@ public interface PlacementRepository extends JpaRepository<Placement, UUID> {
     @Query(value = """
             SELECT slot_index FROM placements
             WHERE surface = :surface
-              AND city = :city
+              AND scope_key = :scopeKey
               AND status = 'ACTIVE'
               AND period && daterange(:startsOn, :endsOn, '[)')
             """, nativeQuery = true)
     List<Short> takenSlots(@Param("surface") String surface,
-            @Param("city") String city,
+            @Param("scopeKey") String scopeKey,
             @Param("startsOn") LocalDate startsOn,
             @Param("endsOn") LocalDate endsOn);
 
@@ -43,20 +43,20 @@ public interface PlacementRepository extends JpaRepository<Placement, UUID> {
     @Query(value = """
             SELECT * FROM placements
             WHERE surface = :surface
-              AND city = :city
+              AND scope_key = :scopeKey
               AND status = 'ACTIVE'
               AND period @> CAST(:onDay AS date)
             ORDER BY slot_index
             """, nativeQuery = true)
     List<Placement> liveOn(@Param("surface") String surface,
-            @Param("city") String city,
+            @Param("scopeKey") String scopeKey,
             @Param("onDay") LocalDate onDay);
 
     List<Placement> findByPropertyIdAndStatus(UUID propertyId, PlacementStatus status);
 
     List<Placement> findByOrderId(UUID orderId);
 
-    long countBySurfaceAndCityAndStatus(Surface surface, String city, PlacementStatus status);
+    long countBySurfaceAndScopeKeyAndStatus(Surface surface, String scopeKey, PlacementStatus status);
 
     /**
      * Retires bookings whose period has passed.

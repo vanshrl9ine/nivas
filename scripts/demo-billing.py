@@ -25,6 +25,7 @@ import argparse
 import hashlib
 import hmac
 import json
+import random
 import sys
 import time
 import urllib.error
@@ -142,13 +143,22 @@ def register_fresh_seller(api: Api) -> dict:
     return body["user"]
 
 
-def create_listing(api: Api, title: str, city: str = "Bengaluru") -> str:
-    """A complete, publishable listing."""
+def create_listing(api: Api, title: str, city: str = "Bengaluru",
+                   price: int | None = None) -> str:
+    """
+    A complete, publishable listing.
+
+    The price is varied rather than fixed. Every listing at an identical price
+    makes the market-comparison percentiles degenerate — p25, median and p75 all
+    land on the same number — which looks like a broken aggregation when it is
+    simply what that data means.
+    """
     status, body = api.post("/api/v1/properties", {
         "title": title,
         "description": "A well-kept home close to shops, transport and parks.",
         "listingType": "RENT", "propertyType": "APARTMENT",
-        "price": 38000, "priceNegotiable": True,
+        "price": price if price is not None else random.randrange(22000, 95000, 500),
+        "priceNegotiable": True,
         "bedrooms": 2, "bathrooms": 2, "balconies": 1,
         "furnishing": "SEMI_FURNISHED",
         "carpetAreaSqft": 1100, "builtUpAreaSqft": 1350,
@@ -204,6 +214,35 @@ def pay(api: Api, secret: str, package_code: str, property_id: str | None = None
     return status, order
 
 
+# Cities the takeover walkthrough may use. It needs one whose home page nobody
+# has already bought, because a previous run's placement is still live and the
+# platform is quite correctly refusing to sell the same slots twice.
+TAKEOVER_CITIES = ["Mumbai", "Pune", "Hyderabad", "Chennai", "Gurugram", "Noida", "Delhi"]
+
+
+def pick_free_city(api: "Api") -> str | None:
+    """
+    The first city whose Audience Maximizer inventory is still available.
+
+    Without this the demo is only correct the first time it is run: the slots
+    bought by the previous run are still live, so the purchase is refused and
+    three checks fail for a reason that is the system working as designed.
+    """
+    for city in TAKEOVER_CITIES:
+        status, packages = api.get(
+            "/api/v1/packages?" + urllib.parse.urlencode({"city": city}))
+        if status != 200:
+            continue
+        maximizer = next((p for p in packages if p["code"] == "AUDIENCE_MAXIMIZER"), None)
+        if not maximizer:
+            continue
+        free = maximizer.get("freeSlots") or {}
+        wanted = maximizer.get("slotsPerSurface") or {}
+        if all(free.get(surface, 0) >= count for surface, count in wanted.items()):
+            return city
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", default=DEFAULT_BASE)
@@ -251,18 +290,27 @@ def main() -> int:
 
     # ------------------------------------------------------------ takeover
     print("\nAudience Maximizer: taking over a city")
-    promoted = create_listing(api, "Spacious 3 BHK in Bandra West", "Mumbai")
+    city = pick_free_city(api)
+    if city is None:
+        print("  SKIP  every city's hero slots are already sold for today.")
+        print("        Placements last 30 days; clear them to run this part again:")
+        print("        docker exec nivas-postgres psql -U nivas -d nivas "
+              "-c \"delete from placements\"")
+        return summarise()
+
+    print(f"  ...using {city}, whose home page is still available")
+    promoted = create_listing(api, "Spacious 3 BHK in Bandra West", city)
     publish(api, promoted)
     check(wait_until_indexed(api, promoted),
           "the promoted listing reached the search index")
 
-    _, before = api.get("/api/v1/home/Mumbai")
+    _, before = api.get("/api/v1/home/" + city)
     check(not before["takeover"], "the city page starts un-taken-over")
 
-    status, order = pay(api, args.secret, "AUDIENCE_MAXIMIZER", promoted, "Mumbai")
+    status, order = pay(api, args.secret, "AUDIENCE_MAXIMIZER", promoted, city)
     check(status == 201, "the maximizer was purchased", f"got {status}: {order}")
 
-    _, after = api.get("/api/v1/home/Mumbai")
+    _, after = api.get("/api/v1/home/" + city)
     check(after["takeover"], "the city page is now a takeover")
     check(any(s["id"] == "takeover" for s in after["sections"]),
           "and renders a takeover section")
@@ -275,15 +323,15 @@ def main() -> int:
 
     # -------------------------------------------------------- sold out now
     print("\nThe inventory is genuinely exclusive")
-    _, packages = api.get("/api/v1/packages?" + urllib.parse.urlencode({"city": "Mumbai"}))
+    _, packages = api.get("/api/v1/packages?" + urllib.parse.urlencode({"city": city}))
     maximizer = next(p for p in packages if p["code"] == "AUDIENCE_MAXIMIZER")
     check(maximizer["freeSlots"].get("CITY_HOME_HERO") == 0,
           "the hero reports zero free slots")
 
     status, body = api.post("/api/v1/checkout",
                             {"packageCode": "AUDIENCE_MAXIMIZER",
-                             "propertyId": promoted, "city": "Mumbai"})
-    check(status == 409, "a second maximizer for Mumbai is refused",
+                             "propertyId": promoted, "city": city})
+    check(status == 409, f"a second maximizer for {city} is refused",
           f"got {status}: {body}")
 
     # ------------------------------------------------------- webhook rules

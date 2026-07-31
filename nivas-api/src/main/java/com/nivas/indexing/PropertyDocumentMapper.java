@@ -1,5 +1,9 @@
 package com.nivas.indexing;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -10,6 +14,7 @@ import org.springframework.stereotype.Component;
 import com.nivas.catalog.domain.Amenity;
 import com.nivas.catalog.domain.Locality;
 import com.nivas.catalog.domain.Property;
+import com.nivas.catalog.PropertyPriceChangeRepository;
 import com.nivas.catalog.domain.PropertyImage;
 import com.nivas.search.document.PropertyDocument;
 
@@ -22,6 +27,21 @@ import com.nivas.search.document.PropertyDocument;
  */
 @Component
 public class PropertyDocumentMapper {
+
+    /**
+     * How far back a price reduction still counts as news.
+     *
+     * <p>Long enough that a genuine cut stays visible through a slow month,
+     * short enough that a listing is not still advertising a discount it made
+     * last year.
+     */
+    private static final Duration PRICE_DROP_WINDOW = Duration.ofDays(90);
+
+    private final PropertyPriceChangeRepository priceChanges;
+
+    public PropertyDocumentMapper(PropertyPriceChangeRepository priceChanges) {
+        this.priceChanges = priceChanges;
+    }
 
     public PropertyDocument toDocument(Property property) {
         PropertyDocument doc = new PropertyDocument();
@@ -37,6 +57,11 @@ public class PropertyDocumentMapper {
         doc.setDescription(property.getDescription());
 
         doc.setListingType(property.getListingType().name());
+        doc.setPossessionStatus(property.getPossessionStatus().name());
+        doc.setTenantPreference(property.getTenantPreference() == null
+                ? null : property.getTenantPreference().name());
+        doc.setFacing(property.getFacing() == null ? null : property.getFacing().name());
+        doc.setReraApproved(property.isReraApproved());
         doc.setPropertyType(property.getPropertyType().name());
         doc.setStatus(property.getStatus().name());
         doc.setFurnishing(property.getFurnishing() == null ? null : property.getFurnishing().name());
@@ -47,12 +72,17 @@ public class PropertyDocumentMapper {
         doc.setBalconies(property.getBalconies());
         doc.setFloorNumber(property.getFloorNumber());
         doc.setTotalFloors(property.getTotalFloors());
+        // Both fields required: an unknown floor is not the same as "not top".
+        doc.setTopFloor(property.getFloorNumber() == null || property.getTotalFloors() == null
+                ? null
+                : property.getFloorNumber().equals(property.getTotalFloors()));
         doc.setAgeYears(property.getAgeYears());
         doc.setCarpetAreaSqft(property.getCarpetAreaSqft());
         doc.setBuiltUpAreaSqft(property.getBuiltUpAreaSqft());
 
         doc.setPrice(property.getPrice());
         doc.setPricePerSqft(property.pricePerSqft());
+        doc.setPriceDropPercent(priceDropPercent(property));
         doc.setMaintenanceMonthly(property.getMaintenanceMonthly());
         doc.setPriceNegotiable(property.isPriceNegotiable());
 
@@ -141,4 +171,35 @@ public class PropertyDocumentMapper {
         String spaced = value.replace('_', ' ').toLowerCase();
         return Character.toUpperCase(spaced.charAt(0)) + spaced.substring(1);
     }
+
+    /**
+     * How far below its recent peak this listing is priced.
+     *
+     * <p>Measured against the highest price in the window rather than the
+     * immediately preceding one. A seller who drops 50k to 45k and then nudges
+     * back to 46k has still come down 8% from where they started, which is what
+     * a buyer wants to know; comparing against the last change alone would
+     * report a 2% *rise* and hide a real reduction.
+     *
+     * <p>Zero rather than null when there is no drop, so the filter is a plain
+     * range query and does not have to reason about missing fields.
+     */
+    private BigDecimal priceDropPercent(Property property) {
+        BigDecimal current = property.getPrice();
+        if (current == null || current.signum() <= 0) {
+            return BigDecimal.ZERO;
+        }
+
+        BigDecimal peak = priceChanges
+                .peakPriceSince(property.getId(), Instant.now().minus(PRICE_DROP_WINDOW))
+                .orElse(null);
+
+        if (peak == null || peak.compareTo(current) <= 0) {
+            return BigDecimal.ZERO;
+        }
+        return peak.subtract(current)
+                .multiply(BigDecimal.valueOf(100))
+                .divide(peak, 1, RoundingMode.HALF_UP);
+    }
+
 }

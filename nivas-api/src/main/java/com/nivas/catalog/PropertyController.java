@@ -30,6 +30,7 @@ import com.nivas.catalog.dto.PropertyDtos.UpsertPropertyRequest;
 import com.nivas.common.PageResponse;
 import com.nivas.security.AppUserPrincipal;
 import com.nivas.security.CurrentUser;
+import com.nivas.shortlist.RecentlyViewedService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -43,10 +44,13 @@ public class PropertyController {
 
     private final PropertyService propertyService;
     private final ViewCounterService viewCounter;
+    private final RecentlyViewedService recentlyViewed;
 
-    public PropertyController(PropertyService propertyService, ViewCounterService viewCounter) {
+    public PropertyController(PropertyService propertyService, ViewCounterService viewCounter,
+            RecentlyViewedService recentlyViewed) {
         this.propertyService = propertyService;
         this.viewCounter = viewCounter;
+        this.recentlyViewed = recentlyViewed;
     }
 
     @GetMapping("/{propertyId}")
@@ -58,7 +62,12 @@ public class PropertyController {
         PropertyDetailResponse response = propertyService.getPublicDetail(propertyId);
 
         // Recorded after the lookup succeeds, so a 404 does not inflate the count.
-        viewCounter.recordView(propertyId, viewerKey(principal, request));
+        String viewer = viewerKey(principal, request);
+        viewCounter.recordView(propertyId, viewer);
+        // Same key, so a signed-out browse carries over once they sign in only
+        // if the client keeps sending the same token — deliberately not merged
+        // server-side, which would mean joining an anonymous trail to a person.
+        recentlyViewed.record(viewer, propertyId);
         return response;
     }
 

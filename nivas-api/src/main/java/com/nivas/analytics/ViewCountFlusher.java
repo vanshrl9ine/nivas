@@ -79,7 +79,16 @@ public class ViewCountFlusher {
          */
         @Transactional
         void applyDeltas(Map<UUID, Long> deltas) {
-            deltas.forEach(propertyRepository::incrementViewCount);
+            java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
+
+            deltas.forEach((propertyId, delta) -> {
+                propertyRepository.incrementViewCount(propertyId, delta);
+                // The same delta, also bucketed by day. One number is the
+                // lifetime total the listing page shows; the other is the series
+                // the seller's dashboard charts. Written together so they cannot
+                // disagree.
+                propertyRepository.recordDailyViews(propertyId, today, delta);
+            });
         }
     }
 }

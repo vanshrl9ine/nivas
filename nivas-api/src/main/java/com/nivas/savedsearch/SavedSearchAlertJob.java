@@ -113,18 +113,9 @@ public class SavedSearchAlertJob {
     }
 
     private static SearchRequest withWindow(SearchRequest criteria, Instant since) {
-        return new SearchRequest(
-                criteria.q(), criteria.city(), criteria.localitySlugs(), criteria.listingType(),
-                criteria.propertyTypes(), criteria.minPrice(), criteria.maxPrice(), criteria.bedrooms(),
-                criteria.minAreaSqft(), criteria.maxAreaSqft(), criteria.furnishing(), criteria.amenities(),
-                criteria.verifiedOnly(),
-                since,
-                criteria.lat(), criteria.lon(), criteria.radiusKm(),
-                criteria.topLeftLat(), criteria.topLeftLon(), criteria.bottomRightLat(),
-                criteria.bottomRightLon(),
-                // Newest first regardless of the user's chosen sort: an alert is
-                // about what is new, not about what is most relevant.
-                com.nivas.search.dto.SearchDtos.SortOption.NEWEST,
+        // Newest first regardless of the user's chosen sort: an alert is about
+        // what is new, not about what is most relevant.
+        return criteria.refine(since, com.nivas.search.dto.SearchDtos.SortOption.NEWEST,
                 0, MAX_MATCHES_PER_ALERT);
     }
 }

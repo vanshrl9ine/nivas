@@ -21,6 +21,9 @@ import com.nivas.auth.domain.User;
 import com.nivas.catalog.LocalityRepository;
 import com.nivas.catalog.PropertyService;
 import com.nivas.catalog.domain.Amenity;
+import com.nivas.catalog.domain.Facing;
+import com.nivas.catalog.domain.PossessionStatus;
+import com.nivas.catalog.domain.TenantPreference;
 import com.nivas.catalog.domain.Furnishing;
 import com.nivas.catalog.domain.ListingType;
 import com.nivas.catalog.domain.Locality;
@@ -39,6 +42,7 @@ import com.nivas.search.document.PropertyDocument;
 import com.nivas.search.dto.SearchDtos.SearchResponse;
 import com.nivas.security.AppUserPrincipal;
 import com.nivas.support.IntegrationTest;
+import com.nivas.support.TestPlans;
 
 /**
  * The end-to-end path this whole architecture exists to serve:
@@ -72,6 +76,9 @@ class PropertyPipelineIT {
     @Autowired
     private ElasticsearchOperations elasticsearch;
 
+    @Autowired
+    private TestPlans testPlans;
+
     private AppUserPrincipal owner;
     private Locality koramangala;
 
@@ -80,6 +87,8 @@ class PropertyPipelineIT {
         User user = userRepository.save(new User(
                 "owner-" + UUID.randomUUID() + "@nivas.test", "hash", "Test Owner", null, Role.OWNER));
         owner = AppUserPrincipal.from(user);
+        // The free plan allows one live listing; these tests publish several.
+        testPlans.grantGenerousQuota(user.getId());
 
         koramangala = localityRepository.findBySlug("bengaluru-koramangala").orElseThrow(
                 () -> new IllegalStateException("V2 seed migration did not run"));
@@ -281,6 +290,7 @@ class PropertyPipelineIT {
                 12.9352,
                 77.6245,
                 null,
+                PossessionStatus.READY_TO_MOVE, TenantPreference.ANY, Facing.EAST,
                 Set.of(Amenity.PARKING, Amenity.LIFT, Amenity.POWER_BACKUP),
                 List.of(
                         new ImagePayload("https://cdn.nivas.test/1.jpg", "Living room", 1600, 900),

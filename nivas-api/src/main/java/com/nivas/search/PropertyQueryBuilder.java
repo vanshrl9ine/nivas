@@ -173,6 +173,35 @@ public class PropertyQueryBuilder {
         if (Boolean.TRUE.equals(request.verifiedOnly())) {
             filters.add(Query.of(q -> q.term(t -> t.field("verified").value(true))));
         }
+        if (Boolean.TRUE.equals(request.reraApprovedOnly())) {
+            filters.add(Query.of(q -> q.term(t -> t.field("reraApproved").value(true))));
+        }
+        if (notEmpty(request.possessionStatuses())) {
+            filters.add(termsQuery("possessionStatus",
+                    request.possessionStatuses().stream().map(Enum::name).toList()));
+        }
+        if (notEmpty(request.facings())) {
+            filters.add(termsQuery("facing", request.facings().stream().map(Enum::name).toList()));
+        }
+
+        /*
+         * Tenant preference is asymmetric, which is the whole point of routing it
+         * through the enum rather than matching on equality here. A searcher who
+         * is a bachelor should see listings that say BACHELORS *and* those that
+         * say ANY; a searcher expressing no preference should see everything,
+         * not just the listings that also said "any".
+         */
+        if (request.tenantPreference() != null) {
+            filters.add(termsQuery("tenantPreference",
+                    request.tenantPreference().matchable().stream().map(Enum::name).sorted().toList()));
+        }
+
+        // Strictly greater than zero: the projector writes zero for "no drop",
+        // so this is a plain range rather than an exists check.
+        if (Boolean.TRUE.equals(request.priceReducedOnly())) {
+            filters.add(Query.of(q -> q.range(r -> r.number(n -> n
+                    .field("priceDropPercent").gt(0.0)))));
+        }
 
         if (request.minPrice() != null || request.maxPrice() != null) {
             filters.add(numberRange("price",
@@ -187,6 +216,76 @@ public class PropertyQueryBuilder {
 
         if (notEmpty(request.bedrooms())) {
             filters.add(bedroomFilter(request.bedrooms()));
+        }
+
+        // "At least" rather than "exactly": nobody wants a home rejected for
+        // having one more bathroom than they asked for.
+        if (request.minBathrooms() != null) {
+            filters.add(numberRange("bathrooms", request.minBathrooms().doubleValue(), null));
+        }
+        if (request.minBalconies() != null) {
+            filters.add(numberRange("balconies", request.minBalconies().doubleValue(), null));
+        }
+        if (request.maxAgeYears() != null) {
+            filters.add(numberRange("ageYears", null, request.maxAgeYears().doubleValue()));
+        }
+        if (request.maxPricePerSqft() != null) {
+            filters.add(numberRange("pricePerSqft", null, request.maxPricePerSqft().doubleValue()));
+        }
+        if (request.maxMaintenanceMonthly() != null) {
+            filters.add(numberRange("maintenanceMonthly", null,
+                    request.maxMaintenanceMonthly().doubleValue()));
+        }
+        if (Boolean.TRUE.equals(request.priceNegotiableOnly())) {
+            filters.add(Query.of(q -> q.term(t -> t.field("priceNegotiable").value(true))));
+        }
+
+        /*
+         * Floor preferences. Ground and top floors are the two most common
+         * hard objections in Indian rentals — ground for security and damp, top
+         * for heat — so they are their own toggles rather than something a user
+         * has to express as a numeric range.
+         */
+        if (Boolean.TRUE.equals(request.notGroundFloor())) {
+            filters.add(numberRange("floorNumber", 1.0, null));
+        }
+        if (Boolean.TRUE.equals(request.notTopFloor())) {
+            // Reads a boolean computed at index time rather than running a
+            // script per document: a script query cannot sit in the node query
+            // cache, which would defeat the reason filters are separated from
+            // scoring at all. Listings missing floor data have a null here and
+            // are therefore excluded — this is a hard objection, so a false
+            // positive costs more than a false negative.
+            filters.add(Query.of(q -> q.term(t -> t.field("topFloor").value(false))));
+        }
+        if (request.minFloor() != null || request.maxFloor() != null) {
+            filters.add(numberRange("floorNumber",
+                    request.minFloor() == null ? null : request.minFloor().doubleValue(),
+                    request.maxFloor() == null ? null : request.maxFloor().doubleValue()));
+        }
+
+        // A listing with no photographs is barely a listing.
+        if (request.minImageCount() != null) {
+            filters.add(numberRange("imageCount", request.minImageCount().doubleValue(), null));
+        }
+
+        // "Posted in the last N days" — expressed relative to now so the filter
+        // keeps meaning the same thing as time passes.
+        if (request.newInLastDays() != null) {
+            filters.add(Query.of(q -> q.range(r -> r.date(d -> d
+                    .field("publishedAt")
+                    .gte("now-%dd/d".formatted(request.newInLastDays()))))));
+        }
+
+        // Available to move into by a date the user cares about. A listing with
+        // no date is treated as available now, which is how sellers use the field.
+        if (request.availableBy() != null) {
+            filters.add(Query.of(q -> q.bool(b -> b
+                    .should(s -> s.range(r -> r.date(d -> d
+                            .field("availableFrom")
+                            .lte(request.availableBy().toString()))))
+                    .should(s -> s.bool(nb -> nb.mustNot(mn -> mn.exists(e -> e.field("availableFrom")))))
+                    .minimumShouldMatch("1"))));
         }
 
         if (request.publishedAfter() != null) {

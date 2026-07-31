@@ -68,6 +68,8 @@ public final class PropertySummaryMapper {
                 doc.getLocation() == null ? null : doc.getLocation().getLat(),
                 doc.getLocation() == null ? null : doc.getLocation().getLon(),
                 doc.getVerified(),
+                doc.getPossessionStatus(),
+                doc.getPriceDropPercent(),
                 doc.getImageCount(),
                 doc.getCoverImageUrl(),
                 doc.getViewCount(),

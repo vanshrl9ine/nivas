@@ -2,13 +2,17 @@ package com.nivas.search.dto;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
 import com.nivas.catalog.domain.Amenity;
+import com.nivas.catalog.domain.Facing;
 import com.nivas.catalog.domain.Furnishing;
 import com.nivas.catalog.domain.ListingType;
+import com.nivas.catalog.domain.PossessionStatus;
 import com.nivas.catalog.domain.PropertyType;
+import com.nivas.catalog.domain.TenantPreference;
 import com.nivas.common.PageResponse;
 
 import jakarta.validation.constraints.DecimalMin;
@@ -45,6 +49,58 @@ public final class SearchDtos {
 
             @Min(0) Integer minAreaSqft,
             @Min(0) Integer maxAreaSqft,
+
+            /** At least this many, not exactly. */
+            @Min(0) @Max(10) Short minBathrooms,
+            @Min(0) @Max(10) Short minBalconies,
+
+            /** Nothing older than this, in years. */
+            @Min(0) @Max(100) Short maxAgeYears,
+
+            /** The comparison a buyer actually makes between two different sizes. */
+            @DecimalMin("0") BigDecimal maxPricePerSqft,
+
+            /** Rentals hide a lot of their true cost in maintenance. */
+            @DecimalMin("0") BigDecimal maxMaintenanceMonthly,
+
+            Boolean priceNegotiableOnly,
+
+            /*
+             * Floor preferences. Ground and top are the two common hard
+             * objections — security and damp at the bottom, heat at the top — so
+             * they get their own toggles rather than making a user reason in
+             * numbers.
+             */
+            Boolean notGroundFloor,
+            Boolean notTopFloor,
+            @Min(0) Short minFloor,
+            @Min(0) Short maxFloor,
+
+            /** A listing with no photographs is barely a listing. */
+            @Min(0) @Max(50) Integer minImageCount,
+
+            /** Posted within this many days. */
+            @Min(1) @Max(365) Integer newInLastDays,
+
+            /** Must be available to move into by this date. */
+            LocalDate availableBy,
+
+            List<PossessionStatus> possessionStatuses,
+
+            /**
+             * Who the searcher is, not what the listing says.
+             *
+             * <p>A bachelor should see listings open to bachelors *and* those
+             * open to anyone. See {@link TenantPreference#matchable()}.
+             */
+            TenantPreference tenantPreference,
+
+            List<Facing> facings,
+
+            Boolean reraApprovedOnly,
+
+            /** Only listings that have come down in price recently. */
+            Boolean priceReducedOnly,
 
             List<Furnishing> furnishing,
 
@@ -104,6 +160,34 @@ public final class SearchDtos {
         public int sizeOrDefault(int fallback) {
             return size == null ? fallback : size;
         }
+
+        /**
+         * A copy with the alerting knobs overridden and every filter preserved.
+         *
+         * <p>The one place in the codebase allowed to rebuild this record
+         * positionally. Callers used to do it themselves, which broke on every
+         * new filter — and, far worse, would have compiled cleanly if two
+         * adjacent components of the same type were ever transposed, silently
+         * swapping (say) two of the boolean toggles. Keeping the single copy
+         * here means it sits directly under the component list it mirrors.
+         */
+        public SearchRequest refine(Instant newPublishedAfter, SortOption newSort,
+                int newPage, int newSize) {
+            return new SearchRequest(
+                    q, city, localitySlugs, listingType, propertyTypes,
+                    minPrice, maxPrice, bedrooms, minAreaSqft, maxAreaSqft,
+                    minBathrooms, minBalconies, maxAgeYears, maxPricePerSqft,
+                    maxMaintenanceMonthly, priceNegotiableOnly,
+                    notGroundFloor, notTopFloor, minFloor, maxFloor,
+                    minImageCount, newInLastDays, availableBy,
+                    possessionStatuses, tenantPreference, facings,
+                    reraApprovedOnly, priceReducedOnly,
+                    furnishing, amenities, verifiedOnly,
+                    newPublishedAfter,
+                    lat, lon, radiusKm,
+                    topLeftLat, topLeftLon, bottomRightLat, bottomRightLon,
+                    newSort, newPage, newSize);
+        }
     }
 
     public enum SortOption {
@@ -133,6 +217,14 @@ public final class SearchDtos {
             Double latitude,
             Double longitude,
             Boolean verified,
+            /** READY_TO_MOVE / UNDER_CONSTRUCTION / NEW_LAUNCH. */
+            String possessionStatus,
+            /**
+             * How far below its 90-day peak this is priced. Zero when it has not
+             * come down — carried on the summary so a result card can show the
+             * badge without a second request per row.
+             */
+            BigDecimal priceDropPercent,
             Integer imageCount,
             String coverImageUrl,
             Long viewCount,

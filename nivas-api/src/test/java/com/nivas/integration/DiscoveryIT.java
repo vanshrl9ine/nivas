@@ -22,6 +22,9 @@ import com.nivas.auth.domain.User;
 import com.nivas.catalog.LocalityRepository;
 import com.nivas.catalog.PropertyService;
 import com.nivas.catalog.domain.Amenity;
+import com.nivas.catalog.domain.Facing;
+import com.nivas.catalog.domain.PossessionStatus;
+import com.nivas.catalog.domain.TenantPreference;
 import com.nivas.catalog.domain.Furnishing;
 import com.nivas.catalog.domain.ListingType;
 import com.nivas.catalog.domain.Locality;
@@ -35,6 +38,7 @@ import com.nivas.search.document.PropertyDocument;
 import com.nivas.search.dto.SearchDtos.PropertySummary;
 import com.nivas.security.AppUserPrincipal;
 import com.nivas.support.IntegrationTest;
+import com.nivas.support.TestPlans;
 
 /**
  * The discovery surfaces, against real Elasticsearch and Redis.
@@ -68,6 +72,9 @@ class DiscoveryIT {
     @Autowired
     private ElasticsearchOperations elasticsearch;
 
+    @Autowired
+    private TestPlans testPlans;
+
     private AppUserPrincipal owner;
     private Locality koramangala;
 
@@ -76,6 +83,8 @@ class DiscoveryIT {
         User user = userRepository.save(new User(
                 "discovery-" + UUID.randomUUID() + "@nivas.test", "hash", "Owner", null, Role.OWNER));
         owner = AppUserPrincipal.from(user);
+        // The free plan allows one live listing; these tests publish several.
+        testPlans.grantGenerousQuota(user.getId());
         koramangala = localityRepository.findBySlug("bengaluru-koramangala").orElseThrow();
     }
 
@@ -136,21 +145,45 @@ class DiscoveryIT {
         PropertyDetailResponse listing = publish("Roomy 3 BHK on a high floor",
                 new BigDecimal("62000"), (short) 3);
 
-        await().atMost(PIPELINE_TIMEOUT).untilAsserted(() -> {
-            elasticsearch.indexOps(PropertyDocument.class).refresh();
-            assertThat(elasticsearch.get(listing.id().toString(), PropertyDocument.class)).isNotNull();
-        });
-
         // Distinct viewers: the counter de-duplicates per viewer for 30 minutes,
-        // so repeating one key would register a single view.
+        // so repeating one key would register a single view. Redis only — this
+        // does not depend on the listing having reached the index yet.
         for (int viewer = 0; viewer < 4; viewer++) {
             viewCounter.recordView(listing.id(), "viewer-" + viewer);
         }
 
-        List<PropertySummary> trending = discoveryService.trending(10);
+        /*
+         * Asserted in two steps on purpose. The counter is a Redis sorted set
+         * shared by every test in this context, so "is my listing in the global
+         * top ten" also depends on how many views other tests recorded first. It
+         * conflated "the counter worked" with "nothing outranked me", and when
+         * it failed there was no way to tell which.
+         */
+        assertThat(viewCounter.trendingToday(500))
+                .as("the counter itself must have recorded four distinct viewers")
+                .anySatisfy(entry -> {
+                    assertThat(entry.propertyId()).isEqualTo(listing.id());
+                    assertThat(entry.views()).isGreaterThanOrEqualTo(4);
+                });
 
-        assertThat(trending).extracting(summary -> UUID.fromString(summary.id()))
-                .contains(listing.id());
+        /*
+         * Hydration is the second layer: ids come from Redis, documents from the
+         * index. A listing counted but missing here means the projection lost it.
+         *
+         * Awaited with a refresh on every attempt, and asserted against the
+         * method under test rather than against a realtime GET. The earlier
+         * version waited on elasticsearch.get(), which reads the translog and
+         * returns a document no *search* can see yet — so the wait passed, the
+         * search inside trending() found nothing, and the failure read as a lost
+         * projection rather than a race with refresh.
+         */
+        await().atMost(PIPELINE_TIMEOUT).untilAsserted(() -> {
+            elasticsearch.indexOps(PropertyDocument.class).refresh();
+            assertThat(discoveryService.trending(500))
+                    .extracting(summary -> UUID.fromString(summary.id()))
+                    .as("a counted listing must survive the lookup against the index")
+                    .contains(listing.id());
+        });
     }
 
     @Test
@@ -195,6 +228,7 @@ class DiscoveryIT {
                         1100, 1350, (short) 4, (short) 10, (short) 6,
                         koramangala.getId(), "80 Feet Road", "Bengaluru", "Karnataka", "560095",
                         12.9352, 77.6245, null,
+                        PossessionStatus.READY_TO_MOVE, TenantPreference.ANY, Facing.EAST,
                         Set.of(Amenity.PARKING, Amenity.LIFT),
                         List.of(new ImagePayload("https://cdn.nivas.test/1.jpg", null, 1600, 900),
                                 new ImagePayload("https://cdn.nivas.test/2.jpg", null, 1600, 900),
