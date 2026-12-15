@@ -160,6 +160,10 @@ purpose.
 ## 5. The architecture, in one picture
 
 Learn to draw this. Left to right, five boxes on top, the pipeline underneath.
+Each box labelled "API" is now several services, each with its own database
+(see [ADR 0008](adr/0008-microservices.md)), but the write path for a listing
+still has exactly this shape: `listing-service` writes the row and the outbox
+row together, and `search-service` consumes.
 
 ```mermaid
 flowchart LR
@@ -171,8 +175,7 @@ flowchart LR
 
     PG -->|"poll FOR UPDATE SKIP LOCKED"| RELAY["Outbox relay<br/><i>@Scheduled, 1 s</i>"]
     RELAY --> KFK{{"Kafka<br/><i>key = listing id</i>"}}
-    KFK --> IDX["Indexer<br/><i>@KafkaListener</i>"]
-    IDX -->|"re-read current state"| PG
+    KFK -->|"listing snapshot"| IDX["Indexer<br/><i>search-service</i>"]
     IDX -->|"upsert, EXTERNAL_GTE version"| ES
 
     classDef truth fill:#e8f0fe,stroke:#4285f4,color:#1a1a1a
@@ -298,9 +301,8 @@ sequenceDiagram
         R->>PG: mark PUBLISHED
     end
 
-    K->>I: deliver event
-    I->>PG: re-read the listing's CURRENT state
-    I->>ES: index(document, version = row.version, EXTERNAL_GTE)
+    K->>I: deliver event (full snapshot, version = committed row version)
+    I->>ES: index(document, version = snapshot.version, EXTERNAL_GTE)
     I->>K: acknowledge offset
 ```
 
@@ -324,22 +326,29 @@ Without `SKIP LOCKED`, instance B blocks waiting for instance A's rows. With it,
 B skips locked rows and takes different ones. This is what makes the relay safe
 to run on every node with no leader election, no distributed lock, no ZooKeeper.
 
-**Step 13 — re-read current state.** The indexer does *not* index the event
-payload. It takes the listing id from the event and re-reads the row from
-Postgres. Why: the event may be stale by the time it is processed, and the event
-payload would then write old data. Re-reading means the index converges to
-current truth regardless of how delayed or out-of-order the event was.
+**Step 12 — index the snapshot, guarded by its version.** The event carries the
+whole listing, taken *after* the flush so it holds the committed row version.
+The indexer in `search-service` has no connection to the listing database; it
+writes the snapshot with `version_type=external_gte`. If events arrive late or
+out of order, Elasticsearch rejects any snapshot older than the one it already
+holds, so the index converges on the newest write.
 
-> **Interviewer will ask:** *"Why not have the indexer just use the event
-> payload? You've already got the data."*
+The monolith did this differently: it indexed nothing from the event and
+re-read the row from Postgres. That was the right call when the indexer and the
+listing table shared a process, and it stopped being right when search became
+its own service: re-reading would mean a synchronous call into
+`listing-service` for every event, and search would fail whenever listing did.
+Versioned snapshots give the same guarantee without the coupling.
+
+> **Interviewer will ask:** *"Isn't indexing the payload dangerous? It could be
+> stale."*
 >
-> "Because the event is a *notification*, not a *snapshot*. If three updates
-> happen quickly and the events are processed out of order, indexing payloads
-> means the index ends up holding whichever payload arrived last, which may not
-> be the newest. Re-reading means every event converges the index to current
-> truth. It costs a database read per event, and I'd revisit that if event volume
-> got high — but it makes the pipeline self-healing, and I'd rather pay a read
-> than reason about ordering."
+> "It would be if the payload were a notification. Here it's a snapshot with
+> the version Postgres committed, and the index only accepts a version at least
+> as new as what it holds. A stale snapshot is rejected, not applied. The one
+> case that needs extra care is removal: a delete has no version, so a listing
+> that stops being live is kept as a tombstone with its status, filtered out of
+> every query, and purged a week later."
 
 ---
 
@@ -434,8 +443,8 @@ not exist here** and pretending otherwise is the wrong answer.
 
 So the consumer must be **idempotent**. Two mechanisms make it so:
 
-1. The indexer re-reads current state, so processing the same event twice
-   produces the same document.
+1. The event is a full snapshot, so processing it twice produces the same
+   document.
 2. Elasticsearch external versioning rejects the stale one (below).
 
 ### External versioning — the part people miss
@@ -1011,8 +1020,8 @@ none. Have these ready.
 | Bottleneck | Symptom | What I'd do |
 | --- | --- | --- |
 | Outbox relay is a single poller per instance | Backlog gauge climbs | Partition the outbox by hash and shard pollers |
-| Indexer re-reads Postgres per event | DB read load tracks write volume | Batch events per listing in a short window; coalesce |
-| One ES index, one shard | Query latency rises past ~10M docs | Shard by city; alias for zero-downtime reindex |
+| Every listing change is a full snapshot on Kafka | Topic volume tracks write volume × document size | Compact the topic by listing id; coalesce bursts per listing |
+| One ES index, one shard | Query latency rises past ~10M docs | More shards, or an index per city; the alias swap already makes a reindex zero-downtime |
 | Cache stampede | 100 requests miss the same key at once | Request coalescing or probabilistic early expiry |
 | `properties` is one big table | Slow writes as it grows | Partition by status or city |
 | Payment fulfilment is synchronous in the webhook | Slow fulfilment risks a provider timeout | Record + 200 immediately, fulfil from a queue |
@@ -1066,7 +1075,7 @@ long.
 8. Exactly-once or at-least-once? How do you cope?
 9. What does `FOR UPDATE SKIP LOCKED` do and why is it needed?
 10. Two updates to one listing are processed out of order. What happens?
-11. Why does the indexer re-read Postgres instead of using the event payload?
+11. The indexer uses the event payload. Why is that safe, and how are removals handled?
 12. Kafka is down for an hour. What happens? *(Outbox accumulates; backlog gauge
     climbs; nothing is lost; drains on recovery.)*
 
