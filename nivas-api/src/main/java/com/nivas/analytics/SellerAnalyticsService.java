@@ -22,7 +22,7 @@ import com.nivas.analytics.dto.AnalyticsDtos.PlacementSummary;
 import com.nivas.analytics.dto.AnalyticsDtos.PortfolioOverview;
 import com.nivas.catalog.PropertyRepository;
 import com.nivas.catalog.domain.Property;
-import com.nivas.catalog.domain.PropertyStatus;
+import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.common.exception.ForbiddenException;
 import com.nivas.common.exception.NotFoundException;
 import com.nivas.placement.PlacementService;

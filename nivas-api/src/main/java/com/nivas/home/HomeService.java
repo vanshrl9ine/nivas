@@ -15,7 +15,7 @@ import org.springframework.data.elasticsearch.core.SearchHit;
 import org.springframework.data.elasticsearch.core.SearchHits;
 import org.springframework.stereotype.Service;
 
-import com.nivas.catalog.domain.PropertyStatus;
+import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.home.dto.HomeDtos.HomePage;
 import com.nivas.home.dto.HomeDtos.HomeSection;
 import com.nivas.placement.PlacementService;

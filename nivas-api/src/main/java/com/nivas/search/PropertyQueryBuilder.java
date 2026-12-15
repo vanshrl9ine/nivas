@@ -7,7 +7,7 @@ import java.util.Map;
 
 import org.springframework.stereotype.Component;
 
-import com.nivas.catalog.domain.PropertyStatus;
+import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.search.dto.SearchDtos.SearchRequest;
 import com.nivas.search.dto.SearchDtos.SortOption;
 

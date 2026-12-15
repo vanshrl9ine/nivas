@@ -10,7 +10,7 @@ import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
 import org.springframework.data.elasticsearch.core.SearchHits;
 import org.springframework.stereotype.Component;
 
-import com.nivas.catalog.domain.PropertyStatus;
+import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.search.document.PropertyDocument;
 import com.nivas.search.dto.SearchDtos.PropertySummary;
 

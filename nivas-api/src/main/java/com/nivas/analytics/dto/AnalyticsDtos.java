@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import com.nivas.catalog.domain.PropertyStatus;
+import com.nivas.contracts.listing.PropertyStatus;
 
 public final class AnalyticsDtos {
 

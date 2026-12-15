@@ -1,0 +1,89 @@
+spring:
+  application:
+    name: listing-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${NIVAS_DB_URL:jdbc:postgresql://localhost:5432/listing}
+    username: ${NIVAS_DB_USER:nivas}
+    password: ${NIVAS_DB_PASSWORD:nivas}
+    hikari:
+      pool-name: listing-cp
+      maximum-pool-size: 20
+      connection-timeout: 10000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    locations: classpath:db/messaging,classpath:db/migration
+  data:
+    redis:
+      host: ${NIVAS_REDIS_HOST:localhost}
+      port: ${NIVAS_REDIS_PORT:6379}
+      timeout: 2s
+      lettuce:
+        pool:
+          enabled: true
+          max-active: 16
+          max-wait: 2s
+  kafka:
+    bootstrap-servers: ${NIVAS_KAFKA_SERVERS:localhost:29092}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+    listener:
+      ack-mode: record
+  jackson:
+    default-property-inclusion: always
+
+server:
+  port: ${NIVAS_PORT:8082}
+  shutdown: graceful
+  error:
+    include-message: always
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus,caches
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      probability: 1.0
+
+nivas:
+  security:
+    issuer: nivas
+    jwk-set-uri: ${NIVAS_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+  cache:
+    default-ttl: 60s
+    ttls:
+      property-detail: 10m
+      localities: 6h
+  listing:
+    active-period: 60d
+    refresh-cooldown: 24h
+    expiry-interval: PT10M
+  analytics:
+    view-flush-interval: 30000
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  level:
+    com.nivas: DEBUG

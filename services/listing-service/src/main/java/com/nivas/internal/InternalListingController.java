@@ -1,0 +1,97 @@
+package com.nivas.internal;
+
+import com.nivas.contracts.listing.*;
+import java.util.List;
+import java.util.UUID;
+
+import org.springframework.data.domain.PageRequest;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.nivas.catalog.LocalityRepository;
+import com.nivas.catalog.PropertyRepository;
+import com.nivas.catalog.dto.PropertyDtos.LocalityResponse;
+import com.nivas.catalog.snapshot.ListingSnapshots;
+import com.nivas.common.exception.NotFoundException;
+import com.nivas.contracts.events.ListingSnapshot;
+import com.nivas.contracts.listing.PropertyStatus;
+
+import io.swagger.v3.oas.annotations.Hidden;
+
+/**
+ * Service-to-service reads. Requires a token with {@code scope=internal}
+ * (enforced for {@code /internal/**} by the shared security config), never a
+ * user token, and is not routed by the gateway.
+ *
+ * <p>The snapshot walk exists for rebuilds, not for steady state: consumers are
+ * kept current by the event stream, and use this only to build a read model
+ * from nothing (a new index, a new service, a replay after data loss). It
+ * returns the same {@link ListingSnapshot} the events carry, so a consumer has
+ * exactly one mapping to maintain.
+ */
+@Hidden
+@RestController
+@RequestMapping("/internal")
+public class InternalListingController {
+
+    private static final UUID START = new UUID(Long.MIN_VALUE, Long.MIN_VALUE);
+    static final int MAX_PAGE = 500;
+
+    private final PropertyRepository properties;
+    private final LocalityRepository localities;
+    private final ListingSnapshots snapshots;
+
+    public InternalListingController(PropertyRepository properties, LocalityRepository localities,
+            ListingSnapshots snapshots) {
+        this.properties = properties;
+        this.localities = localities;
+        this.snapshots = snapshots;
+    }
+
+    /**
+     * Keyset page of snapshots ordered by id. Pass the last id of the previous
+     * page as {@code after}; an empty {@code items} list means the walk is done.
+     *
+     * @param searchableOnly true (the default) for live listings only, which is
+     *                       what an index rebuild wants
+     */
+    @GetMapping("/listings/snapshots")
+    @Transactional(readOnly = true)
+    public SnapshotPage snapshots(@RequestParam(required = false) UUID after,
+            @RequestParam(defaultValue = "200") int limit,
+            @RequestParam(defaultValue = "true") boolean searchableOnly) {
+        var page = PageRequest.of(0, Math.max(1, Math.min(limit, MAX_PAGE)));
+        UUID from = after == null ? START : after;
+        List<UUID> ids = searchableOnly
+                ? properties.findIdsByStatusAfter(PropertyStatus.ACTIVE, from, page)
+                : properties.findIdsAfter(from, page);
+        List<ListingSnapshot> items = ids.stream()
+                .map(id -> properties.findByIdWithDetail(id).orElse(null))
+                .filter(java.util.Objects::nonNull)
+                .map(snapshots::of)
+                .toList();
+        UUID next = ids.isEmpty() ? null : ids.getLast();
+        return new SnapshotPage(items, next);
+    }
+
+    @GetMapping("/listings/{id}")
+    @Transactional(readOnly = true)
+    public ListingSnapshot listing(@PathVariable UUID id) {
+        return properties.findByIdWithDetail(id).map(snapshots::of)
+                .orElseThrow(() -> NotFoundException.of("Listing", id));
+    }
+
+    @GetMapping("/localities/{slug}")
+    @Transactional(readOnly = true)
+    public LocalityResponse locality(@PathVariable String slug) {
+        return localities.findBySlug(slug).map(LocalityResponse::from)
+                .orElseThrow(() -> NotFoundException.of("Locality", slug));
+    }
+
+    public record SnapshotPage(List<ListingSnapshot> items, UUID next) {
+    }
+}

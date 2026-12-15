@@ -20,7 +20,7 @@ import com.nivas.billing.domain.Subscription;
 import com.nivas.billing.domain.SubscriptionStatus;
 import com.nivas.billing.gateway.PaymentGateway;
 import com.nivas.catalog.PropertyRepository;
-import com.nivas.catalog.domain.PropertyStatus;
+import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.common.exception.BadRequestException;
 import com.nivas.common.exception.ConflictException;
 import com.nivas.common.exception.NotFoundException;

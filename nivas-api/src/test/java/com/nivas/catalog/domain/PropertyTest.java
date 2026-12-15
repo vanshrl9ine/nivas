@@ -10,7 +10,7 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import com.nivas.auth.domain.Role;
+import com.nivas.contracts.identity.Role;
 import com.nivas.auth.domain.User;
 import com.nivas.common.exception.BadRequestException;
 

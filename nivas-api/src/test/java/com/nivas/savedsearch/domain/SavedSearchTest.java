@@ -11,7 +11,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import com.nivas.auth.domain.Role;
+import com.nivas.contracts.identity.Role;
 import com.nivas.auth.domain.User;
 
 /**

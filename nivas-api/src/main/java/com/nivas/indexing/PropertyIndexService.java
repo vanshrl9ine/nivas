@@ -16,7 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.nivas.catalog.PropertyRepository;
 import com.nivas.catalog.domain.Property;
-import com.nivas.catalog.domain.PropertyStatus;
+import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.search.document.PropertyDocument;
 
 /**

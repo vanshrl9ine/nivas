@@ -23,7 +23,7 @@ import org.springframework.data.elasticsearch.core.suggest.response.Suggest;
 import org.springframework.stereotype.Service;
 
 import com.nivas.analytics.ViewCounterService;
-import com.nivas.catalog.domain.PropertyStatus;
+import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.search.document.PropertyDocument;
 import com.nivas.search.dto.SearchDtos.PropertySummary;
 import com.nivas.search.dto.SearchDtos.SuggestionResponse;

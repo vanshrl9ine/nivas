@@ -13,13 +13,13 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
 import com.nivas.catalog.LocalityRepository;
-import com.nivas.catalog.domain.Amenity;
-import com.nivas.catalog.domain.Facing;
-import com.nivas.catalog.domain.Furnishing;
-import com.nivas.catalog.domain.ListingType;
-import com.nivas.catalog.domain.PossessionStatus;
-import com.nivas.catalog.domain.PropertyType;
-import com.nivas.catalog.domain.TenantPreference;
+import com.nivas.contracts.listing.Amenity;
+import com.nivas.contracts.listing.Facing;
+import com.nivas.contracts.listing.Furnishing;
+import com.nivas.contracts.listing.ListingType;
+import com.nivas.contracts.listing.PossessionStatus;
+import com.nivas.contracts.listing.PropertyType;
+import com.nivas.contracts.listing.TenantPreference;
 import com.nivas.search.SearchRequestBuilder;
 import com.nivas.search.dto.SearchDtos.SearchRequest;
 

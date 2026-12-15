@@ -3,10 +3,10 @@ package com.nivas.search;
 import java.math.BigDecimal;
 import java.util.List;
 
-import com.nivas.catalog.domain.Amenity;
-import com.nivas.catalog.domain.Furnishing;
-import com.nivas.catalog.domain.ListingType;
-import com.nivas.catalog.domain.PropertyType;
+import com.nivas.contracts.listing.Amenity;
+import com.nivas.contracts.listing.Furnishing;
+import com.nivas.contracts.listing.ListingType;
+import com.nivas.contracts.listing.PropertyType;
 import com.nivas.search.dto.SearchDtos.SearchRequest;
 import com.nivas.search.dto.SearchDtos.SortOption;
 
@@ -61,9 +61,9 @@ public final class SearchRequestBuilder {
     private Integer minImageCount;
     private Integer newInLastDays;
     private java.time.LocalDate availableBy;
-    private List<com.nivas.catalog.domain.PossessionStatus> possessionStatuses;
-    private com.nivas.catalog.domain.TenantPreference tenantPreference;
-    private List<com.nivas.catalog.domain.Facing> facings;
+    private List<com.nivas.contracts.listing.PossessionStatus> possessionStatuses;
+    private com.nivas.contracts.listing.TenantPreference tenantPreference;
+    private List<com.nivas.contracts.listing.Facing> facings;
     private Boolean reraApprovedOnly;
     private Boolean priceReducedOnly;
     private Integer page;
@@ -180,12 +180,12 @@ public final class SearchRequestBuilder {
         return this;
     }
 
-    public SearchRequestBuilder possessionStatuses(com.nivas.catalog.domain.PossessionStatus... values) {
+    public SearchRequestBuilder possessionStatuses(com.nivas.contracts.listing.PossessionStatus... values) {
         this.possessionStatuses = List.of(values);
         return this;
     }
 
-    public SearchRequestBuilder tenantPreference(com.nivas.catalog.domain.TenantPreference value) {
+    public SearchRequestBuilder tenantPreference(com.nivas.contracts.listing.TenantPreference value) {
         this.tenantPreference = value;
         return this;
     }
@@ -308,12 +308,12 @@ public final class SearchRequestBuilder {
         return this;
     }
 
-    public SearchRequestBuilder possessionStatuses(List<com.nivas.catalog.domain.PossessionStatus> values) {
+    public SearchRequestBuilder possessionStatuses(List<com.nivas.contracts.listing.PossessionStatus> values) {
         this.possessionStatuses = values;
         return this;
     }
 
-    public SearchRequestBuilder facings(List<com.nivas.catalog.domain.Facing> values) {
+    public SearchRequestBuilder facings(List<com.nivas.contracts.listing.Facing> values) {
         this.facings = values;
         return this;
     }

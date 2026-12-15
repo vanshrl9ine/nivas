@@ -11,7 +11,7 @@ import org.springframework.data.elasticsearch.core.geo.GeoPoint;
 import org.springframework.data.elasticsearch.core.suggest.Completion;
 import org.springframework.stereotype.Component;
 
-import com.nivas.catalog.domain.Amenity;
+import com.nivas.contracts.listing.Amenity;
 import com.nivas.catalog.domain.Locality;
 import com.nivas.catalog.domain.Property;
 import com.nivas.catalog.PropertyPriceChangeRepository;

@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.nivas.auth.UserRepository;
-import com.nivas.auth.domain.Role;
+import com.nivas.contracts.identity.Role;
 import com.nivas.auth.domain.User;
 import com.nivas.catalog.PropertyRepository;
 import com.nivas.catalog.domain.Property;

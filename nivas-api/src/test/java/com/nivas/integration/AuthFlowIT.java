@@ -11,7 +11,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.BadCredentialsException;
 
 import com.nivas.auth.AuthService;
-import com.nivas.auth.domain.Role;
+import com.nivas.contracts.identity.Role;
 import com.nivas.auth.dto.AuthDtos.LoginRequest;
 import com.nivas.auth.dto.AuthDtos.RegisterRequest;
 import com.nivas.auth.dto.AuthDtos.TokenResponse;

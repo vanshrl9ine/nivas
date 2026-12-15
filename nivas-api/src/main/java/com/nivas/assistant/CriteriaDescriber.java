@@ -25,7 +25,7 @@ final class CriteriaDescriber {
         List<String> parts = new ArrayList<>();
 
         if (request.listingType() != null) {
-            parts.add(request.listingType() == com.nivas.catalog.domain.ListingType.RENT
+            parts.add(request.listingType() == com.nivas.contracts.listing.ListingType.RENT
                     ? "to rent" : "to buy");
         }
         if (notEmpty(request.bedrooms())) {

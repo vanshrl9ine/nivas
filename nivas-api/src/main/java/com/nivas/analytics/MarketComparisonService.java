@@ -15,7 +15,7 @@ import org.springframework.stereotype.Service;
 
 import com.nivas.analytics.dto.AnalyticsDtos.MarketComparison;
 import com.nivas.catalog.domain.Property;
-import com.nivas.catalog.domain.PropertyStatus;
+import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.search.document.PropertyDocument;
 
 import co.elastic.clients.elasticsearch._types.aggregations.Aggregation;

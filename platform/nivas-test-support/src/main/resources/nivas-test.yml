@@ -1,0 +1,15 @@
+# Imported by each service's application-test.yml (spring.config.import).
+# Points token validation at the fixed TEST key that TestTokens signs with.
+nivas:
+  security:
+    issuer: nivas
+    public-key: |
+      -----BEGIN PUBLIC KEY-----
+      MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5ngBpDjuytH+pYFC1dVw
+      N4JUzToOIfQRXiDakJZiqQ+C6tQ6dbw9B9/a0TdzuVB0yE8bS7QRWgd5jg9g493w
+      KNfVAmMhM+xQE1UYccoc6NIUSTMg/Y3M6i0iDNBlyRNUXax9qWKiYZ8kNt5NFo2H
+      ck3ox9eSyq3nPLY/LAfAYQ9WnbIQqFNSct91gQz9HFZ0AoYVzw49mvVXuLM19ur2
+      0vdrLCoDPNKFIdQQ+AdYaDcRCDMEnCmiCD1G44kam1slEHsfDaNh6K/g83T9gh2o
+      +OJNiwVThXzge7bhRtaQvi+qFEG6iH5RA6pzaIIL6+xC7ZnpZiOsyAlPEXQsfRu+
+      yQIDAQAB
+      -----END PUBLIC KEY-----

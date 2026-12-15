@@ -13,11 +13,11 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import com.nivas.catalog.LocalityRepository;
-import com.nivas.catalog.domain.Amenity;
-import com.nivas.catalog.domain.ListingType;
+import com.nivas.contracts.listing.Amenity;
+import com.nivas.contracts.listing.ListingType;
 import com.nivas.catalog.domain.Locality;
-import com.nivas.catalog.domain.PossessionStatus;
-import com.nivas.catalog.domain.TenantPreference;
+import com.nivas.contracts.listing.PossessionStatus;
+import com.nivas.contracts.listing.TenantPreference;
 import com.nivas.search.dto.SearchDtos.SearchRequest;
 
 /**

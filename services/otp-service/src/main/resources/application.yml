@@ -1,0 +1,51 @@
+spring:
+  application:
+    name: otp-service
+  threads:
+    virtual:
+      enabled: true
+  data:
+    redis:
+      host: ${NIVAS_REDIS_HOST:localhost}
+      port: ${NIVAS_REDIS_PORT:6379}
+      timeout: 2s
+      lettuce:
+        pool:
+          enabled: true
+          max-wait: 2s
+  kafka:
+    bootstrap-servers: ${NIVAS_KAFKA_SERVERS:localhost:29092}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+
+server:
+  port: ${NIVAS_PORT:8089}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+nivas:
+  security:
+    issuer: nivas
+    jwk-set-uri: ${NIVAS_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+  otp:
+    # Dev-only default. Must be overridden, and kept out of Redis, everywhere real.
+    pepper: ${NIVAS_OTP_PEPPER:dev-only-otp-pepper-change-me-0123456789}
+    code-ttl: 10m
+    cooldown: 30s
+    max-attempts: 5
+    hourly-limit: 5
+    daily-limit: 10

@@ -13,9 +13,9 @@ import org.junit.jupiter.api.Test;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.nivas.catalog.domain.Amenity;
-import com.nivas.catalog.domain.ListingType;
-import com.nivas.catalog.domain.PropertyType;
+import com.nivas.contracts.listing.Amenity;
+import com.nivas.contracts.listing.ListingType;
+import com.nivas.contracts.listing.PropertyType;
 import com.nivas.search.dto.SearchDtos.SearchRequest;
 import com.nivas.search.dto.SearchDtos.SortOption;
 
