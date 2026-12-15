@@ -21,18 +21,23 @@ prevent exactly that.
 
 ### The services
 
-| Service | Owns | Store | Talks to |
-| --- | --- | --- | --- |
-| `gateway` | Routing, CORS, edge rate limits, request ids | Redis | every service (HTTP) |
-| `identity-service` | Users, passwords, refresh tokens, **signing keys**, service clients | Postgres `identity`, Redis | `otp-service` (HTTP) |
-| `otp-service` | One-time codes: issue, verify, quotas | Redis only | emits `notification.requested` |
-| `listing-service` | Listings, localities, price history, entitlement replica | Postgres `listing`, Redis | emits `listing.changed`, `listing.viewed` |
-| `search-service` | The Elasticsearch index, search, suggest, trending, similar, home feed, assistant | Elasticsearch, Redis | consumes `listing.*`; calls `monetization` for placements |
-| `lead-service` | Enquiries, seller CRM (status, notes, follow-ups), response time | Postgres `lead`, Redis | consumes `listing.changed`; emits `lead.*` |
-| `engagement-service` | Shortlists, recently viewed, saved searches + alerts, locality reviews | Postgres `engagement` | calls `search`, `listing`; emits `notification.requested` |
-| `monetization-service` | Packages, orders, payments, webhooks, subscriptions, entitlements, placements | Postgres `monetization` | consumes `listing.changed`; emits `billing.*` |
-| `analytics-service` | Seller dashboards, market comparison | Postgres `analytics` | consumes `listing.*`, `lead.*` |
-| `notification-service` | Delivery (email/SMS/in-app), templates, delivery log, seller inbox | Postgres `notification` | consumes `notification.requested`, `lead.*`, `billing.*` |
+| Service | Port | Owns | Store | Publishes | Consumes / calls |
+| --- | --- | --- | --- | --- | --- |
+| `gateway` | 8080 | Routing, CORS, edge rate limit, request ids | Redis | — | every service (HTTP) |
+| `identity-service` | 8081 | Users, passwords, refresh tokens, **signing keys**, service clients | Postgres `identity`, Redis | `nivas.user.v1` | calls `otp-service` |
+| `listing-service` | 8082 | Listings and their lifecycle (publish, refresh, expire, close, repost), localities, price history, quality score, seller profile and entitlement replicas | Postgres `listing`, Redis | `nivas.listing.v1`, `nivas.listing-views.v1` | `user`, `billing` |
+| `search-service` | 8083 | The Elasticsearch index, search, suggest, trending, similar, home feed, assistant | Elasticsearch, Redis | — | `listing`, `listing-views`; calls `listing` (rebuild, localities) and `monetization` (placements) |
+| `lead-service` | 8084 | Enquiries, seller CRM (status, notes, follow-ups, CSV export), response time | Postgres `lead`, Redis | `nivas.lead.v1`, `nivas.notification.v1` | `listing` |
+| `engagement-service` | 8085 | Shortlists, compare, recently viewed, saved searches and alerts, locality reviews | Postgres `engagement`, Redis | `nivas.notification.v1` | `listing`, `listing-views`, `user`; calls `search` (`POST /internal/search`) |
+| `monetization-service` | 8086 | Packages, coupons, orders, payments, webhooks, invoices, subscriptions, entitlements, placements | Postgres `monetization` | `nivas.billing.v1`, `nivas.notification.v1` | `listing` |
+| `analytics-service` | 8087 | Seller dashboards, funnel, response time, price position and estimate | Postgres `analytics` | — | `listing`, `listing-views`, `lead` |
+| `notification-service` | 8088 | Delivery (email, SMS, push, in-app), templates, retries, delivery log, seller inbox | Postgres `notification` | — | `notification`, `user` |
+| `otp-service` | 8089 | One-time codes: issue, verify, quotas | Redis only | `nivas.notification.v1` | — |
+
+Producers that want a message delivered publish a `NotificationRequested` on
+`nivas.notification.v1` with a `dedupeKey`; they do not know how it is delivered.
+Only `notification-service` owns channels and contact details (kept current from
+`nivas.user.v1`).
 
 Each service is its own Spring Boot application with its own database (one
 Postgres *server* in development, one *database per service*, no shared tables),
@@ -72,7 +77,7 @@ the one case that needs it: a full index rebuild pages through
 ### Rule 3 — the outbox is everywhere, and so is the inbox
 
 Every service that publishes uses the transactional outbox from ADR 0002, now a
-shared library (`platform/nivas-outbox`). Every consumer that writes to Postgres
+shared library (`platform/nivas-messaging`). Every consumer that writes to Postgres
 records the `eventId` in `inbox_events` **in the same transaction** as its
 writes, so redelivery is a no-op rather than a double count. Consumers without a
 database (search) are idempotent by construction (external versions, `ZADD`).
@@ -113,11 +118,49 @@ seller analytics) falls back to empty rather than failing the page.
 
 ### Shared code is small on purpose
 
-`platform/` holds three libraries: `nivas-contracts` (event and enum types,
-nothing else), `nivas-commons` (error format, security config, rate limiter,
-HTTP client conventions) and `nivas-outbox`. They are built in the same
+`platform/` holds three runtime libraries: `nivas-contracts` (event and enum
+types, nothing else), `nivas-commons` (error format, resource-server security,
+rate limiter, Redis cache, HTTP clients with circuit breakers, OpenAPI) and
+`nivas-messaging` (outbox, relay, inbox, dead-letter handling), plus
+`nivas-test-support` for tests (containers, test tokens). They are built in the same
 reactor, so a contract change breaks the build of every consumer immediately
 instead of at runtime.
+
+### The gateway routes; it does not authenticate
+
+The gateway is Spring Cloud Gateway (server WebMVC, so it runs on virtual
+threads like everything else). It owns the concerns that belong at the edge and
+nowhere else:
+
+- `/internal/**`, `/oauth2/**` and other services' `/actuator/**` return 404
+  from outside, so the internal surface is not reachable even by mistake.
+- Client-supplied `X-Forwarded-For`, `Forwarded`, `X-Real-IP` and
+  `X-Forwarded-Host/Proto/Port` are replaced or stripped, so per-IP limits and
+  anonymous viewer keys downstream cannot be spoofed.
+- Every request gets an `X-Request-Id` (kept if well-formed), and a coarse
+  per-IP limit runs in Redis; it fails open, because the services keep their
+  own finer limits.
+- CORS is answered once at the edge, and `Origin` is removed before proxying.
+
+It does not validate tokens: that is Rule 4.
+
+### The search index is rebuilt without downtime
+
+The index is a pure projection, so it is rebuilt rather than migrated:
+`properties` is an **alias** over a concrete `properties_<timestamp>` index. A
+rebuild creates a new index, sets a short-lived Redis marker so live updates
+are written to both indices, pages every listing snapshot from
+`listing-service`, swaps the alias atomically, then clears the marker. A listing
+that stops being live is kept as a **tombstone** (status, no suggestion) rather
+than deleted, because a delete has no version and a late, older snapshot could
+otherwise bring it back. Every query filters on `status = ACTIVE`; tombstones
+are purged after seven days.
+
+### Platform version
+
+All services build on Spring Boot 4.2 and the Spring Cloud 2026.0 release train
+(the first that supports Boot 4.2; the gateway needs it). One parent POM pins
+both, so services cannot drift apart.
 
 ## What it costs
 
@@ -135,6 +178,11 @@ instead of at runtime.
   and grant entitlements in one transaction. Both now live in
   `monetization-service` for exactly that reason: the boundary was drawn
   around the transaction, not around a noun.
+
+- **Ordering is per aggregate, and not every aggregate has a version yet.**
+  Listing events carry the row version and are applied newest-wins.
+  Entitlement and lead events carry version 0 and are ordered by `occurredAt`,
+  which is good enough on one partition per key but not a guarantee.
 
 ## Migrating existing data
 
