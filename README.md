@@ -1,33 +1,38 @@
 # Nivas
 
-A property search platform, built backend-first.
+A property search platform, built backend-first, as ten services behind one
+gateway.
 
-Postgres is the system of record. Elasticsearch serves search and is kept in step
-through a **transactional outbox**, so it can always be rebuilt from the database.
-Redis handles caching, distributed rate limiting and view counting. Paid
-promotion is modelled as slot inventory that Postgres itself refuses to
-double-book.
+Each service owns its own database and talks to the others through events, so
+search can scale independently of listing writes, payments run with a small
+blast radius, and enquiries keep working when search is down. Postgres is the
+system of record for each service. Elasticsearch serves search and is fed by a
+**transactional outbox**, so it can always be rebuilt. Redis handles caching,
+distributed rate limiting and view counting. Paid promotion is modelled as slot
+inventory that Postgres itself refuses to double-book.
 
 ```mermaid
 flowchart LR
-    WEB["Next.js<br/><i>nivas-web</i>"] -->|REST| API["Spring Boot API"]
+    WEB["Next.js<br/><i>nivas-web</i>"] -->|REST| GW["gateway"]
+    GW --> ID["identity · otp"]
+    GW --> LST["listing"]
+    GW --> SRCH["search"]
+    GW --> OTHER["lead · engagement · monetization<br/>analytics · notification"]
 
-    API -->|"write + outbox row<br/><b>one transaction</b>"| PG[("Postgres<br/><b>system of record</b>")]
-    API -->|search| ES[("Elasticsearch<br/><b>derived index</b>")]
-    API -.->|"cache · rate limits · counters"| RD[("Redis")]
-
-    PG -->|"poll SKIP LOCKED"| RELAY["Outbox relay"]
-    RELAY --> KFK{{Kafka}}
-    KFK --> IDX["Indexer"]
-    IDX -->|"re-read truth"| PG
-    IDX -->|"upsert, external version"| ES
+    LST -->|"write + outbox row<br/><b>one transaction</b>"| PG[("Postgres<br/>one db per service")]
+    PG -->|"relay, SKIP LOCKED"| KFK{{Kafka}}
+    KFK -->|"listing snapshot"| SRCH
+    KFK --> OTHER
+    SRCH -->|"upsert, external version"| ES[("Elasticsearch<br/><b>derived index</b>")]
 
     classDef store fill:#e8f0fe,stroke:#4285f4,color:#1a1a1a
     classDef derived fill:#fef7e0,stroke:#f9ab00,color:#1a1a1a
-    class PG,RD store
+    class PG store
     class ES derived
 ```
 
+The service boundaries, and the rules that stop them turning into a distributed
+monolith, are in [ADR 0008](docs/adr/0008-microservices.md).
 Sequence diagrams for the write and read paths are in
 [`docs/architecture.md`](docs/architecture.md).
 
@@ -42,10 +47,11 @@ Writing to Postgres and then to Elasticsearch is a dual write: if the second cal
 fails, a listing exists but is unfindable, and nothing ever notices. Instead every
 listing change writes an `outbox_events` row *in the same transaction*. A relay
 polls that table with `FOR UPDATE SKIP LOCKED` — so it is safe to run on every
-node — and publishes to Kafka. The indexer consumes, re-reads current state from
-Postgres, and writes to Elasticsearch with an **external version** taken from the
-row's optimistic-lock version. A redelivered or out-of-order event is therefore
-rejected by the index rather than reinstating stale data.
+node — and publishes to Kafka. The event carries the full listing snapshot, taken after the
+flush, so it holds the committed row version. The search service has no
+connection to the listing database at all: it writes the snapshot to
+Elasticsearch with an **external version**, so a redelivered or out-of-order
+event is rejected by the index rather than reinstating stale data.
 
 **Search quality lives in the mapping, not in the query.** The index is authored
 as JSON — edge-ngram autocomplete with a separate search analyzer, search-time
@@ -135,8 +141,9 @@ not "how many views" but "is that good, and which listing is the problem".
 - The daily series is **gap-filled with zeroes**, because a chart that
   interpolates between two distant points draws steady traffic on days that had
   none.
-- **Price against the market** — quartiles over comparable live listings from
-  Elasticsearch, same city, listing type and bedroom count. Percentiles rather
+- **Price against the market** — quartiles over comparable live listings, same
+  city, listing type and bedroom count, from the analytics service's own copy of
+  live listings (built from events, so dashboards never query another service). Percentiles rather
   than a mean: property prices are heavily right-skewed and an average is dragged
   around by a handful of penthouses. Below three comparables it says so instead of
   describing the sample.
@@ -148,11 +155,24 @@ the service rather than trusted from a path parameter.
 
 Requires JDK 21 and Docker.
 
+Everything in containers:
+
+```bash
+docker compose -f infra/docker-compose.yml --profile apps up -d --build
+```
+
+Or the backing services in Docker and the services on the host, which is
+quicker to iterate on:
+
 ```bash
 source scripts/env.sh                              # puts JDK 21 on PATH
 docker compose -f infra/docker-compose.yml up -d   # postgres, redis, elasticsearch, kafka
-cd nivas-api && ./mvnw spring-boot:run
+./mvnw -q -DskipTests install                      # build the platform libraries once
+./mvnw -pl services/identity-service spring-boot:run   # one terminal per service
 ```
+
+Start `identity-service` first: the others fetch its signing keys. Each service
+runs on its own port and defaults to `localhost` for everything it needs.
 
 Add observability, or Kibana:
 
@@ -162,16 +182,17 @@ docker compose -f infra/docker-compose.yml --profile observability up -d
 
 | What | Where |
 | --- | --- |
-| API | http://localhost:8080 |
-| Swagger UI | http://localhost:8080/swagger-ui.html |
-| Health | http://localhost:8080/actuator/health |
-| Metrics | http://localhost:8080/actuator/prometheus |
+| API (through the gateway) | http://localhost:8080 |
+| A service directly | http://localhost:8081 to 8089 (see the table in ADR 0008) |
+| Swagger UI | `/swagger-ui.html` on each service's port |
+| Health, metrics | `/actuator/health`, `/actuator/prometheus` on each service's port |
 | Kibana (`--profile tools`) | http://localhost:5601 |
 | Prometheus (`--profile observability`) | http://localhost:9090 |
 | Grafana (`--profile observability`) | http://localhost:3001 |
 
-Flyway creates the schema and seeds ~33 localities across eight cities on first
-start, so filters and facets have something to work with immediately.
+Postgres creates one database per service on first start. Each service runs its
+own Flyway migrations; listing seeds ~33 localities across eight cities, so
+filters and facets have something to work with immediately.
 
 Then load some listings:
 
@@ -190,8 +211,9 @@ It prints demo credentials when it finishes.
 ## Testing
 
 ```bash
-./mvnw test      # unit tests — fast, no Docker needed
-./mvnw verify    # adds integration tests against real containers
+./mvnw test      # unit tests for every service — fast, no Docker needed
+./mvnw verify    # adds each service's integration tests against real containers
+./mvnw -pl services/search-service -am verify   # one service and what it depends on
 ```
 
 Unit tests cover the listing state machine, aggregate invariants, JWT handling,
@@ -202,9 +224,11 @@ milliseconds rather than behind a container boot. A further test reflects over
 `PropertyDocument` and checks every field exists in the hand-written mapping,
 which is what keeps `dynamic: strict` from turning a rename into a runtime failure.
 
-Integration tests use Testcontainers and exercise the real seams: the full
-write → outbox → Kafka → index → search pipeline, refresh-token rotation, and the
-Lua rate limiter under genuine concurrency.
+Integration tests use Testcontainers and exercise the real seams of each service:
+listing snapshots → Kafka → index → search, event-fed replicas (quota after an
+upgrade, seller names after a profile change), the internal endpoints refusing
+user tokens, and the gateway's routing and header hygiene against stub
+services.
 
 The billing and placement suites go after the parts where being wrong costs money:
 the free-plan quota gate, a signed webhook fulfilling an order exactly once, a
@@ -310,7 +334,16 @@ system working, so those are excluded from the failure rate.
 | `GET` | `/api/v1/me/entitlements` | Current plan, quota used and remaining |
 | `GET` | `/api/v1/analytics/overview` | Portfolio views, enquiries, conversion |
 | `GET` | `/api/v1/analytics/listings/{id}` | One listing, with its price against the market |
-| `POST` | `/api/v1/admin/index/rebuild` | Rebuilds the index from Postgres |
+| `POST` | `/api/v1/properties/{id}/refresh` | Moves a live listing back up; once a day |
+| `POST` | `/api/v1/properties/{id}/repost` | Puts an expired or closed listing back through review |
+| `GET` | `/api/v1/properties/{id}/quality` | Score out of 100 and the tips worth the most points |
+| `PATCH` | `/api/v1/leads/{id}` | Lead status in the seller CRM |
+| `POST` | `/api/v1/leads/{id}/notes` | Private notes on an enquiry |
+| `PUT` | `/api/v1/leads/{id}/follow-up` | Schedule a follow-up; `GET /api/v1/leads/follow-ups` lists due ones |
+| `GET` | `/api/v1/leads/export.csv` | Every enquiry, for the seller's own tools |
+| `GET` | `/api/v1/orders/{id}/invoice` | GST invoice with a financial-year number |
+| `GET` | `/api/v1/notifications` | The in-app inbox; `unread-count`, `read-all` |
+| `POST` | `/api/v1/admin/index/rebuild` | Rebuilds the index from listing snapshots, then swaps the alias |
 
 A search combining most of it:
 
@@ -335,27 +368,31 @@ Returns results, per-dimension facet counts and price statistics in one round tr
 
 ```
 nivas/
-├── nivas-api/          Spring Boot 4 service
-│   └── src/main/java/com/nivas/
-│       ├── auth/       registration, JWT, refresh-token rotation
-│       ├── catalog/    the Property aggregate and its write side
-│       ├── search/     query construction, facets, geo
-│       ├── indexing/   document projection and the Kafka consumer
-│       ├── outbox/     transactional outbox and relay
-│       ├── lead/       enquiries
-│       ├── billing/    packages, quotas, orders, the gateway port
-│       ├── placement/  slot inventory and booking
-│       ├── home/       server-composed city and national home pages
-│       ├── analytics/  Redis view counters, seller dashboards
-│       └── common/     errors, pagination, rate limiting
-├── infra/              docker-compose, Prometheus, Grafana
-├── docs/adr/           the decisions, and what they cost
+├── platform/
+│   ├── nivas-contracts/      event envelope, topics, shared enums — nothing else
+│   ├── nivas-commons/        errors, resource-server security, rate limiter, cache, HTTP clients
+│   ├── nivas-messaging/      outbox, relay, inbox, dead-letter handling
+│   └── nivas-test-support/   containers and test tokens
+├── services/
+│   ├── gateway/              routing, CORS, edge rate limit, request ids
+│   ├── identity-service/     users, tokens, signing keys (JWKS)
+│   ├── otp-service/          one-time codes
+│   ├── listing-service/      listings and their lifecycle, localities, views
+│   ├── search-service/       the index, search, home feed, trending, assistant
+│   ├── lead-service/         enquiries and the seller CRM
+│   ├── engagement-service/   shortlists, compare, saved searches, reviews
+│   ├── monetization-service/ packages, orders, payments, invoices, placements
+│   ├── analytics-service/    seller dashboards built from events
+│   └── notification-service/ email, SMS, push and the in-app inbox
+├── nivas-web/                Next.js front end
+├── infra/                    docker-compose, Postgres init, Prometheus, Grafana
+├── docs/adr/                 the decisions, and what they cost
 └── scripts/
 ```
 
 ## Stack
 
-Java 21 (virtual threads) · Spring Boot 4.1 · Spring Security 7 · Postgres 17 ·
+Java 21 (virtual threads) · Spring Boot 4.2 · Spring Cloud Gateway · Spring Security 7 · Postgres 17 ·
 Elasticsearch 9 · Redis 7 · Kafka (KRaft) · Flyway · Testcontainers ·
 Micrometer + Prometheus + Grafana · springdoc OpenAPI
 
@@ -370,3 +407,4 @@ Each of these is written up in [`docs/adr/`](docs/adr/), including what it costs
 5. [Search relevance and the index mapping](docs/adr/0005-search-relevance.md)
 6. [Promotion is slot inventory, enforced by an exclusion constraint](docs/adr/0006-placement-slots.md)
 7. [Payments: a gateway port, and the webhook as the only source of truth](docs/adr/0007-payments-and-webhooks.md)
+8. [Splitting the monolith into services](docs/adr/0008-microservices.md)
