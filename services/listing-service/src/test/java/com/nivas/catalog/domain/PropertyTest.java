@@ -1,5 +1,6 @@
 package com.nivas.catalog.domain;
 
+import com.nivas.contracts.listing.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -10,15 +11,16 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import com.nivas.contracts.identity.Role;
-import com.nivas.auth.domain.User;
+import java.time.Duration;
+import java.util.UUID;
 import com.nivas.common.exception.BadRequestException;
 
 class PropertyTest {
 
+    private static final Duration PERIOD = Duration.ofDays(60);
+
     private static Property draft() {
-        User owner = new User("owner@nivas.test", "hash", "Owner", null, Role.OWNER);
-        return new Property(owner, "2 BHK in Koramangala", ListingType.RENT, PropertyType.APARTMENT,
+        return new Property(UUID.randomUUID(), "2 BHK in Koramangala", ListingType.RENT, PropertyType.APARTMENT,
                 new BigDecimal("35000.00"), "Bengaluru", "Karnataka");
     }
 
@@ -46,7 +48,7 @@ class PropertyTest {
         property.updateLayout((short) 2, (short) 2, null, null, 1100, null, null, null, null);
         property.transitionTo(PropertyStatus.PENDING_REVIEW);
 
-        assertThatThrownBy(property::publish)
+        assertThatThrownBy(() -> property.publish(PERIOD))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("coordinates");
     }
@@ -59,7 +61,7 @@ class PropertyTest {
         property.updateLayout((short) 2, null, null, null, null, null, null, null, null);
         property.transitionTo(PropertyStatus.PENDING_REVIEW);
 
-        assertThatThrownBy(property::publish)
+        assertThatThrownBy(() -> property.publish(PERIOD))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("photo");
     }
@@ -68,7 +70,7 @@ class PropertyTest {
     @DisplayName("publishing sets publishedAt and makes the listing searchable")
     void publishSucceeds() {
         Property property = publishable();
-        property.publish();
+        property.publish(PERIOD);
 
         assertThat(property.getStatus()).isEqualTo(PropertyStatus.ACTIVE);
         assertThat(property.getPublishedAt()).isNotNull();
@@ -167,5 +169,65 @@ class PropertyTest {
         Property other = draft();
         other.replaceAmenities(EnumSet.noneOf(Amenity.class));
         assertThat(other.needsReindex()).isFalse();
+    }
+
+    @Test
+    @DisplayName("publishing starts the listing period")
+    void publishSetsExpiry() {
+        Property property = publishable();
+        property.publish(PERIOD);
+
+        assertThat(property.getExpiresAt()).isAfter(property.getPublishedAt().plus(Duration.ofDays(59)));
+        assertThat(property.getRefreshedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("refresh pushes the expiry out and counts as a search-visible change")
+    void refreshExtendsExpiry() {
+        Property property = publishable();
+        property.publish(Duration.ofDays(1));
+        var before = property.getExpiresAt();
+
+        property.refresh(PERIOD);
+
+        assertThat(property.getExpiresAt()).isAfter(before);
+        assertThat(property.needsReindex()).isTrue();
+    }
+
+    @Test
+    @DisplayName("only a live listing can be refreshed")
+    void refreshRequiresActive() {
+        assertThatThrownBy(() -> draft().refresh(PERIOD))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("repost");
+    }
+
+    @Test
+    @DisplayName("an expired listing can be reposted with everything intact")
+    void expireThenRepost() {
+        Property property = publishable();
+        property.publish(PERIOD);
+
+        property.expire();
+        assertThat(property.getStatus()).isEqualTo(PropertyStatus.EXPIRED);
+        assertThat(property.getStatus().isSearchable()).isFalse();
+        assertThat(property.getClosedReason()).isEqualTo("EXPIRED");
+
+        property.publish(PERIOD);
+        assertThat(property.getStatus()).isEqualTo(PropertyStatus.ACTIVE);
+        assertThat(property.getClosedReason()).isNull();
+        assertThat(property.getImages()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("closing records why")
+    void closeKeepsReason() {
+        Property property = publishable();
+        property.publish(PERIOD);
+
+        property.close(PropertyStatus.RENTED, "RENTED_ON_NIVAS");
+
+        assertThat(property.getStatus()).isEqualTo(PropertyStatus.RENTED);
+        assertThat(property.getClosedReason()).isEqualTo("RENTED_ON_NIVAS");
     }
 }

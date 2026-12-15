@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 import com.nivas.lead.domain.Lead;
+import com.nivas.lead.domain.LeadNote;
 import com.nivas.lead.domain.LeadStatus;
 
 import jakarta.validation.constraints.Email;
@@ -29,6 +30,17 @@ public final class LeadDtos {
     public record LeadStatusUpdate(@NotNull LeadStatus status) {
     }
 
+    /** {@code followUpAt: null} clears the reminder. */
+    public record FollowUpRequest(Instant followUpAt) {
+    }
+
+    public record CreateNoteRequest(@NotBlank @Size(max = 2000) String body) {
+    }
+
+    /**
+     * Field names kept from the monolith ({@code propertyId}, {@code propertyTitle})
+     * so existing clients keep working; the CRM fields are additions.
+     */
     public record LeadResponse(
             UUID id,
             UUID propertyId,
@@ -39,20 +51,24 @@ public final class LeadDtos {
             String message,
             LeadStatus status,
             String source,
-            Instant createdAt) {
+            Instant createdAt,
+            Instant firstRespondedAt,
+            Instant followUpAt) {
 
         public static LeadResponse from(Lead lead) {
             return new LeadResponse(
                     lead.getId(),
-                    lead.getProperty().getId(),
-                    lead.getProperty().getTitle(),
+                    lead.getListing().getId(),
+                    lead.getListing().getTitle(),
                     lead.getName(),
                     lead.getEmail(),
                     lead.getPhone(),
                     lead.getMessage(),
                     lead.getStatus(),
                     lead.getSource(),
-                    lead.getCreatedAt());
+                    lead.getCreatedAt(),
+                    lead.getFirstRespondedAt(),
+                    lead.getFollowUpAt());
         }
     }
 
@@ -61,6 +77,13 @@ public final class LeadDtos {
 
         public static LeadAcceptedResponse from(Lead lead) {
             return new LeadAcceptedResponse(lead.getId(), lead.getStatus(), lead.getCreatedAt());
+        }
+    }
+
+    public record NoteResponse(UUID id, UUID leadId, String body, Instant createdAt) {
+
+        public static NoteResponse from(LeadNote note) {
+            return new NoteResponse(note.getId(), note.getLeadId(), note.getBody(), note.getCreatedAt());
         }
     }
 }

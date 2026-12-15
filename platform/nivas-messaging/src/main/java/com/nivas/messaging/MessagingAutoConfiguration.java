@@ -65,34 +65,4 @@ public class MessagingAutoConfiguration {
         handler.addNotRetryableExceptions(EventCodec.MalformedEventException.class);
         return handler;
     }
-
-    @Configuration(proxyBeanMethods = false)
-    @ConditionalOnClass(JdbcTemplate.class)
-    @ConditionalOnBean(DataSource.class)
-    @ConditionalOnProperty(prefix = "nivas.outbox", name = "enabled", havingValue = "true", matchIfMissing = true)
-    @EnableScheduling
-    static class OutboxConfiguration {
-
-        @Bean
-        @ConditionalOnMissingBean
-        OutboxRecorder outboxRecorder(JdbcTemplate jdbc, EventCodec codec) {
-            return new OutboxRecorder(jdbc, codec);
-        }
-
-        @Bean
-        @ConditionalOnMissingBean
-        @ConditionalOnBean(KafkaTemplate.class)
-        @ConditionalOnProperty(prefix = "nivas.outbox", name = "relay-enabled", havingValue = "true",
-                matchIfMissing = true)
-        OutboxRelay outboxRelay(JdbcTemplate jdbc, PlatformTransactionManager transactionManager,
-                KafkaTemplate<String, String> kafka, MeterRegistry meters) {
-            return new OutboxRelay(jdbc, new TransactionTemplate(transactionManager), kafka, meters);
-        }
-
-        @Bean
-        @ConditionalOnMissingBean
-        InboxGuard inboxGuard(JdbcTemplate jdbc) {
-            return new InboxGuard(jdbc);
-        }
-    }
 }

@@ -1,5 +1,6 @@
 package com.nivas.config;
 
+import com.nivas.contracts.listing.*;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.math.BigDecimal;
@@ -38,7 +39,7 @@ import com.nivas.catalog.dto.PropertyDtos.PropertyDetailResponse;
  */
 class CacheSerializerRoundTripTest {
 
-    private final GenericJacksonJsonRedisSerializer serializer = new RedisConfig().cacheValueSerializer();
+    private final GenericJacksonJsonRedisSerializer serializer = com.nivas.cache.CacheValueSerializers.json();
 
     private <T> T roundTrip(T value) {
         byte[] written = serializer.serialize(value);
@@ -107,6 +108,7 @@ class CacheSerializerRoundTripTest {
                         0, 1600, 900)),
                 new OwnerResponse(UUID.randomUUID(), "Priya Sharma", "+919876543210"),
                 Instant.parse("2026-07-01T10:00:00Z"),
+                Instant.parse("2026-08-30T10:00:00Z"),
                 Instant.parse("2026-06-01T10:00:00Z"),
                 Instant.parse("2026-07-15T10:00:00Z"));
 

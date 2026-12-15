@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.nivas.common.PageResponse;
 import com.nivas.common.ratelimit.RateLimitSubject;
 import com.nivas.common.ratelimit.RateLimiter;
-import com.nivas.config.NivasProperties;
+import com.nivas.config.LeadProperties;
 import com.nivas.lead.dto.LeadDtos.CreateLeadRequest;
 import com.nivas.lead.dto.LeadDtos.LeadAcceptedResponse;
 import com.nivas.lead.dto.LeadDtos.LeadResponse;
@@ -40,9 +40,9 @@ public class LeadController {
 
     private final LeadService leadService;
     private final RateLimiter rateLimiter;
-    private final NivasProperties properties;
+    private final LeadProperties properties;
 
-    public LeadController(LeadService leadService, RateLimiter rateLimiter, NivasProperties properties) {
+    public LeadController(LeadService leadService, RateLimiter rateLimiter, LeadProperties properties) {
         this.leadService = leadService;
         this.rateLimiter = rateLimiter;
         this.properties = properties;
@@ -51,7 +51,12 @@ public class LeadController {
     /**
      * Open to anonymous callers — requiring an account to ask about a house would
      * cost far more enquiries than the spam it prevents. The defences are instead
-     * a tight rate limit and an idempotency key.
+     * a tight rate limit, an idempotency key, and natural-key dedupe (the same
+     * person asking about the same listing within a day gets the existing lead).
+     *
+     * <p>Still 201 when an existing lead is returned, as the monolith did: the
+     * enquirer's intent ("my enquiry is recorded") holds either way, and telling
+     * an anonymous caller "you already asked" would confirm who asked what.
      */
     @PostMapping("/properties/{propertyId}/leads")
     @ResponseStatus(HttpStatus.CREATED)
@@ -62,7 +67,7 @@ public class LeadController {
             @CurrentUser AppUserPrincipal principal,
             HttpServletRequest httpRequest) {
 
-        NivasProperties.RateLimit.Rule rule = properties.rateLimit().lead();
+        LeadProperties.Rule rule = properties.rateLimit();
         rateLimiter.consume(RATE_LIMIT_BUCKET, RateLimitSubject.of(principal, httpRequest),
                 rule.permits(), rule.window());
 

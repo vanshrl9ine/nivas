@@ -35,9 +35,14 @@ public final class TestTokens {
     public static final String PUBLIC_KEY_PEM = read("nivas-test-public-key.pem");
     public static final String PRIVATE_KEY_PEM = read("nivas-test-signing-key.pem");
 
-    private static final NimbusJwtEncoder ENCODER = NimbusJwtEncoder
-            .withKeyPair(publicKey(), privateKey())
-            .build();
+    /**
+     * Built from an explicit JWK carrying {@code kid=test}. {@code withKeyPair}
+     * produces a key without an id, and the encoder then cannot select a key
+     * for a header that names one ("Failed to select a JWK signing key").
+     */
+    private static final NimbusJwtEncoder ENCODER = new NimbusJwtEncoder(new com.nimbusds.jose.jwk.source.ImmutableJWKSet<>(
+            new com.nimbusds.jose.jwk.JWKSet(new com.nimbusds.jose.jwk.RSAKey.Builder(publicKey())
+                    .privateKey(privateKey()).keyID("test").build())));
 
     private TestTokens() {
     }

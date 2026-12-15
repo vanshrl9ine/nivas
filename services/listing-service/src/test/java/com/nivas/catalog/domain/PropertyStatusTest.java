@@ -1,5 +1,6 @@
 package com.nivas.catalog.domain;
 
+import com.nivas.contracts.listing.*;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.EnumSet;
@@ -67,5 +68,17 @@ class PropertyStatusTest {
     @DisplayName("closed statuses report themselves as closed")
     void closedStatuses(PropertyStatus status) {
         assertThat(status.isClosed()).isTrue();
+    }
+
+    @Test
+    @DisplayName("a live listing can lapse, and a lapsed one can come back or be closed")
+    void expiryTransitions() {
+        assertThat(PropertyStatus.ACTIVE.canTransitionTo(PropertyStatus.EXPIRED)).isTrue();
+        assertThat(PropertyStatus.EXPIRED.canTransitionTo(PropertyStatus.ACTIVE)).isTrue();
+        assertThat(PropertyStatus.EXPIRED.canTransitionTo(PropertyStatus.ARCHIVED)).isTrue();
+        assertThat(PropertyStatus.EXPIRED.isSearchable()).isFalse();
+        // Expired is not closed: that is what makes one-click repost possible.
+        assertThat(PropertyStatus.EXPIRED.isClosed()).isFalse();
+        assertThat(PropertyStatus.DRAFT.canTransitionTo(PropertyStatus.EXPIRED)).isFalse();
     }
 }
