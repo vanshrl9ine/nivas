@@ -1,0 +1,16 @@
+spring:
+  config:
+    import: classpath:nivas-test.yml
+  kafka:
+    consumer:
+      auto-offset-reset: earliest
+nivas:
+  # No identity-service in tests: the client is configured but never reaches a
+  # token endpoint unless a test calls another service.
+  client:
+    token-uri: http://localhost:1/oauth2/token
+  services:
+    listing: http://localhost:1
+    monetization: http://localhost:1
+  search:
+    locality-refresh: PT1H

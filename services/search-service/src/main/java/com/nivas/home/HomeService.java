@@ -18,8 +18,7 @@ import org.springframework.stereotype.Service;
 import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.home.dto.HomeDtos.HomePage;
 import com.nivas.home.dto.HomeDtos.HomeSection;
-import com.nivas.placement.PlacementService;
-import com.nivas.placement.domain.Surface;
+import com.nivas.placement.PlacementClient;
 import com.nivas.search.PropertyDiscoveryService;
 import com.nivas.search.PropertySummaryMapper;
 import com.nivas.search.document.PropertyDocument;
@@ -41,13 +40,13 @@ public class HomeService {
 
     private static final int RAIL_SIZE = 8;
 
-    private final PlacementService placementService;
+    private final PlacementClient placements;
     private final PropertyDiscoveryService discoveryService;
     private final ElasticsearchOperations operations;
 
-    public HomeService(PlacementService placementService, PropertyDiscoveryService discoveryService,
+    public HomeService(PlacementClient placements, PropertyDiscoveryService discoveryService,
             ElasticsearchOperations operations) {
-        this.placementService = placementService;
+        this.placements = placements;
         this.discoveryService = discoveryService;
         this.operations = operations;
     }
@@ -60,11 +59,10 @@ public class HomeService {
      * deliberate commercial decision, expressed as capacity rather than as code.
      */
     public HomePage national() {
-        LocalDate today = LocalDate.now();
         List<HomeSection> sections = new ArrayList<>();
 
         List<PropertySummary> hero = byIds(
-                placementService.livePropertyIds(Surface.NATIONAL_HOME_HERO, null, today));
+                placements.live(PlacementClient.NATIONAL_HOME_HERO, null).listingIds());
         if (!hero.isEmpty()) {
             sections.add(new HomeSection("hero", "Featured across India", "PROMOTED", hero));
         }
@@ -85,23 +83,24 @@ public class HomeService {
      *
      * <p>When an audience maximizer holds the hero, the page becomes that one
      * listing plus a short "also in this city" rail. Nothing checks a takeover
-     * flag — {@link PlacementService#isTakenOver} derives it from whether a
+     * flag — monetization-service derives it from whether a
      * single listing holds every hero slot, which is the whole point of
      * modelling promotion as inventory.
      */
     public HomePage forCity(String city) {
-        LocalDate today = LocalDate.now();
         String display = city == null ? "" : city.trim();
         // Section headings are read by people. The city arrives from a URL path,
         // so it is usually lowercase, and "Featured in pune" is what a client
         // renders unless the label is made presentable here.
         String label = titleCase(display);
-        boolean takenOver = placementService.isTakenOver(display, today);
+        // One call answers both questions: who holds the hero, and whether one
+        // advertiser holds all of it (monetization derives that from inventory).
+        PlacementClient.LivePlacements heroSlots = placements.live(PlacementClient.CITY_HOME_HERO, display);
+        boolean takenOver = heroSlots.takenOver();
 
         List<HomeSection> sections = new ArrayList<>();
 
-        List<PropertySummary> hero = byIds(
-                placementService.livePropertyIds(Surface.CITY_HOME_HERO, display, today));
+        List<PropertySummary> hero = byIds(heroSlots.listingIds());
 
         if (takenOver && !hero.isEmpty()) {
             sections.add(new HomeSection("takeover",
@@ -118,7 +117,7 @@ public class HomeService {
         }
 
         List<PropertySummary> featured = byIds(
-                placementService.livePropertyIds(Surface.CITY_HOME_FEATURED, display, today));
+                placements.live(PlacementClient.CITY_HOME_FEATURED, display).listingIds());
         if (!featured.isEmpty()) {
             sections.add(new HomeSection("featured", "Promoted in " + label, "PROMOTED", featured));
         }

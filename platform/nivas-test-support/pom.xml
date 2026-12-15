@@ -19,6 +19,12 @@
 	<name>nivas-test-support</name>
 
 	<dependencies>
+		<!-- Eventual consistency is the point of the event pipeline, so ITs poll
+		     with await() rather than sleeping. Exported to every service's tests. -->
+		<dependency>
+			<groupId>org.awaitility</groupId>
+			<artifactId>awaitility</artifactId>
+		</dependency>
 		<dependency>
 			<groupId>com.nivas</groupId>
 			<artifactId>nivas-contracts</artifactId>

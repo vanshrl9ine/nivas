@@ -38,7 +38,7 @@
 		<module>services/identity-service</module>
 		<module>services/otp-service</module>
 		<module>services/listing-service</module>
-		<!--TODO <module>services/search-service</module> -->
+		<module>services/search-service</module>
 		<!--TODO <module>services/lead-service</module> -->
 		<!--TODO <module>services/engagement-service</module> -->
 		<!--TODO <module>services/monetization-service</module> -->

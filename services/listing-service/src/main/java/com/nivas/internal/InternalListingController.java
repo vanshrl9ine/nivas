@@ -85,6 +85,16 @@ public class InternalListingController {
                 .orElseThrow(() -> NotFoundException.of("Listing", id));
     }
 
+    /**
+     * The whole locality vocabulary, for search-service's query parser. A few
+     * hundred rows that change on release cadence; callers cache it.
+     */
+    @GetMapping("/localities")
+    @Transactional(readOnly = true)
+    public List<LocalityResponse> localities() {
+        return localities.findAll().stream().map(LocalityResponse::from).toList();
+    }
+
     @GetMapping("/localities/{slug}")
     @Transactional(readOnly = true)
     public LocalityResponse locality(@PathVariable String slug) {

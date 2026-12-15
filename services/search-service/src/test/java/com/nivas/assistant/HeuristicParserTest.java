@@ -12,10 +12,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
-import com.nivas.catalog.LocalityRepository;
+import com.nivas.localities.LocalityDirectory;
 import com.nivas.contracts.listing.Amenity;
 import com.nivas.contracts.listing.ListingType;
-import com.nivas.catalog.domain.Locality;
 import com.nivas.contracts.listing.PossessionStatus;
 import com.nivas.contracts.listing.TenantPreference;
 import com.nivas.search.dto.SearchDtos.SearchRequest;
@@ -33,19 +32,15 @@ class HeuristicParserTest {
 
     @BeforeEach
     void setUp() {
-        /*
-         * Built before the stubbing below, not inside it. Nesting when() inside
-         * a when() argument is an UnfinishedStubbingException — Mockito records
-         * stubbing globally, so the inner calls land inside the outer one.
-         */
-        List<Locality> known = List.of(
+        // The directory is a plain in-memory list now (filled from
+        // listing-service in production), so no mocks are needed. Cities are
+        // derived from the localities, hence one Pune locality.
+        LocalityDirectory localities = new LocalityDirectory(null);
+        localities.replace(List.of(
                 locality("Koramangala", "bengaluru-koramangala", "Bengaluru"),
                 locality("Indiranagar", "bengaluru-indiranagar", "Bengaluru"),
-                locality("Bandra West", "mumbai-bandra-west", "Mumbai"));
-
-        LocalityRepository localities = mock(LocalityRepository.class);
-        when(localities.findAll()).thenReturn(known);
-        when(localities.findDistinctCities()).thenReturn(List.of("Bengaluru", "Mumbai", "Pune"));
+                locality("Bandra West", "mumbai-bandra-west", "Mumbai"),
+                locality("Baner", "pune-baner", "Pune")));
         parser = new HeuristicParser(localities);
     }
 
@@ -189,12 +184,8 @@ class HeuristicParserTest {
         }
     }
 
-    private static Locality locality(String name, String slug, String city) {
-        Locality locality = mock(Locality.class);
-        when(locality.getName()).thenReturn(name);
-        when(locality.getSlug()).thenReturn(slug);
-        when(locality.getCity()).thenReturn(city);
-        return locality;
+    private static LocalityDirectory.Entry locality(String name, String slug, String city) {
+        return new LocalityDirectory.Entry(slug, name, city);
     }
 
     @SuppressWarnings("unused")

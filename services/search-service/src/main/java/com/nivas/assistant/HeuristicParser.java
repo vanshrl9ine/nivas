@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 
 import org.springframework.stereotype.Component;
 
-import com.nivas.catalog.LocalityRepository;
+import com.nivas.localities.LocalityDirectory;
 import com.nivas.contracts.listing.Amenity;
 import com.nivas.contracts.listing.Facing;
 import com.nivas.contracts.listing.Furnishing;
@@ -120,9 +120,9 @@ public class HeuristicParser implements NaturalLanguageParser {
             Map.entry("office", PropertyType.OFFICE),
             Map.entry("shop", PropertyType.SHOP));
 
-    private final LocalityRepository localityRepository;
+    private final LocalityDirectory localityRepository;
 
-    public HeuristicParser(LocalityRepository localityRepository) {
+    public HeuristicParser(LocalityDirectory localityRepository) {
         this.localityRepository = localityRepository;
     }
 
@@ -266,15 +266,15 @@ public class HeuristicParser implements NaturalLanguageParser {
     private String applyPlace(String text, SearchRequestBuilder request, QueryIntent.Builder intent) {
         String result = text;
 
-        var localities = localityRepository.findAll();
+        var localities = localityRepository.all();
         List<String> matchedSlugs = new ArrayList<>();
         String matchedCity = null;
 
         for (var locality : localities) {
-            String name = locality.getName().toLowerCase(Locale.ROOT);
+            String name = locality.name().toLowerCase(Locale.ROOT);
             if (name.length() >= 4 && result.contains(name)) {
-                matchedSlugs.add(locality.getSlug());
-                matchedCity = locality.getCity();
+                matchedSlugs.add(locality.slug());
+                matchedCity = locality.city();
                 result = result.replace(name, " ");
             }
         }
@@ -283,7 +283,7 @@ public class HeuristicParser implements NaturalLanguageParser {
             intent.understood("in " + String.join(", ", matchedSlugs));
         }
 
-        for (String cityName : localityRepository.findDistinctCities()) {
+        for (String cityName : localityRepository.cities()) {
             String lower = cityName.toLowerCase(Locale.ROOT);
             if (result.contains(lower)) {
                 request.city(cityName);

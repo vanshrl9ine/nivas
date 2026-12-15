@@ -22,7 +22,7 @@ import org.springframework.data.elasticsearch.core.suggest.response.CompletionSu
 import org.springframework.data.elasticsearch.core.suggest.response.Suggest;
 import org.springframework.stereotype.Service;
 
-import com.nivas.analytics.ViewCounterService;
+import com.nivas.trending.TrendingViews;
 import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.search.document.PropertyDocument;
 import com.nivas.search.dto.SearchDtos.PropertySummary;
@@ -58,10 +58,10 @@ public class PropertyDiscoveryService {
     private static final int MAX_SIMILAR = 6;
 
     private final ElasticsearchOperations operations;
-    private final ViewCounterService viewCounter;
+    private final TrendingViews viewCounter;
     private final SuggestCityScope cityScope;
 
-    public PropertyDiscoveryService(ElasticsearchOperations operations, ViewCounterService viewCounter,
+    public PropertyDiscoveryService(ElasticsearchOperations operations, TrendingViews viewCounter,
             SuggestCityScope cityScope) {
         this.operations = operations;
         this.viewCounter = viewCounter;
@@ -230,7 +230,7 @@ public class PropertyDiscoveryService {
      * other.
      */
     public List<PropertySummary> trending(int limit) {
-        List<ViewCounterService.TrendingEntry> ranked = viewCounter.trendingToday(limit);
+        List<TrendingViews.TrendingEntry> ranked = viewCounter.trendingToday(limit);
         if (ranked.isEmpty()) {
             return List.of();
         }
