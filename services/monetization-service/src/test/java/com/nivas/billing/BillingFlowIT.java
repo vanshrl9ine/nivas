@@ -1,0 +1,434 @@
+package com.nivas.billing;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.stream.LongStream;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.web.client.RestClient;
+
+import com.nivas.billing.gateway.MockPaymentGateway;
+import com.nivas.billing.lifecycle.BillingExpiryJob;
+import com.nivas.contracts.events.EventTypes;
+import com.nivas.contracts.events.ListingSnapshot;
+import com.nivas.contracts.events.Topics;
+import com.nivas.contracts.identity.Role;
+import com.nivas.contracts.listing.PropertyStatus;
+import com.nivas.messaging.EventCodec;
+import com.nivas.testsupport.Containers;
+import com.nivas.testsupport.RequiresDocker;
+import com.nivas.testsupport.TestTokens;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * The purchase flow end to end against real Postgres and Kafka: checkout over
+ * HTTP, a signed mock webhook, and what lands in the outbox.
+ *
+ * <p>Asserts on {@code outbox_events} rather than on a Kafka consumer because
+ * the outbox row is the contract this service controls; that the relay then
+ * publishes it is checked once, by waiting for PUBLISHED.
+ */
+@RequiresDocker
+@ActiveProfiles("test")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import({ Containers.Postgres.class, Containers.Kafka.class })
+class BillingFlowIT {
+
+    @LocalServerPort
+    int port;
+
+    @Autowired
+    JdbcTemplate jdbc;
+
+    @Autowired
+    ObjectMapper objectMapper;
+
+    @Autowired
+    MockPaymentGateway gateway;
+
+    @Autowired
+    KafkaTemplate<String, String> kafka;
+
+    @Autowired
+    EventCodec codec;
+
+    @Autowired
+    BillingExpiryJob expiryJob;
+
+    RestClient http;
+
+    @BeforeEach
+    void setUp() {
+        http = RestClient.builder()
+                .baseUrl("http://localhost:" + port)
+                // Status codes are asserted, not thrown.
+                .defaultStatusHandler(status -> true, (request, response) -> {
+                })
+                .build();
+    }
+
+    // -- the happy path ------------------------------------------------------
+
+    @Test
+    void paidListingPackRecordsOrderPaidEntitlementAndReceiptAndIssuesAnInvoice() {
+        UUID seller = UUID.randomUUID();
+
+        // Buyer in another state: the invoice must carry IGST, not CGST + SGST.
+        JsonNode checkout = checkout(seller, Map.of("packageCode", "LISTING_5", "buyerState", "Maharashtra"));
+        UUID orderId = UUID.fromString(checkout.path("orderId").asString());
+        assertThat(checkout.path("amountPaise").asLong()).isEqualTo(99_900);
+
+        JsonNode paid = pay(checkout.path("gatewayOrderId").asString(), "evt_" + orderId);
+        assertThat(paid.path("fulfilled").asBoolean()).isTrue();
+
+        // Outbox: order-paid, entitlement-changed and the receipt request, all
+        // committed with the payment.
+        JsonNode orderPaid = singleOutboxPayload(EventTypes.ORDER_PAID, seller);
+        assertThat(orderPaid.path("orderId").asString()).isEqualTo(orderId.toString());
+        assertThat(orderPaid.path("packageCode").asString()).isEqualTo("LISTING_5");
+        assertThat(new BigDecimal(orderPaid.path("amount").asString())).isEqualByComparingTo("999.00");
+
+        JsonNode entitlement = singleOutboxPayload(EventTypes.ENTITLEMENT_CHANGED, seller);
+        assertThat(entitlement.path("packageCode").asString()).isEqualTo("LISTING_5");
+        assertThat(entitlement.path("listingLimit").asInt()).isEqualTo(5);
+        assertThat(entitlement.path("autoVerify").asBoolean()).isTrue();
+        assertThat(entitlement.path("validUntil").isNull()).isFalse();
+
+        JsonNode receipt = singleOutboxPayload(EventTypes.NOTIFICATION_REQUESTED, seller);
+        assertThat(receipt.path("template").asString()).isEqualTo("billing.receipt");
+        assertThat(receipt.path("recipientId").asString()).isEqualTo(seller.toString());
+        assertThat(outboxTopic(EventTypes.NOTIFICATION_REQUESTED, seller)).isEqualTo(Topics.NOTIFICATION);
+        assertThat(outboxTopic(EventTypes.ORDER_PAID, seller)).isEqualTo(Topics.BILLING);
+
+        // The invoice: numbered, and the GST lines add back up to the total.
+        JsonNode invoice = get("/api/v1/orders/" + orderId + "/invoice", seller).getBody();
+        assertThat(invoice.path("invoiceNumber").asString()).matches("NIV/\\d{4}-\\d{2}/\\d{6}");
+        assertThat(invoice.path("supplyType").asString()).isEqualTo("INTER");
+        assertThat(invoice.path("cgstPaise").asLong()).isZero();
+        assertThat(invoice.path("igstPaise").asLong()).isEqualTo(15_239);
+        assertThat(invoice.path("taxablePaise").asLong() + invoice.path("igstPaise").asLong())
+                .isEqualTo(invoice.path("totalPaise").asLong())
+                .isEqualTo(99_900);
+        assertThat(receipt.path("params").path("invoiceNumber").asString())
+                .isEqualTo(invoice.path("invoiceNumber").asString());
+
+        JsonNode entitlements = get("/api/v1/me/entitlements", seller).getBody();
+        assertThat(entitlements.path("packageCode").asString()).isEqualTo("LISTING_5");
+        assertThat(entitlements.path("listingsAllowed").asInt()).isEqualTo(5);
+
+        // A redelivered webhook is a no-op: no second fulfilment, no second event.
+        assertThat(pay(checkout.path("gatewayOrderId").asString(), "evt_" + orderId)
+                .path("fulfilled").asBoolean()).isFalse();
+        assertThat(outboxCount(EventTypes.ORDER_PAID, seller)).isEqualTo(1);
+
+        // And the relay really does get it onto Kafka.
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM outbox_events
+                WHERE aggregate_id = ? AND event_type = ? AND status = 'PUBLISHED'
+                """, Long.class, seller.toString(), EventTypes.ORDER_PAID)).isEqualTo(1));
+    }
+
+    @Test
+    void anUnpaidOrderHasNoInvoice() {
+        UUID seller = UUID.randomUUID();
+        JsonNode checkout = checkout(seller, Map.of("packageCode", "LISTING_5"));
+
+        var response = get("/api/v1/orders/" + checkout.path("orderId").asString() + "/invoice", seller);
+        assertThat(response.getStatusCode().value()).isEqualTo(404);
+    }
+
+    // -- placements and the listing replica ----------------------------------
+
+    @Test
+    void aBoostIsServedWhileItsListingIsActiveAndHiddenOnceItIsNot() {
+        UUID seller = UUID.randomUUID();
+        UUID listing = UUID.randomUUID();
+        String city = "Testpur-" + UUID.randomUUID().toString().substring(0, 8);
+
+        publishListing(listing, seller, 1, PropertyStatus.ACTIVE, city);
+        await().atMost(Duration.ofSeconds(30)).until(() -> listingStatus(listing) != null);
+
+        JsonNode checkout = checkout(seller,
+                Map.of("packageCode", "BOOST_CITY_HOME", "propertyId", listing.toString()));
+        assertThat(pay(checkout.path("gatewayOrderId").asString(), "evt_" + UUID.randomUUID())
+                .path("fulfilled").asBoolean()).isTrue();
+
+        // Display-cased city in, same partition out: scope keys are normalised.
+        JsonNode live = internalLive("CITY_HOME_FEATURED", city.toUpperCase());
+        assertThat(live.path("listingIds").toString()).contains(listing.toString());
+        assertThat(live.path("takenOver").asBoolean()).isFalse();
+
+        // A boost on a placement order emits no entitlement change.
+        assertThat(outboxCount(EventTypes.ENTITLEMENT_CHANGED, seller)).isZero();
+        assertThat(outboxCount(EventTypes.ORDER_PAID, seller)).isEqualTo(1);
+
+        // The seller marks it sold: the slot stays booked but is not served.
+        publishListing(listing, seller, 2, PropertyStatus.SOLD, city);
+        await().atMost(Duration.ofSeconds(30)).until(() -> "SOLD".equals(listingStatus(listing)));
+        assertThat(internalLive("CITY_HOME_FEATURED", city).path("listingIds").toString())
+                .doesNotContain(listing.toString());
+    }
+
+    @Test
+    void onlyTheOwnerMayPromoteAListing() {
+        UUID owner = UUID.randomUUID();
+        UUID listing = UUID.randomUUID();
+        publishListing(listing, owner, 1, PropertyStatus.ACTIVE, "Ownerville");
+        await().atMost(Duration.ofSeconds(30)).until(() -> listingStatus(listing) != null);
+
+        var response = post("/api/v1/checkout", UUID.randomUUID(), Role.OWNER,
+                Map.of("packageCode", "BOOST_SEARCH", "propertyId", listing.toString()));
+        assertThat(response.getStatusCode().value()).isEqualTo(403);
+    }
+
+    @Test
+    void internalPlacementsNeedAServiceToken() {
+        var response = http.get().uri("/internal/placements/live?surface=NATIONAL_HOME_HERO")
+                .header(HttpHeaders.AUTHORIZATION, TestTokens.bearer(TestTokens.user(UUID.randomUUID(), Role.ADMIN)))
+                .retrieve().toBodilessEntity();
+        assertThat(response.getStatusCode().value()).isEqualTo(403);
+    }
+
+    // -- coupons -------------------------------------------------------------
+
+    /**
+     * Twenty buyers race for a five-use coupon. Exactly five checkouts succeed;
+     * the rest are refused, the counter stops at five, and the five winners'
+     * invoices then take consecutive serials with no gaps or duplicates even
+     * though they are paid concurrently too.
+     */
+    @Test
+    void aFiveUseCouponIsRedeemedExactlyFiveTimesUnderConcurrency() throws Exception {
+        String code = "RACE" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+        var created = post("/api/v1/admin/coupons", UUID.randomUUID(), Role.ADMIN, Map.of(
+                "code", code, "percentOff", 20, "maxRedemptions", 5, "perUserLimit", 1,
+                "packageCodes", List.of("LISTING_25")));
+        assertThat(created.getStatusCode().value()).isEqualTo(201);
+
+        int buyers = 20;
+        List<Callable<ResponseEntity<JsonNode>>> attempts = new ArrayList<>();
+        for (int i = 0; i < buyers; i++) {
+            UUID buyer = UUID.randomUUID();
+            attempts.add(() -> post("/api/v1/checkout", buyer, Role.AGENT,
+                    Map.of("packageCode", "LISTING_25", "couponCode", code.toLowerCase())));
+        }
+        List<ResponseEntity<JsonNode>> results = runTogether(attempts);
+
+        List<JsonNode> won = results.stream().filter(r -> r.getStatusCode().value() == 201)
+                .map(ResponseEntity::getBody).toList();
+        long refused = results.stream().filter(r -> r.getStatusCode().value() == 409).count();
+
+        assertThat(won).hasSize(5);
+        assertThat(refused).isEqualTo(15);
+        assertThat(won).allSatisfy(body -> {
+            assertThat(body.path("discountPaise").asLong()).isEqualTo(69_980);
+            assertThat(body.path("amountPaise").asLong()).isEqualTo(349_900 - 69_980);
+        });
+        assertThat(jdbc.queryForObject("SELECT redeemed_count FROM coupons WHERE code = ?", Integer.class, code))
+                .isEqualTo(5);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM coupon_redemptions r JOIN coupons c ON c.id = r.coupon_id WHERE c.code = ?
+                """, Long.class, code)).isEqualTo(5);
+
+        // Pay all five at once: invoice numbering must stay gapless.
+        List<Callable<ResponseEntity<JsonNode>>> payments = won.stream()
+                .<Callable<ResponseEntity<JsonNode>>>map(body -> () -> webhook(
+                        body.path("gatewayOrderId").asString(), "evt_" + UUID.randomUUID()))
+                .toList();
+        assertThat(runTogether(payments)).allSatisfy(r -> assertThat(r.getBody().path("fulfilled").asBoolean())
+                .isTrue());
+
+        List<Long> serials = jdbc.queryForList("""
+                SELECT sequence_number FROM invoices
+                WHERE financial_year = (SELECT max(financial_year) FROM invoices)
+                ORDER BY sequence_number
+                """, Long.class);
+        assertThat(serials).containsExactlyElementsOf(
+                LongStream.rangeClosed(1, serials.size()).boxed().toList());
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM invoices i JOIN orders o ON o.id = i.order_id
+                WHERE o.coupon_code = ? AND i.discount_paise = 69980
+                """, Long.class, code)).isEqualTo(5);
+    }
+
+    @Test
+    void aFailedPaymentGivesTheCouponUseBack() {
+        String code = "BACK" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+        post("/api/v1/admin/coupons", UUID.randomUUID(), Role.ADMIN,
+                Map.of("code", code, "amountOffPaise", 10_000, "maxRedemptions", 1));
+
+        UUID buyer = UUID.randomUUID();
+        JsonNode checkout = checkout(buyer, Map.of("packageCode", "LISTING_5", "couponCode", code));
+        assertThat(checkout.path("amountPaise").asLong()).isEqualTo(89_900);
+
+        String failed = """
+                {"id":"evt_fail_%s","event":"payment.failed","payload":{"payment":{"entity":\
+                {"id":"pay_x","order_id":"%s","error_description":"card declined"}}}}"""
+                .formatted(UUID.randomUUID(), checkout.path("gatewayOrderId").asString());
+        http.post().uri("/api/v1/payments/webhook").contentType(MediaType.APPLICATION_JSON)
+                .header("X-Nivas-Signature", gateway.signForTesting(failed)).body(failed)
+                .retrieve().toBodilessEntity();
+
+        assertThat(jdbc.queryForObject("SELECT redeemed_count FROM coupons WHERE code = ?", Integer.class, code))
+                .isZero();
+        // So someone else can now use it.
+        assertThat(post("/api/v1/checkout", UUID.randomUUID(), Role.OWNER,
+                Map.of("packageCode", "LISTING_5", "couponCode", code)).getStatusCode().value()).isEqualTo(201);
+    }
+
+    // -- expiry --------------------------------------------------------------
+
+    @Test
+    void theExpiryJobRetiresALapsedPlanAndAnnouncesTheFreeTier() {
+        UUID seller = UUID.randomUUID();
+        Instant started = Instant.now().minus(Duration.ofDays(100));
+        jdbc.update("""
+                INSERT INTO subscriptions (user_id, package_id, status, started_at, expires_at)
+                SELECT ?, id, 'ACTIVE', ?, ? FROM packages WHERE code = 'LISTING_5'
+                """, seller, Timestamp.from(started), Timestamp.from(started.plus(Duration.ofDays(90))));
+
+        assertThat(expiryJob.expireSubscriptions()).isGreaterThanOrEqualTo(1);
+
+        assertThat(jdbc.queryForObject("SELECT status FROM subscriptions WHERE user_id = ?", String.class, seller))
+                .isEqualTo("EXPIRED");
+        JsonNode change = singleOutboxPayload(EventTypes.ENTITLEMENT_CHANGED, seller);
+        assertThat(change.path("packageCode").asString()).isEqualTo("FREE_LISTING");
+        assertThat(change.path("listingLimit").asInt()).isEqualTo(1);
+        assertThat(change.path("validUntil").isNull()).isTrue();
+    }
+
+    // -- helpers -------------------------------------------------------------
+
+    private JsonNode checkout(UUID user, Map<String, ?> body) {
+        var response = post("/api/v1/checkout", user, Role.OWNER, body);
+        assertThat(response.getStatusCode().value()).as("checkout: %s", response.getBody()).isEqualTo(201);
+        return response.getBody();
+    }
+
+    private JsonNode pay(String gatewayOrderId, String eventId) {
+        var response = webhook(gatewayOrderId, eventId);
+        assertThat(response.getStatusCode().value()).as("webhook: %s", response.getBody()).isEqualTo(200);
+        return response.getBody();
+    }
+
+    private ResponseEntity<JsonNode> webhook(String gatewayOrderId, String eventId) {
+        String body = """
+                {"id":"%s","event":"payment.captured","payload":{"payment":{"entity":\
+                {"id":"pay_%s","order_id":"%s"}}}}"""
+                .formatted(eventId, UUID.randomUUID().toString().substring(0, 12), gatewayOrderId);
+        return http.post().uri("/api/v1/payments/webhook")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header("X-Nivas-Signature", gateway.signForTesting(body))
+                .body(body)
+                .retrieve().toEntity(JsonNode.class);
+    }
+
+    private ResponseEntity<JsonNode> post(String path, UUID user, Role role, Object body) {
+        return http.post().uri(path)
+                .header(HttpHeaders.AUTHORIZATION, TestTokens.bearer(TestTokens.user(user, role)))
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body)
+                .retrieve().toEntity(JsonNode.class);
+    }
+
+    private ResponseEntity<JsonNode> get(String path, UUID user) {
+        return http.get().uri(path)
+                .header(HttpHeaders.AUTHORIZATION, TestTokens.bearer(TestTokens.user(user, Role.OWNER)))
+                .retrieve().toEntity(JsonNode.class);
+    }
+
+    private JsonNode internalLive(String surface, String scope) {
+        var response = http.get().uri(b -> b.path("/internal/placements/live")
+                        .queryParam("surface", surface).queryParam("scope", scope).build())
+                .header(HttpHeaders.AUTHORIZATION, TestTokens.bearer(TestTokens.service("search-service")))
+                .retrieve().toEntity(JsonNode.class);
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        return response.getBody();
+    }
+
+    /** The envelope's payload of the one outbox row of a type for a user. */
+    private JsonNode singleOutboxPayload(String type, UUID user) {
+        List<String> rows = jdbc.queryForList(
+                "SELECT payload::text FROM outbox_events WHERE event_type = ? AND aggregate_id = ?",
+                String.class, type, user.toString());
+        assertThat(rows).as("%s rows for %s", type, user).hasSize(1);
+        return objectMapper.readTree(rows.getFirst()).path("payload");
+    }
+
+    private long outboxCount(String type, UUID user) {
+        return jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE event_type = ? AND aggregate_id = ?",
+                Long.class, type, user.toString());
+    }
+
+    private String outboxTopic(String type, UUID user) {
+        return jdbc.queryForObject("SELECT topic FROM outbox_events WHERE event_type = ? AND aggregate_id = ?",
+                String.class, type, user.toString());
+    }
+
+    private String listingStatus(UUID listing) {
+        return jdbc.query("SELECT status FROM listing_ref WHERE id = ?",
+                rs -> rs.next() ? rs.getString(1) : null, listing);
+    }
+
+    private void publishListing(UUID id, UUID owner, long version, PropertyStatus status, String city) {
+        Instant now = Instant.now();
+        ListingSnapshot snapshot = new ListingSnapshot(id, version, owner, status,
+                "A test home", null, null, null, null, null, null, null, List.of(),
+                null, null, null, null, null, null, null, null,
+                new BigDecimal("5000000"), null, null, null, null, false,
+                null, "test-locality", "Test Locality", city, "Karnataka", null, null, null, null,
+                null, false, 0, 0, null, 0,
+                null, now, null, now, now);
+        String message = codec.write(codec.envelope(EventTypes.LISTING_CHANGED, id.toString(), version, snapshot));
+        kafka.send(Topics.LISTING, id.toString(), message).join();
+    }
+
+    private static <T> List<T> runTogether(List<Callable<T>> tasks) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(tasks.size());
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<T>> futures = new ArrayList<>();
+            for (Callable<T> task : tasks) {
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    return task.call();
+                }));
+            }
+            start.countDown();
+            List<T> results = new ArrayList<>();
+            for (Future<T> future : futures) {
+                results.add(future.get());
+            }
+            return results;
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+}

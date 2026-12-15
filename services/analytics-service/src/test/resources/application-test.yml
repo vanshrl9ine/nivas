@@ -1,0 +1,10 @@
+# Activated by @ActiveProfiles("test"): verify tokens with the fixed test key
+# that TestTokens signs with, instead of fetching identity-service's JWKS.
+spring:
+  config:
+    import: classpath:nivas-test.yml
+  kafka:
+    consumer:
+      # Each test run gets fresh topics in a fresh broker; earliest makes sure a
+      # listener that joins after the first send still sees it.
+      auto-offset-reset: earliest

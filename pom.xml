@@ -42,10 +42,10 @@
 		<module>services/listing-service</module>
 		<module>services/search-service</module>
 		<module>services/lead-service</module>
-		<!--TODO <module>services/engagement-service</module> -->
-		<!--TODO <module>services/monetization-service</module> -->
-		<!--TODO <module>services/analytics-service</module> -->
-		<!--TODO <module>services/notification-service</module> -->
+		<module>services/engagement-service</module>
+		<module>services/monetization-service</module>
+		<module>services/analytics-service</module>
+		<module>services/notification-service</module>
 		<module>services/gateway</module>
 	</modules>
 

@@ -1,0 +1,89 @@
+package com.nivas.notification.template;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+
+import com.nivas.notification.NotificationChannel;
+
+class TemplateRegistryTest {
+
+    private final TemplateRegistry registry = new TemplateRegistry();
+
+    @Test
+    void everyTemplateInUseIsKnown() {
+        for (String id : new String[] { "otp.login", "lead.new", "lead.follow-up", "saved-search.alert",
+                "billing.receipt" }) {
+            assertThat(registry.knows(id)).as(id).isTrue();
+        }
+    }
+
+    @Test
+    void substitutesParameters() {
+        RenderedMessage sms = registry.render("otp.login", Map.of("code", "482913", "expiresInMinutes", "10"),
+                NotificationChannel.SMS);
+        assertThat(sms.body()).startsWith("482913 is your Nivas sign-in code. It expires in 10 minutes.");
+        assertThat(sms.fallback()).isFalse();
+    }
+
+    @Test
+    void toleratesWhitespaceInPlaceholdersAndMissingParameters() {
+        assertThat(TemplateRegistry.substitute("Hi {{ name }}, {{missing}}!", Map.of("name", "Asha"), false))
+                .isEqualTo("Hi Asha, !");
+    }
+
+    @Test
+    void escapesParametersInEmailBodiesOnly() {
+        Map<String, String> params = Map.of("listingTitle", "<script>alert('x')</script> & co", "city", "Pune");
+
+        RenderedMessage email = registry.render("lead.new", params, NotificationChannel.EMAIL);
+        assertThat(email.body())
+                .contains("&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; &amp; co")
+                .doesNotContain("<script>");
+        // The subject is a header, not HTML: not escaped, but cannot break lines.
+        assertThat(email.title()).isEqualTo("New enquiry for <script>alert('x')</script> & co");
+
+        RenderedMessage inApp = registry.render("lead.new", params, NotificationChannel.IN_APP);
+        assertThat(inApp.body()).contains("<script>alert('x')</script> & co");
+    }
+
+    @Test
+    void stripsLineBreaksFromTitles() {
+        RenderedMessage email = registry.render("billing.receipt",
+                Map.of("packageName", "Gold\r\nBcc: victim@example.com"), NotificationChannel.EMAIL);
+        assertThat(email.title()).doesNotContain("\n").doesNotContain("\r");
+    }
+
+    @Test
+    void doesNotTreatReplacementCharactersSpecially() {
+        assertThat(TemplateRegistry.substitute("{{a}}", Map.of("a", "$1 \\ done"), false)).isEqualTo("$1 \\ done");
+    }
+
+    @Test
+    void unknownTemplatesFallBackToGenericTextWithoutLeakingParameters() {
+        RenderedMessage message = registry.render("brand.new-thing", Map.of("secret", "s3cr3t"),
+                NotificationChannel.PUSH);
+        assertThat(message.fallback()).isTrue();
+        assertThat(message.title()).isEqualTo(TemplateRegistry.FALLBACK.title());
+        assertThat(message.body()).doesNotContain("s3cr3t");
+
+        assertThat(registry.render(null, null, NotificationChannel.SMS).fallback()).isTrue();
+    }
+
+    @Test
+    void urlParameterBecomesTheLink() {
+        RenderedMessage message = registry.render("saved-search.alert",
+                Map.of("count", "3", "searchName", "2 BHK Baner", "url", "https://nivas.example/s/1"),
+                NotificationChannel.IN_APP);
+        assertThat(message.title()).isEqualTo("3 new homes for \"2 BHK Baner\"");
+        assertThat(message.link()).isEqualTo("https://nivas.example/s/1");
+    }
+
+    @Test
+    void otpTemplatesAreSensitive() {
+        assertThat(TemplateRegistry.isSensitive("otp.login")).isTrue();
+        assertThat(TemplateRegistry.isSensitive("lead.new")).isFalse();
+    }
+}

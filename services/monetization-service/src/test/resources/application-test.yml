@@ -1,0 +1,8 @@
+spring:
+  config:
+    import: classpath:nivas-test.yml
+nivas:
+  outbox:
+    poll-interval: 200
+  billing:
+    subscription-expiry-interval: PT1H

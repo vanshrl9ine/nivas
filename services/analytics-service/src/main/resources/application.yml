@@ -1,0 +1,71 @@
+spring:
+  application:
+    name: analytics-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${NIVAS_DB_URL:jdbc:postgresql://localhost:5432/analytics}
+    username: ${NIVAS_DB_USER:nivas}
+    password: ${NIVAS_DB_PASSWORD:nivas}
+    hikari:
+      pool-name: analytics-cp
+      maximum-pool-size: 10
+      connection-timeout: 10000
+  flyway:
+    locations: classpath:db/messaging,classpath:db/migration
+  kafka:
+    bootstrap-servers: ${NIVAS_KAFKA_SERVERS:localhost:29092}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+    listener:
+      ack-mode: record
+  jackson:
+    default-property-inclusion: always
+
+server:
+  port: ${NIVAS_PORT:8087}
+  shutdown: graceful
+  error:
+    include-message: always
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      probability: 1.0
+
+nivas:
+  security:
+    issuer: nivas
+    jwk-set-uri: ${NIVAS_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+  outbox:
+    # analytics publishes nothing; the inbox is all it needs from nivas-messaging.
+    relay-enabled: false
+  analytics:
+    # Which calendar a "day" belongs to. Sellers read their charts in Indian
+    # time, and a view at 00:30 IST must not land on yesterday's bar.
+    zone: Asia/Kolkata
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  level:
+    com.nivas: DEBUG

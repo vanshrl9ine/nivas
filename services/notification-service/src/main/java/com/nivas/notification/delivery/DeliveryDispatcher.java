@@ -1,0 +1,133 @@
+package com.nivas.notification.delivery;
+
+import java.time.Duration;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+import com.nivas.notification.NotificationChannel;
+import com.nivas.notification.NotificationProperties;
+import com.nivas.notification.delivery.RecipientContacts.Contact;
+import com.nivas.notification.provider.NotificationProvider;
+import com.nivas.notification.provider.OutgoingMessage;
+import com.nivas.notification.provider.PermanentDeliveryException;
+import com.nivas.notification.template.RenderedMessage;
+import com.nivas.notification.template.TemplateRegistry;
+
+import io.micrometer.core.instrument.MeterRegistry;
+
+/**
+ * Makes one attempt at one delivery: claim, render, send, record.
+ *
+ * <p>Called right after a request is committed, and again by
+ * {@link DeliveryRetryJob} for anything that failed or was interrupted. Never
+ * throws: a failure is a state of the delivery, not an error of the caller.
+ *
+ * <p>Rendering happens per attempt rather than once at intake, so a template
+ * wording fix also applies to messages still waiting for a retry.
+ */
+@Component
+public class DeliveryDispatcher {
+
+    private static final Logger log = LoggerFactory.getLogger(DeliveryDispatcher.class);
+
+    /** Long enough for any provider call to finish; short enough that a crash is retried soon. */
+    static final Duration CLAIM_LEASE = Duration.ofMinutes(2);
+
+    private final DeliveryLog deliveries;
+    private final RecipientContacts contacts;
+    private final TemplateRegistry templates;
+    private final Map<NotificationChannel, NotificationProvider> providers = new EnumMap<>(NotificationChannel.class);
+    private final NotificationProperties properties;
+    private final MeterRegistry meters;
+
+    public DeliveryDispatcher(DeliveryLog deliveries, RecipientContacts contacts, TemplateRegistry templates,
+            List<NotificationProvider> providers, NotificationProperties properties, MeterRegistry meters) {
+        this.deliveries = deliveries;
+        this.contacts = contacts;
+        this.templates = templates;
+        for (NotificationProvider provider : providers) {
+            if (this.providers.putIfAbsent(provider.channel(), provider) != null) {
+                throw new IllegalStateException("Two notification providers for " + provider.channel());
+            }
+        }
+        this.properties = properties;
+        this.meters = meters;
+    }
+
+    public void attempt(UUID deliveryId) {
+        Delivery delivery = deliveries.claim(deliveryId, properties.maxAttempts(), CLAIM_LEASE).orElse(null);
+        if (delivery == null) {
+            return;
+        }
+        boolean sensitive = TemplateRegistry.isSensitive(delivery.template());
+        try {
+            NotificationProvider provider = providers.get(delivery.channel());
+            if (provider == null) {
+                throw new PermanentDeliveryException("No provider for channel " + delivery.channel());
+            }
+            String address = addressFor(delivery);
+            RenderedMessage message = templates.render(delivery.template(), delivery.params(), delivery.channel());
+            provider.send(new OutgoingMessage(delivery.id(), delivery.channel(), delivery.template(),
+                    delivery.recipientId(), address, message, delivery.params()));
+
+            deliveries.markSent(delivery.id(), sensitive);
+            meters.counter("nivas.notification.delivery", "channel", delivery.channel().name(),
+                    "outcome", "sent").increment();
+
+        } catch (PermanentDeliveryException ex) {
+            deliveries.markFailed(delivery.id(), ex.getMessage(), null, sensitive);
+            meters.counter("nivas.notification.delivery", "channel", delivery.channel().name(),
+                    "outcome", "rejected").increment();
+            log.warn("Delivery {} ({}) failed permanently: {}", delivery.id(), delivery.template(), ex.getMessage());
+
+        } catch (Exception ex) {
+            boolean last = delivery.attempts() >= properties.maxAttempts();
+            Duration retryIn = last ? null : properties.backoffAfter(delivery.attempts());
+            deliveries.markFailed(delivery.id(), describe(ex), retryIn, sensitive);
+            meters.counter("nivas.notification.delivery", "channel", delivery.channel().name(),
+                    "outcome", last ? "gave-up" : "retrying").increment();
+            log.warn("Delivery {} ({}) attempt {}/{} failed{}", delivery.id(), delivery.template(),
+                    delivery.attempts(), properties.maxAttempts(), last ? "; giving up" : "; will retry in " + retryIn,
+                    ex);
+        }
+    }
+
+    /**
+     * The explicit address when the request carried one (an OTP to a number not
+     * yet on any account), else the recipient's from the contacts replica.
+     */
+    private String addressFor(Delivery delivery) {
+        if (delivery.address() != null && !delivery.address().isBlank()) {
+            return delivery.address();
+        }
+        if (delivery.channel() != NotificationChannel.SMS && delivery.channel() != NotificationChannel.EMAIL) {
+            return null;
+        }
+        if (delivery.recipientId() == null) {
+            throw new PermanentDeliveryException("Neither an address nor a recipient to send to");
+        }
+        Contact contact = contacts.find(delivery.recipientId())
+                // Retryable: the user's record may simply not have replicated yet.
+                .orElseThrow(() -> new IllegalStateException(
+                        "No contact details yet for recipient " + delivery.recipientId()));
+        if (!contact.enabled()) {
+            throw new PermanentDeliveryException("Recipient account is disabled");
+        }
+        String address = delivery.channel() == NotificationChannel.EMAIL ? contact.email() : contact.phone();
+        if (address == null || address.isBlank()) {
+            throw new PermanentDeliveryException("Recipient has no " + delivery.channel() + " address");
+        }
+        return address;
+    }
+
+    private static String describe(Exception ex) {
+        String message = ex.getClass().getSimpleName() + ": " + ex.getMessage();
+        return message.length() > 1000 ? message.substring(0, 1000) : message;
+    }
+}
