@@ -3,3 +3,4 @@ com.nivas.platform.NivasClientAutoConfiguration
 com.nivas.platform.NivasRedisAutoConfiguration
 com.nivas.platform.NivasCacheAutoConfiguration
 com.nivas.platform.NivasOpenApiAutoConfiguration
+com.nivas.platform.NivasJacksonAutoConfiguration

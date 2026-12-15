@@ -1,8 +1,6 @@
 package com.nivas.catalog;
 
 import com.nivas.contracts.listing.*;
-import java.nio.charset.StandardCharsets;
-import java.util.HexFormat;
 import java.util.UUID;
 
 import org.springframework.data.domain.Pageable;
@@ -32,6 +30,7 @@ import com.nivas.catalog.dto.PropertyDtos.UpsertPropertyRequest;
 import com.nivas.common.PageResponse;
 import com.nivas.security.AppUserPrincipal;
 import com.nivas.security.CurrentUser;
+import com.nivas.web.AnonymousViewerKey;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -150,37 +149,7 @@ public class PropertyController {
         return propertyService.verify(propertyId);
     }
 
-    /**
-     * A stable, non-identifying token for view de-duplication.
-     *
-     * <p>For signed-in users the id is exact. For anonymous traffic the IP and
-     * user agent are hashed rather than stored: the counter only needs to know
-     * "same visitor as a moment ago", which does not require keeping anything
-     * that identifies them.
-     */
     private static String viewerKey(AppUserPrincipal principal, HttpServletRequest request) {
-        if (principal != null) {
-            return "u:" + principal.getId();
-        }
-        String forwarded = request.getHeader("X-Forwarded-For");
-        String ip = forwarded == null || forwarded.isBlank()
-                ? request.getRemoteAddr()
-                : forwarded.split(",")[0].trim();
-        String agent = request.getHeader("User-Agent");
-
-        String raw = ip + "|" + (agent == null ? "" : agent);
-        return "a:" + shortHash(raw);
-    }
-
-    private static String shortHash(String value) {
-        try {
-            var digest = java.security.MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(value.getBytes(StandardCharsets.UTF_8));
-            // 8 bytes is ample for collision avoidance within a 30-minute window
-            // and keeps the Redis key small.
-            return HexFormat.of().formatHex(hash, 0, 8);
-        } catch (java.security.NoSuchAlgorithmException ex) {
-            throw new IllegalStateException("SHA-256 is required but unavailable", ex);
-        }
+        return principal != null ? "u:" + principal.getId() : AnonymousViewerKey.of(request);
     }
 }

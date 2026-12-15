@@ -98,8 +98,24 @@ public class GlobalExceptionHandler {
         return problem(HttpStatus.UNAUTHORIZED, "Authentication is required", "unauthenticated");
     }
 
+    /** Unparseable JSON, a wrong type, a missing body: the client's mistake, not ours. */
+    @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
+    public ProblemDetail handleUnreadableBody(org.springframework.http.converter.HttpMessageNotReadableException ex) {
+        return problem(HttpStatus.BAD_REQUEST, "The request body could not be read", "malformed_body");
+    }
+
     @ExceptionHandler(Exception.class)
     public ProblemDetail handleUnexpected(Exception ex) {
+        // Spring MVC's own exceptions (unknown path, wrong method, missing
+        // parameter, ...) already know their status. Without this the catch-all
+        // turned every one of them into a 500 and an error log.
+        if (ex instanceof org.springframework.web.ErrorResponse response) {
+            HttpStatus status = HttpStatus.resolve(response.getStatusCode().value());
+            if (status != null && status.is4xxClientError()) {
+                return problem(status, response.getBody().getDetail() == null ? status.getReasonPhrase()
+                        : response.getBody().getDetail(), "request_rejected");
+            }
+        }
         log.error("Unhandled exception", ex);
         return problem(HttpStatus.INTERNAL_SERVER_ERROR, "Something went wrong on our side", "internal_error");
     }

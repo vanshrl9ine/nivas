@@ -1,0 +1,178 @@
+package com.nivas.flow;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.web.client.RestClient;
+
+import com.nivas.contracts.events.EntitlementChanged;
+import com.nivas.contracts.events.EventTypes;
+import com.nivas.contracts.events.Topics;
+import com.nivas.contracts.events.UserChanged;
+import com.nivas.contracts.identity.Role;
+import com.nivas.messaging.EventCodec;
+import com.nivas.testsupport.Containers;
+import com.nivas.testsupport.RequiresDocker;
+import com.nivas.testsupport.TestTokens;
+
+import tools.jackson.databind.JsonNode;
+
+/**
+ * listing-service end to end with real Postgres, Kafka and Redis:
+ * <ul>
+ * <li>an owner creates and publishes a listing, and each change lands in the
+ * outbox as a full snapshot at the committed version;</li>
+ * <li>the free plan's one-live-listing quota is enforced from the local
+ * entitlement replica, and an {@code EntitlementChanged} event lifts it;</li>
+ * <li>the owner's name comes from the {@code UserChanged} replica;</li>
+ * <li>the internal snapshot walk needs a service token, not a user one.</li>
+ * </ul>
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import({ Containers.Postgres.class, Containers.Kafka.class, Containers.Redis.class })
+@ActiveProfiles("test")
+@RequiresDocker
+class ListingFlowIT {
+
+    private static final Duration TIMEOUT = Duration.ofSeconds(30);
+
+    @LocalServerPort
+    int port;
+
+    @Autowired
+    JdbcTemplate jdbc;
+
+    @Autowired
+    KafkaTemplate<String, String> kafka;
+
+    @Autowired
+    EventCodec codec;
+
+    RestClient http;
+    UUID owner;
+    String ownerToken;
+
+    @BeforeEach
+    void setUp() {
+        http = RestClient.builder().baseUrl("http://localhost:" + port)
+                .defaultStatusHandler(HttpStatusCode::isError, (req, res) -> { })
+                .build();
+        owner = UUID.randomUUID();
+        ownerToken = TestTokens.bearer(TestTokens.user(owner, Role.OWNER));
+    }
+
+    @Test
+    void publishUnderQuotaThenUpgrade() {
+        replicate(Topics.USER, EventTypes.USER_UPDATED, owner, 1,
+                new UserChanged(owner, owner + "@example.test", "Priya Sharma", "+919800000000", true, Role.OWNER,
+                        true));
+
+        UUID first = create();
+        assertThat(goLive(first).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        // Snapshots in the outbox carry the committed version, newest last.
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT event_type, payload FROM outbox_events WHERE aggregate_id = ? ORDER BY id",
+                first.toString());
+        assertThat(rows).isNotEmpty().allSatisfy(r -> assertThat(r.get("event_type")).isEqualTo("listing.changed"));
+        JsonNode latest = codec.read(json(rows.getLast().get("payload"))).payload();
+        assertThat(latest.get("status").asString()).isEqualTo("ACTIVE");
+        assertThat(latest.get("qualityScore").asInt()).isPositive();
+
+        // The owner block is rendered from the user replica.
+        await().atMost(TIMEOUT).untilAsserted(() -> {
+            JsonNode detail = http.get().uri("/api/v1/properties/{id}", first).retrieve().body(JsonNode.class);
+            assertThat(detail.get("owner").get("fullName").asString()).isEqualTo("Priya Sharma");
+        });
+
+        // Free plan: one live listing. The second publish is refused, with a reason.
+        UUID second = create();
+        var refused = goLive(second);
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(refused.getBody()).contains("FREE plan");
+
+        // A purchase in monetization arrives as an event; no call is made back.
+        replicate(Topics.BILLING, EventTypes.ENTITLEMENT_CHANGED, owner, 0,
+                new EntitlementChanged(owner, "PRO", 5, true, Instant.now().plus(Duration.ofDays(30))));
+        await().atMost(TIMEOUT).untilAsserted(() -> {
+            var accepted = http.patch().uri("/api/v1/properties/{id}/status", second)
+                    .header("Authorization", ownerToken)
+                    .body(Map.of("status", "ACTIVE")).retrieve().toEntity(JsonNode.class);
+            assertThat(accepted.getStatusCode()).isEqualTo(HttpStatus.OK);
+            // Paid plan: verified badge on publish.
+            assertThat(accepted.getBody().get("verified").asBoolean()).isTrue();
+        });
+    }
+
+    @Test
+    void internalSnapshotWalkNeedsAServiceToken() {
+        UUID id = create();
+        goLive(id);
+
+        var asUser = http.get().uri("/internal/listings/{id}", id).header("Authorization", ownerToken)
+                .retrieve().toBodilessEntity();
+        assertThat(asUser.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+
+        String service = TestTokens.bearer(TestTokens.service("search-service"));
+        JsonNode page = http.get().uri("/internal/listings/snapshots?limit=500").header("Authorization", service)
+                .retrieve().body(JsonNode.class);
+        assertThat(page.get("items").valueStream().map(n -> n.get("id").asString()))
+                .contains(id.toString());
+    }
+
+    @Test
+    void draftsAreNotPublic() {
+        UUID id = create();
+        assertThat(http.get().uri("/api/v1/properties/{id}", id).retrieve().toBodilessEntity().getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(http.get().uri("/api/v1/properties/{id}/manage", id).header("Authorization", ownerToken)
+                .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    private UUID create() {
+        Map<String, Object> body = Map.ofEntries(
+                Map.entry("title", "Bright 2 BHK near the metro"),
+                Map.entry("description", "Sunny flat, quiet street, five minutes from the station."),
+                Map.entry("listingType", "RENT"), Map.entry("propertyType", "APARTMENT"),
+                Map.entry("price", 40000), Map.entry("bedrooms", 2), Map.entry("bathrooms", 2),
+                Map.entry("carpetAreaSqft", 900), Map.entry("city", "Bengaluru"), Map.entry("state", "Karnataka"),
+                Map.entry("latitude", 12.97), Map.entry("longitude", 77.59),
+                Map.entry("images", List.of(Map.of("url", "https://cdn.test/1.jpg"))));
+        JsonNode created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken).body(body)
+                .retrieve().body(JsonNode.class);
+        return UUID.fromString(created.get("id").asString());
+    }
+
+    private org.springframework.http.ResponseEntity<String> goLive(UUID id) {
+        http.patch().uri("/api/v1/properties/{id}/status", id).header("Authorization", ownerToken)
+                .body(Map.of("status", "PENDING_REVIEW")).retrieve().toBodilessEntity();
+        return http.patch().uri("/api/v1/properties/{id}/status", id).header("Authorization", ownerToken)
+                .body(Map.of("status", "ACTIVE")).retrieve().toEntity(String.class);
+    }
+
+    private void replicate(String topic, String type, UUID aggregate, long version, Object payload) {
+        var envelope = codec.envelope(type, aggregate.toString(), version, payload);
+        kafka.send(topic, aggregate.toString(), codec.write(envelope)).join();
+    }
+
+    private static String json(Object pgObject) {
+        return pgObject.toString();
+    }
+}
