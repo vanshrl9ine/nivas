@@ -384,7 +384,6 @@ nivas/
 │   ├── monetization-service/ packages, orders, payments, invoices, placements
 │   ├── analytics-service/    seller dashboards built from events
 │   └── notification-service/ email, SMS, push and the in-app inbox
-├── nivas-web/                Next.js front end
 ├── infra/                    docker-compose, Postgres init, Prometheus, Grafana
 ├── docs/adr/                 the decisions, and what they cost
 └── scripts/
