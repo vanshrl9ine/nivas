@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -16,6 +17,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.nivas.billing.domain.OrderStatus;
 import com.nivas.billing.domain.PackageType;
 import com.nivas.billing.domain.PaymentEvent;
 import com.nivas.billing.domain.PaymentOrder;
@@ -84,6 +86,7 @@ public class OrderService {
     private final Counter paidCounter;
     private final Counter replayedCounter;
     private final Counter rejectedCounter;
+    private final Counter refundedCounter;
 
     public OrderService(PaymentOrderRepository orderRepository, PaymentEventRecorder eventRecorder,
             ListingLookup listings, PaymentGateway gateway, BillingService billingService,
@@ -107,6 +110,8 @@ public class OrderService {
                 .description("Webhooks that were already processed").register(meterRegistry);
         this.rejectedCounter = Counter.builder("nivas.payments.rejected_signature")
                 .description("Webhooks rejected for a bad signature").register(meterRegistry);
+        this.refundedCounter = Counter.builder("nivas.payments.refunded_undeliverable")
+                .description("Paid orders refunded because their inventory sold first").register(meterRegistry);
     }
 
     // -- checkout ------------------------------------------------------------
@@ -316,8 +321,15 @@ public class OrderService {
             return false;
         }
 
+        if (!billingService.fulfil(order)) {
+            owesRefund(order, "The promotion slot was sold while you were paying");
+            orderRepository.save(order);
+            record.markProcessed(order.getId());
+            eventRecorder.save(record);
+            return false;
+        }
+
         orderRepository.save(order);
-        billingService.fulfil(order);
         Invoice invoice = invoiceService.issue(order);
         announcePaid(order, invoice);
 
@@ -328,6 +340,72 @@ public class OrderService {
         log.info("Fulfilled order {} ({} paise) for user {}",
                 order.getId(), order.getAmountPaise(), order.getUserId());
         return true;
+    }
+
+    /**
+     * The buyer has paid for inventory that is gone.
+     *
+     * <p>Availability is checked at checkout, but nothing holds a slot while the
+     * buyer is on the provider's page, so two buyers can both pay for the last
+     * one. Holding slots during checkout was rejected: abandoned checkouts would
+     * keep scarce inventory off sale, which costs more than the rare refund.
+     *
+     * <p>The refund is owed from the moment this transaction commits, and is
+     * written down before anything is attempted. The provider is then asked
+     * straight away; if it cannot be reached the order stays {@code REFUND_DUE}
+     * and {@link #retryRefunds()} keeps asking. The buyer hears about it either
+     * way, and the coupon use goes back.
+     */
+    private void owesRefund(PaymentOrder order, String reason) {
+        order.markRefundDue(reason);
+        couponService.release(order.getId());
+        refundedCounter.increment();
+        log.warn("Order {} was paid but cannot be fulfilled ({}); refunding {} paise",
+                order.getId(), reason, order.getAmountPaise());
+        tryRefund(order);
+
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("orderId", order.getId().toString());
+        params.put("packageName", order.getSalesPackage().getName());
+        params.put("amount", BigDecimal.valueOf(order.getAmountPaise()).movePointLeft(2).toPlainString());
+        params.put("currency", order.getCurrency());
+        params.put("reason", reason);
+        outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, order.getUserId().toString(), 0,
+                new NotificationRequested("order:" + order.getId() + ":refund", "billing.refund",
+                        order.getUserId(), null, null, params));
+    }
+
+    /** @return whether the provider confirmed the refund */
+    private boolean tryRefund(PaymentOrder order) {
+        try {
+            String refundId = gateway.refund(order.getGatewayPaymentId(), order.getAmountPaise(),
+                    order.getId().toString());
+            order.markRefunded(refundId, clock.instant());
+            log.info("Refunded order {} ({})", order.getId(), refundId);
+            return true;
+        } catch (RuntimeException e) {
+            log.warn("Refund for order {} not confirmed yet; will retry: {}", order.getId(), e.toString());
+            return false;
+        }
+    }
+
+    /**
+     * Asks the provider again for every refund still owed. Safe to repeat:
+     * the gateway call is idempotent on our order id.
+     *
+     * @return how many refunds were confirmed by this call
+     */
+    @Transactional
+    public int retryRefunds() {
+        List<PaymentOrder> due = orderRepository.findTop50ByStatusOrderByUpdatedAtAsc(OrderStatus.REFUND_DUE);
+        int confirmed = 0;
+        for (PaymentOrder order : due) {
+            if (tryRefund(order)) {
+                confirmed++;
+            }
+        }
+        orderRepository.saveAll(due);
+        return confirmed;
     }
 
     /**

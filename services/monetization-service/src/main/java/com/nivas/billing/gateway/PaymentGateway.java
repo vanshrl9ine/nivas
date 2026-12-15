@@ -44,6 +44,22 @@ public interface PaymentGateway {
      */
     Optional<WebhookEvent> parseWebhook(String rawBody);
 
+    /**
+     * Returns a captured payment in full.
+     *
+     * <p>Used when the buyer paid for something that could not be delivered.
+     * Must be idempotent for the same {@code reference}: the caller retries
+     * until it gets an answer, and a provider that refunded twice on a retry
+     * would turn a recovery path into a loss. Real providers take an
+     * idempotency key for exactly this.
+     *
+     * @param reference our order id, sent as the idempotency key
+     * @return the provider's refund id
+     * @throws RuntimeException when the provider could not be reached or refused;
+     *                          the caller keeps the refund due and tries again
+     */
+    String refund(String gatewayPaymentId, long amountPaise, String reference);
+
     /** What the client needs to open the provider's checkout. */
     record GatewayOrder(String gatewayOrderId, String publicKey, long amountPaise, String currency) {
     }

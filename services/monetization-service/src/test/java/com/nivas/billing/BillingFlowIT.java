@@ -196,6 +196,65 @@ class BillingFlowIT {
                 .doesNotContain(listing.toString());
     }
 
+    /**
+     * Two sellers both see six free featured slots and both go to pay. The
+     * boost pays first and takes one; the audience maximizer needs all six and
+     * now cannot have them. Its buyer has paid, so the money must go back —
+     * before this, the webhook transaction rolled back on the constraint, the
+     * provider's retry was ignored as a replay, and the sweep later marked the
+     * paid order "abandoned".
+     */
+    @Test
+    void aBuyerWhoseSlotsSoldWhilePayingIsRefundedAndGetsNothing() {
+        String city = "Racepur-" + UUID.randomUUID().toString().substring(0, 8);
+        UUID late = UUID.randomUUID();
+        UUID lateListing = UUID.randomUUID();
+        UUID early = UUID.randomUUID();
+        UUID earlyListing = UUID.randomUUID();
+        publishListing(lateListing, late, 1, PropertyStatus.ACTIVE, city);
+        publishListing(earlyListing, early, 1, PropertyStatus.ACTIVE, city);
+        await().atMost(Duration.ofSeconds(30))
+                .until(() -> listingStatus(lateListing) != null && listingStatus(earlyListing) != null);
+
+        JsonNode maximizer = checkout(late,
+                Map.of("packageCode", "AUDIENCE_MAXIMIZER", "propertyId", lateListing.toString()));
+        JsonNode boost = checkout(early,
+                Map.of("packageCode", "BOOST_CITY_HOME", "propertyId", earlyListing.toString()));
+        UUID orderId = UUID.fromString(maximizer.path("orderId").asString());
+
+        assertThat(pay(boost.path("gatewayOrderId").asString(), "evt_" + UUID.randomUUID())
+                .path("fulfilled").asBoolean()).isTrue();
+        String event = "evt_" + UUID.randomUUID();
+        assertThat(pay(maximizer.path("gatewayOrderId").asString(), event)
+                .path("fulfilled").asBoolean()).isFalse();
+
+        // Refunded, with the provider's refund id, and told so.
+        JsonNode order = get("/api/v1/orders/" + orderId, late).getBody();
+        assertThat(order.path("status").asString()).isEqualTo("REFUNDED");
+        assertThat(order.path("refundedAt").isNull()).isFalse();
+        assertThat(jdbc.queryForObject("SELECT gateway_refund_id FROM orders WHERE id = ?", String.class, orderId))
+                .startsWith("rfnd_");
+        JsonNode notice = singleOutboxPayload(EventTypes.NOTIFICATION_REQUESTED, late);
+        assertThat(notice.path("template").asString()).isEqualTo("billing.refund");
+        assertThat(notice.path("params").path("amount").asString()).isNotBlank();
+
+        // Nothing delivered — not even the hero slot, which was free: all or nothing.
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM placements WHERE order_id = ?", Long.class, orderId))
+                .isZero();
+        assertThat(internalLive("CITY_HOME_HERO", city).path("listingIds").toString())
+                .doesNotContain(lateListing.toString());
+        assertThat(outboxCount(EventTypes.ORDER_PAID, late)).isZero();
+        assertThat(get("/api/v1/orders/" + orderId + "/invoice", late).getStatusCode().value()).isEqualTo(404);
+
+        // The early buyer's boost is untouched.
+        assertThat(internalLive("CITY_HOME_FEATURED", city).path("listingIds").toString())
+                .contains(earlyListing.toString());
+
+        // A redelivered webhook changes nothing, and the retry job finds nothing owed.
+        assertThat(pay(maximizer.path("gatewayOrderId").asString(), event).path("fulfilled").asBoolean()).isFalse();
+        assertThat(get("/api/v1/orders/" + orderId, late).getBody().path("status").asString()).isEqualTo("REFUNDED");
+    }
+
     @Test
     void onlyTheOwnerMayPromoteAListing() {
         UUID owner = UUID.randomUUID();

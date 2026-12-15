@@ -138,14 +138,18 @@ public class BillingService {
      * <p>Called only from the webhook path, only once per order — see
      * {@link OrderService}. Splitting by package type here keeps the payment
      * code free of any knowledge about listings or slots.
+     *
+     * @return false when a placement's inventory was sold while the buyer was
+     *         paying, so nothing was delivered and the money is owed back.
+     *         Listing quota is never scarce, so a plan always returns true.
      */
     @Transactional
-    public void fulfil(PaymentOrder order) {
+    public boolean fulfil(PaymentOrder order) {
         SalesPackage salesPackage = order.getSalesPackage();
 
         if (salesPackage.getPackageType() == PackageType.LISTING) {
             grantSubscription(order, salesPackage);
-            return;
+            return true;
         }
 
         if (order.getPropertyId() == null) {
@@ -154,11 +158,10 @@ public class BillingService {
 
         LocalDate from = LocalDate.ofInstant(clock.instant(), INDIA);
         LocalDate to = from.plusDays(salesPackage.getDurationDays());
-        placementService.book(salesPackage, order.getPropertyId(), order.getId(),
-                order.getCity(), from, to);
-
         // An audience maximizer carries auto-verify, but no listing quota: it is
         // a placement, and the user's plan is unchanged. Nothing to publish.
+        return placementService.tryBook(salesPackage, order.getPropertyId(), order.getId(),
+                order.getCity(), from, to).isPresent();
     }
 
     private void grantSubscription(PaymentOrder order, SalesPackage salesPackage) {

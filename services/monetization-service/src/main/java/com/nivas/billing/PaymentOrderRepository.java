@@ -34,4 +34,7 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, UUID
     List<PaymentOrder> findStale(@Param("before") Instant before);
 
     long countByUserIdAndStatus(UUID userId, OrderStatus status);
+
+    /** Refunds still owed, oldest first, for the retry job. */
+    List<PaymentOrder> findTop50ByStatusOrderByUpdatedAtAsc(OrderStatus status);
 }

@@ -74,7 +74,12 @@ public class TemplateRegistry {
             "billing.receipt", new Template(
                     "Receipt: {{packageName}}",
                     "Thank you for your payment of {{currency}} {{amount}} for {{packageName}}. "
-                            + "Order reference: {{orderId}}. Keep this message for your records."));
+                            + "Order reference: {{orderId}}. Keep this message for your records."),
+            "billing.refund", new Template(
+                    "Refund: {{packageName}}",
+                    "We could not deliver {{packageName}}: {{reason}}. "
+                            + "Your payment of {{currency}} {{amount}} is being refunded in full and should "
+                            + "reach you within 5–7 working days. Order reference: {{orderId}}."));
 
     public boolean knows(String templateId) {
         return templateId != null && TEMPLATES.containsKey(templateId);

@@ -10,6 +10,14 @@ public enum OrderStatus {
     PAID,
 
     FAILED,
+
+    /**
+     * Paid, but what was bought could not be delivered (the slot sold while the
+     * buyer was paying), and the refund has not been confirmed by the provider
+     * yet. Retried until it is; never left to look like an ordinary sale.
+     */
+    REFUND_DUE,
+
     REFUNDED;
 
     public boolean isTerminal() {
@@ -20,7 +28,8 @@ public enum OrderStatus {
     public boolean canTransitionTo(OrderStatus target) {
         return switch (this) {
             case CREATED -> target != CREATED;
-            case PAID -> target == REFUNDED;
+            case PAID -> target == REFUND_DUE || target == REFUNDED;
+            case REFUND_DUE -> target == REFUNDED;
             case FAILED, REFUNDED -> false;
         };
     }

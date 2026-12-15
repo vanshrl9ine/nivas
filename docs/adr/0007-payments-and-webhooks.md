@@ -62,6 +62,28 @@ quiet no-op — returned a 500 instead. That was observed, not theorised.
 `Order.markPaid` returns false if the order was already paid. The event-level
 check cannot see a *different* event id describing the same payment; this can.
 
+### Paid for, but sold out: refund, never strand
+
+Checkout checks that a slot is free, but nothing holds it while the buyer is
+on the provider's page, so two buyers can pay for the last one. The webhook
+that loses the race books **nothing** (a package is all or nothing), moves the
+order to `REFUND_DUE` in the same transaction, gives the coupon use back, asks
+the provider for a refund keyed by the order id, and tells the buyer. If the
+provider cannot be reached, the order stays `REFUND_DUE` and the billing job
+asks again until it gets an answer; `REFUNDED` requires the provider's refund
+id.
+
+The booking itself uses `INSERT … ON CONFLICT DO NOTHING`, which the exclusion
+constraint still arbitrates. An exception there would abort the Postgres
+transaction, and nothing after it, including the record that money is owed,
+could be written. That is exactly what used to happen: the webhook rolled
+back, the provider's retry was treated as a replay, and a later sweep marked
+the paid order "abandoned".
+
+Rejected: holding slots from checkout until payment. Abandoned checkouts would
+keep scarce inventory off sale for the length of the hold on every attempt,
+which costs more than an occasional refund.
+
 ## What it costs
 
 - **Fulfilment is asynchronous.** The UI cannot say "you now have five listings"

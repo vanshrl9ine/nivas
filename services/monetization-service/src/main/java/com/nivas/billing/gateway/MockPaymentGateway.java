@@ -62,6 +62,16 @@ public class MockPaymentGateway implements PaymentGateway {
     }
 
     @Override
+    public String refund(String gatewayPaymentId, long amountPaise, String reference) {
+        // Derived from the reference, so a retried refund answers with the same
+        // id — the idempotency a real provider gives through its own key.
+        String refundId = "rfnd_mock_" + UUID.nameUUIDFromBytes(reference.getBytes(StandardCharsets.UTF_8))
+                .toString().replace("-", "").substring(0, 14);
+        log.info("Mock refund {} of {} paise on payment {}", refundId, amountPaise, gatewayPaymentId);
+        return refundId;
+    }
+
+    @Override
     public boolean verifyWebhookSignature(String rawBody, String signatureHeader) {
         if (signatureHeader == null || rawBody == null) {
             return false;

@@ -1,6 +1,5 @@
 package com.nivas.placement;
 
-import java.sql.SQLException;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -14,7 +13,6 @@ import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,9 +38,6 @@ import com.nivas.placement.domain.Surface;
 public class PlacementService {
 
     private static final Logger log = LoggerFactory.getLogger(PlacementService.class);
-
-    /** Postgres SQLSTATE for an exclusion constraint — here, a double booking. */
-    private static final String EXCLUSION_VIOLATION = "23P01";
 
     /** Placement periods are calendar dates in India, whatever the server's zone. */
     private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
@@ -93,9 +88,7 @@ public class PlacementService {
      * Books every slot a package entitles the buyer to.
      *
      * <p>All-or-nothing, and deliberately so: an audience maximizer that got the
-     * hero but only four of six featured slots is not what was sold. The whole
-     * method runs in one transaction, so a conflict on the last slot rolls back
-     * the rest.
+     * hero but only four of six featured slots is not what was sold.
      *
      * @throws ConflictException when the inventory was taken, including by a
      *                           concurrent buyer between the availability check
@@ -104,8 +97,32 @@ public class PlacementService {
     @Transactional
     public List<Placement> book(SalesPackage salesPackage, UUID propertyId, UUID orderId,
             String scope, LocalDate from, LocalDate to) {
+        return tryBook(salesPackage, propertyId, orderId, scope, from, to)
+                .orElseThrow(() -> new ConflictException(
+                        "That slot was taken while you were checking out. Please pick another period."));
+    }
 
-        List<Placement> booked = new ArrayList<>();
+    /**
+     * Books every slot a package entitles the buyer to, or nothing.
+     *
+     * <p>Returns empty when the inventory is gone, instead of throwing. That is
+     * not a style choice. This runs inside the payment webhook's transaction,
+     * after the money has been taken, and a constraint violation in Postgres
+     * aborts the whole transaction: nothing after it, including recording that
+     * the buyer is owed a refund, could be written. So the insert asks Postgres
+     * to skip a conflicting row ({@code ON CONFLICT DO NOTHING}, which honours
+     * the exclusion constraint) and the caller is told plainly that the slot is
+     * gone.
+     *
+     * <p>The exclusion constraint is still what decides. The availability read
+     * only picks which slot numbers to try; two buyers who both read "free"
+     * still cannot both get one.
+     */
+    @Transactional
+    public java.util.Optional<List<Placement>> tryBook(SalesPackage salesPackage, UUID propertyId, UUID orderId,
+            String scope, LocalDate from, LocalDate to) {
+
+        List<UUID> booked = new ArrayList<>();
 
         for (Map.Entry<Surface, Short> entry : salesPackage.getSlotsPerSurface().entrySet()) {
             Surface surface = entry.getKey();
@@ -114,20 +131,37 @@ public class PlacementService {
 
             Availability availability = availability(surface, scope, from, to);
             if (availability.freeSlots().size() < wanted) {
-                throw new ConflictException(
-                        "Only %d of %d slots are free on %s%s between %s and %s."
-                                .formatted(availability.freeSlots().size(), wanted, surface,
-                                        scopeKey.isEmpty() ? "" : " in " + scopeKey, from, to));
+                log.info("Order {} wants {} slot(s) on {}{} but only {} are free",
+                        orderId, wanted, surface, scopeKey.isEmpty() ? "" : " in " + scopeKey,
+                        availability.freeSlots().size());
+                return giveBack(booked);
             }
 
             for (int i = 0; i < wanted; i++) {
                 short slot = availability.freeSlots().get(i);
-                booked.add(insert(propertyId, orderId, salesPackage.getId(), surface, scopeKey, slot, from, to));
+                var id = insert(propertyId, orderId, salesPackage.getId(), surface, scopeKey, slot, from, to);
+                if (id.isEmpty()) {
+                    log.info("Slot {} on {} was taken between reading and booking for order {}",
+                            slot, surface, orderId);
+                    return giveBack(booked);
+                }
+                booked.add(id.get());
             }
         }
 
         log.info("Booked {} slot(s) for listing {} on order {}", booked.size(), propertyId, orderId);
-        return booked;
+        return java.util.Optional.of(placementRepository.findAllById(booked));
+    }
+
+    /**
+     * Undoes a partial booking. Deleted rather than cancelled: these rows were
+     * never visible to anyone (same transaction) and were never sold.
+     */
+    private java.util.Optional<List<Placement>> giveBack(List<UUID> booked) {
+        if (!booked.isEmpty()) {
+            jdbcClient.sql("DELETE FROM placements WHERE id IN (:ids)").param("ids", booked).update();
+        }
+        return java.util.Optional.empty();
     }
 
     /**
@@ -136,54 +170,33 @@ public class PlacementService {
      * <p>{@code period} is a generated column, so Hibernate must not try to
      * write it — and the returned id is needed immediately. A short explicit
      * insert is clearer here than fighting the mapping.
+     *
+     * <p>Only a conflict is skipped. Any other failure — a foreign key to an
+     * order that does not exist, a not-null violation — is a bug in the caller
+     * and still throws. Dressing those up as "somebody else got there first"
+     * once sent the search for a bug in exactly the wrong direction.
+     *
+     * @return empty when the slot was already taken
      */
-    private Placement insert(UUID propertyId, UUID orderId, UUID packageId, Surface surface,
+    private java.util.Optional<UUID> insert(UUID propertyId, UUID orderId, UUID packageId, Surface surface,
             String scopeKey, short slot, LocalDate from, LocalDate to) {
-        try {
-            UUID id = jdbcClient.sql("""
-                    INSERT INTO placements
-                        (property_id, order_id, package_id, surface, scope_key, slot_index, starts_on, ends_on)
-                    VALUES (:propertyId, :orderId, :packageId, :surface, :scopeKey, :slot, :startsOn, :endsOn)
-                    RETURNING id
-                    """)
-                    .param("propertyId", propertyId)
-                    .param("orderId", orderId)
-                    .param("packageId", packageId)
-                    .param("surface", surface.name())
-                    .param("scopeKey", scopeKey)
-                    .param("slot", slot)
-                    .param("startsOn", from)
-                    .param("endsOn", to)
-                    .query(UUID.class)
-                    .single();
-
-            return placementRepository.findById(id).orElseThrow();
-
-        } catch (DataIntegrityViolationException ex) {
-            /*
-             * Only the exclusion constraint means "somebody else got there
-             * first". Anything else — a foreign key to an order that does not
-             * exist, a not-null violation — is a bug in the caller, and dressing
-             * it up as a booking race hides it behind a message that sounds
-             * routine. That is not hypothetical: an invalid order id reported
-             * itself as a lost slot and sent the search for the cause in exactly
-             * the wrong direction.
-             */
-            if (!isDoubleBooking(ex)) {
-                throw ex;
-            }
-            throw new ConflictException(
-                    "That slot was taken while you were checking out. Please pick another period.");
-        }
-    }
-
-    private static boolean isDoubleBooking(Throwable ex) {
-        for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
-            if (cause instanceof SQLException sql && EXCLUSION_VIOLATION.equals(sql.getSQLState())) {
-                return true;
-            }
-        }
-        return false;
+        return jdbcClient.sql("""
+                INSERT INTO placements
+                    (property_id, order_id, package_id, surface, scope_key, slot_index, starts_on, ends_on)
+                VALUES (:propertyId, :orderId, :packageId, :surface, :scopeKey, :slot, :startsOn, :endsOn)
+                ON CONFLICT DO NOTHING
+                RETURNING id
+                """)
+                .param("propertyId", propertyId)
+                .param("orderId", orderId)
+                .param("packageId", packageId)
+                .param("surface", surface.name())
+                .param("scopeKey", scopeKey)
+                .param("slot", slot)
+                .param("startsOn", from)
+                .param("endsOn", to)
+                .query(UUID.class)
+                .optional();
     }
 
     /** Everything live on a surface today, best position first. */

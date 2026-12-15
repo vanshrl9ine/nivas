@@ -117,7 +117,8 @@ public final class BillingDtos {
             Instant createdAt,
             long listPricePaise,
             long discountPaise,
-            String couponCode) {
+            String couponCode,
+            Instant refundedAt) {
 
         public static OrderResponse from(PaymentOrder order) {
             return new OrderResponse(
@@ -135,7 +136,8 @@ public final class BillingDtos {
                     order.getCreatedAt(),
                     order.getListPricePaise(),
                     order.getDiscountPaise(),
-                    order.getCouponCode());
+                    order.getCouponCode(),
+                    order.getRefundedAt());
         }
     }
 

@@ -56,6 +56,7 @@ public class BillingExpiryJob {
         try {
             placements.expireFinished();
             orders.sweepAbandoned(payments.orderTtl());
+            orders.retryRefunds();
         } catch (RuntimeException e) {
             log.warn("Placement/order sweep failed; will retry next tick: {}", e.toString());
         }

@@ -15,7 +15,7 @@ class TemplateRegistryTest {
     @Test
     void everyTemplateInUseIsKnown() {
         for (String id : new String[] { "otp.login", "lead.new", "lead.follow-up", "saved-search.alert",
-                "billing.receipt" }) {
+                "billing.receipt", "billing.refund" }) {
             assertThat(registry.knows(id)).as(id).isTrue();
         }
     }

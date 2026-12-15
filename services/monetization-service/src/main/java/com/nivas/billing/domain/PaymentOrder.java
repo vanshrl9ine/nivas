@@ -95,6 +95,12 @@ public class PaymentOrder extends AuditableEntity {
     @Column(name = "paid_at")
     private Instant paidAt;
 
+    @Column(name = "gateway_refund_id", length = 120)
+    private String gatewayRefundId;
+
+    @Column(name = "refunded_at")
+    private Instant refundedAt;
+
     protected PaymentOrder() {
         // for JPA
     }
@@ -159,6 +165,36 @@ public class PaymentOrder extends AuditableEntity {
         this.status = OrderStatus.FAILED;
         this.failureReason = reason != null && reason.length() > 400 ? reason.substring(0, 400) : reason;
         return true;
+    }
+
+    /**
+     * The buyer paid for something that can no longer be delivered. The money
+     * is owed back; until the provider confirms the refund the order says so,
+     * rather than looking like a sale or like a failed payment.
+     */
+    public void markRefundDue(String reason) {
+        if (!status.canTransitionTo(OrderStatus.REFUND_DUE)) {
+            throw new IllegalStateException("Cannot owe a refund on a " + status + " order");
+        }
+        this.status = OrderStatus.REFUND_DUE;
+        this.failureReason = reason;
+    }
+
+    public void markRefunded(String gatewayRefundId, Instant when) {
+        if (!status.canTransitionTo(OrderStatus.REFUNDED)) {
+            throw new IllegalStateException("Cannot refund a " + status + " order");
+        }
+        this.status = OrderStatus.REFUNDED;
+        this.gatewayRefundId = gatewayRefundId;
+        this.refundedAt = when;
+    }
+
+    public String getGatewayRefundId() {
+        return gatewayRefundId;
+    }
+
+    public Instant getRefundedAt() {
+        return refundedAt;
     }
 
     public boolean isPaid() {
