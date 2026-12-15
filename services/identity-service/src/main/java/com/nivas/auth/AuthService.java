@@ -30,6 +30,9 @@ public class AuthService {
 
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
 
+    /** BCrypt's input limit. */
+    static final int MAX_PASSWORD_BYTES = 72;
+
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
@@ -49,6 +52,12 @@ public class AuthService {
 
     @Transactional
     public TokenResponse register(RegisterRequest request) {
+        // BCrypt only reads 72 bytes and Spring's encoder throws beyond that,
+        // which surfaced as a 500. Bytes, not characters: 25 "€" are 75 bytes.
+        if (request.password().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
+            throw new com.nivas.common.exception.BadRequestException(
+                    "Password is too long; use at most 72 characters (fewer if it has non-Latin characters)");
+        }
         if (userRepository.existsByEmailNormalised(request.email())) {
             // The unique index is still the real guard against a concurrent
             // duplicate; this check exists to return a decent message.
@@ -142,7 +151,9 @@ public class AuthService {
             throw new BadCredentialsException("Invalid refresh token");
         }
 
-        if (!refreshTokenStore.isActive(parsed.userId(), parsed.tokenId())) {
+        // Check-and-revoke in one atomic step, so concurrent refreshes of the same
+        // token cannot all succeed (see RefreshTokenStore#consume).
+        if (!refreshTokenStore.consume(parsed.userId(), parsed.tokenId())) {
             throw new BadCredentialsException("This refresh token is no longer valid");
         }
 
@@ -153,7 +164,6 @@ public class AuthService {
             throw new BadCredentialsException("This account has been disabled");
         }
 
-        refreshTokenStore.revoke(parsed.userId(), parsed.tokenId());
         return issueTokens(user);
     }
 

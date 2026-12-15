@@ -72,7 +72,9 @@ public class OtpService {
     }
 
     public Issued issue(OtpPurpose purpose, String address, String channel) {
-        String code = "%06d".formatted(RANDOM.nextInt(1_000_000));
+        // Locale.ROOT: with the JVM default, a host set to e.g. mr-IN or ar-EG
+        // formats the code in that script's digits, which no caller can send back.
+        String code = String.format(java.util.Locale.ROOT, "%06d", RANDOM.nextInt(1_000_000));
         String codeKey = codeKey(purpose, address);
         String cooldownKey = PREFIX + "cooldown:" + purpose + ":" + address;
 

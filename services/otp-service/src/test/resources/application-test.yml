@@ -1,0 +1,5 @@
+spring:
+  config:
+    # Verifies service tokens against the fixed test key that TestTokens signs with,
+    # instead of fetching identity-service's JWK set.
+    import: classpath:nivas-test.yml

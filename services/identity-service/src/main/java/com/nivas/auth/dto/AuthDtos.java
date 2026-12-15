@@ -22,8 +22,9 @@ public final class AuthDtos {
 
             // 12 rather than the customary 8: this is the only credential in the
             // system and length dominates every other password rule.
-            @NotBlank @Size(min = 12, max = 128,
-                    message = "Password must be between 12 and 128 characters") String password,
+            // 72 is BCrypt's limit (in bytes; AuthService also checks the byte length).
+            @NotBlank @Size(min = 12, max = 72,
+                    message = "Password must be between 12 and 72 characters") String password,
 
             @NotBlank @Size(max = 120) String fullName,
 

@@ -48,6 +48,20 @@ public class RefreshTokenStore {
         return userId.toString().equals(stored);
     }
 
+    /**
+     * Atomically checks and revokes: true for exactly one caller per live jti.
+     *
+     * <p>Rotation needs this rather than {@link #isActive} followed by
+     * {@link #revoke}: with two separate steps, concurrent refreshes of one token
+     * all pass the check before any of them deletes it, and each walks away with
+     * a fresh, valid pair — a replayed token is then as good as the real one.
+     */
+    public boolean consume(UUID userId, UUID tokenId) {
+        String stored = redis.opsForValue().getAndDelete(tokenKey(tokenId));
+        redis.opsForSet().remove(userKey(userId), tokenId.toString());
+        return userId.toString().equals(stored);
+    }
+
     public void revoke(UUID userId, UUID tokenId) {
         redis.delete(tokenKey(tokenId));
         redis.opsForSet().remove(userKey(userId), tokenId.toString());

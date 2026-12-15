@@ -35,7 +35,14 @@ public class IdentitySecurityConfig {
                 .permitAll()
                 // Authenticates with client credentials in the body, not a bearer token.
                 .requestMatchers(HttpMethod.POST, "/oauth2/token").permitAll()
-                .requestMatchers(HttpMethod.GET, "/.well-known/jwks.json").permitAll();
+                .requestMatchers(HttpMethod.GET, "/.well-known/jwks.json").permitAll()
+                // About the signed-in person. A service token is authenticated but
+                // has no person behind it (its principal is not an AppUserPrincipal),
+                // so without this it reached the controller with a null principal
+                // and failed as a 500.
+                .requestMatchers("/api/v1/auth/me", "/api/v1/auth/logout-all")
+                .hasAnyAuthority(java.util.Arrays.stream(com.nivas.contracts.identity.Role.values())
+                        .map(com.nivas.contracts.identity.Role::authority).toArray(String[]::new));
     }
 
     /**
