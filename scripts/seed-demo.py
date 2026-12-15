@@ -141,8 +141,7 @@ class Client:
             raise RuntimeError(
                 f"Could not reach the API at {self.base_url} ({error.reason}).\n"
                 f"Start it with:\n"
-                f"  docker compose -f infra/docker-compose.yml up -d\n"
-                f"  cd nivas-api && ./mvnw spring-boot:run"
+                f"  docker compose -f infra/docker-compose.yml --profile apps up -d --build"
             ) from None
 
     def get(self, path: str, **kwargs) -> Any:
