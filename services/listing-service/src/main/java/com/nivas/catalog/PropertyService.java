@@ -283,6 +283,17 @@ public class PropertyService {
     }
 
     /**
+     * Hides a live listing pending moderation, inside the caller's transaction
+     * (report auto-hide, BE1-11). The snapshot tells search to drop it.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    @CacheEvict(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#property.id")
+    public void holdForReview(Property property) {
+        property.holdForReview(clock.instant());
+        saveAndPublish(property);
+    }
+
+    /**
      * Called by {@link com.nivas.catalog.lifecycle.ListingExpiryJob}, one
      * listing per call so a failure cannot roll back a whole batch.
      */
@@ -310,6 +321,10 @@ public class PropertyService {
      * completeness error about a listing that is complete.
      */
     private void goLive(Property property) {
+        if (property.isHeldForReview()) {
+            throw new ConflictException("Visitors reported this listing, so it is hidden while our team reviews it. "
+                    + "We will tell you the outcome.");
+        }
         if (property.getStatus() != PropertyStatus.ACTIVE) {
             quota.requireCapacity(property.getOwnerId());
         }

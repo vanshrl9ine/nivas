@@ -201,6 +201,14 @@ public class Property extends AuditableEntity {
     private Instant closedAt;
 
     /**
+     * When reports took the listing out of public view for moderation (BE1-11);
+     * null otherwise. While set, the seller cannot publish it again: only a
+     * moderator's decision (BE1-15) releases it.
+     */
+    @Column(name = "held_for_review_at")
+    private Instant heldForReviewAt;
+
+    /**
      * The permanent public reference in the web URL ({@code /properties/{slug}-{ref}}).
      * Assigned once and never changed: the slug may change with the listing, the
      * ref is what identifies it.
@@ -337,6 +345,35 @@ public class Property extends AuditableEntity {
 
     public Instant getClosedAt() {
         return closedAt;
+    }
+
+    public Instant getHeldForReviewAt() {
+        return heldForReviewAt;
+    }
+
+    public boolean isHeldForReview() {
+        return heldForReviewAt != null;
+    }
+
+    /**
+     * Takes a live listing out of public view until a moderator looks at it
+     * (auto-hide on reports, DEC-15). It goes back to PENDING_REVIEW, which the
+     * seller's own state machine never allows from ACTIVE, so this is the only
+     * way there. Not a close: {@link #closedAt} stays empty and the public page
+     * answers 404, not 410.
+     */
+    public void holdForReview(Instant at) {
+        if (status != PropertyStatus.ACTIVE) {
+            throw new IllegalStateException("Only a live listing can be held for review, not " + status);
+        }
+        this.status = PropertyStatus.PENDING_REVIEW;
+        this.heldForReviewAt = at;
+        this.searchRelevantVersion = true;
+    }
+
+    /** A moderator's decision ends the hold (BE1-15). */
+    public void releaseHold() {
+        this.heldForReviewAt = null;
     }
 
     public String getPublicRef() {

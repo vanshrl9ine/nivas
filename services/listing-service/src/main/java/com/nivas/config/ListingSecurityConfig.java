@@ -21,6 +21,8 @@ public class ListingSecurityConfig {
                 .authenticated()
                 // The browser's view beacon: anonymous visitors count too.
                 .requestMatchers(HttpMethod.POST, "/api/v1/properties/*/views").permitAll()
+                // Reporting a listing needs no account (anonymous reports only raise queue priority).
+                .requestMatchers(HttpMethod.POST, "/api/v1/properties/*/reports").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/properties/**", "/api/v1/localities/**", "/api/v1/places/**",
                         "/api/v1/seo/**")
                 .permitAll();
