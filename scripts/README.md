@@ -12,6 +12,7 @@ Python 3 standard library only unless noted. Run from the repository root.
 | `demo-billing.py` | walks the paid-plan journey end to end against the mock gateway (QA1-D) | yes (local; `--allow-remote` for staging; never production) |
 | `uat/placements.py` | placement API UAT rows UAT-139…171, 238 (QA1-J) | buys placements, tears them down (UAT-238); `--read-only` |
 | `uat/vendors.py` | vendor UAT rows: Mailpit, SMS/Razorpay/GA stubs, uploads, production guard (QA1-K) | tagged accounts and `UAT qa1-<run>` listings, archived at the end |
+| `uat/trust.py` | trust, account and seeker API UAT rows UAT-199…230, and P2-in rows UAT-239…245 (QA1-L) | tagged accounts and `UAT qa1-<run>` listings, archived at the end; `--read-only` |
 | `load-test.js` | k6 load profile (k6 is not installed here) | no |
 | `env.sh` | `source` it to put JDK 21 on the path (be1 owns it) | — |
 
@@ -118,6 +119,25 @@ python3 scripts/uat/vendors.py --service-jar services/monetization-service/targe
 - Accounts `e2e+qa1uat-<run>-<role>@nivas.test` with fake phones `+91 90000 001xx`; listings `UAT qa1-<run> …`
   archived by the teardown row; leftovers go to the manifest. `--artifacts` keeps the Mailpit messages read and
   the stubs' request logs. Waiting rows are in `uat/vendors-pending.json`.
+
+## Trust, account and seeker UAT (`uat/trust.py`, QA1-L)
+
+```sh
+python3 scripts/stubs/all_stubs.py &                     # the stack sends SMS through the stub on 9119
+python3 scripts/uat/trust.py --sms-stub http://127.0.0.1:9119 --mailpit http://localhost:8025 --lead-otp on
+python3 scripts/uat/trust.py --read-only                 # seeker read rows only: no account, no listing
+python3 scripts/uat/trust.py --only UAT-212,UAT-215 --junit trust.xml
+```
+
+- API half of the rows for reports and auto-hide (UAT-212), admin access (214), takedown and restore (215),
+  moderation queues (216), publish checks (217, 218), private address (219), agent RERA (223), verified enquiries
+  (220, 221), account email, password, phone and deletion (224–226), notification preferences (228), GST invoices
+  (230), seeker relaxations, by-owner, not-yet city, trending (199, 200, 203, 209, 210); and the P2-in rows
+  UAT-239…245 proposed in `uat/proposed-rows.md` (not yet in uat-plan.md). The web half is qa2's.
+- Isolated stack only for the write rows. Flags describe the stack (`--lead-otp`, `--rera-states`, `--email`,
+  `--whatsapp`, `--trending-min-listings`); phone codes are read from the SMS stub (only codes newer than the
+  request), so rows needing one are NOTRUN without `--sms-stub`. Fake phones `+91 90000 001[20-99]`; ADMIN rows use
+  `NIVAS_CONTRACT_ADMIN_EMAIL`/`_PASSWORD`. Waiting rows are in `uat/trust-pending.json`.
 
 ## Contract ITs (`*ContractIT.java`, QA1-E)
 

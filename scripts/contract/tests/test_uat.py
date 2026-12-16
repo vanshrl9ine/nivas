@@ -1,4 +1,4 @@
-"""scripts/uat: placements.py (QA1-J) and vendors.py (QA1-K) wiring, without a stack."""
+"""scripts/uat: placements.py (QA1-J), vendors.py (QA1-K) and trust.py (QA1-L) wiring, without a stack."""
 import importlib.util
 import json
 import pathlib
@@ -21,6 +21,7 @@ def load(name):
 
 placements = load("placements")
 vendors = load("vendors")
+trust = load("trust")
 runner = placements.runner
 
 
@@ -43,6 +44,24 @@ class PendingFilesTest(unittest.TestCase):
                 with self.subTest(key=key):
                     self.assertIn(key, ids)
                     self.assertRegex(value, r"BE\d-\d+")
+
+    def test_trust_pending_lines_name_real_rows(self):
+        ids = {c.id for c in trust.CHECKS}
+        data = json.loads((UAT / "trust-pending.json").read_text())
+        for key, value in data.items():
+            if not key.startswith("_"):
+                with self.subTest(key=key):
+                    self.assertIn(key, ids)
+                    self.assertRegex(value, r"BE\d-\d+")
+
+    def test_every_trust_row_is_listed_or_reads_only(self):
+        """A row that is not pending must be runnable today; all of QA1-L's rows wait on a ticket."""
+        data = json.loads((UAT / "trust-pending.json").read_text())
+        rows = [c.id for c in trust.CHECKS if c.id != "uat.trust.teardown"]
+        self.assertEqual(len(rows), len(set(rows)))
+        self.assertEqual(sorted(r for r in rows if r not in data), [])
+        for c in trust.CHECKS:
+            self.assertTrue(c.title.startswith(c.id.rsplit(".", 1)[-1]), c.id)
 
     def test_row_ids_are_unique_and_name_their_uat_row(self):
         ids = [c.id for c in placements.CHECKS]
@@ -93,6 +112,42 @@ class MailHelpersTest(unittest.TestCase):
         self.assertFalse(vendors.DEVELOPER_WORDS.search("Stubborn mockingbird providers"))
 
 
+class TrustHelpersTest(unittest.TestCase):
+    def test_decimals_and_coordinates(self):
+        self.assertEqual(trust.max_decimals(12.93), 2)
+        self.assertEqual(trust.max_decimals(12.935211), 6)
+        self.assertEqual(trust.max_decimals(77), 0)
+        found = trust.coordinates({"a": {"latitude": 12.93, "lng": 77.6}, "pins": [{"lat": 1.5, "id": 3}]})
+        self.assertEqual(sorted(p for p, _ in found), [".a.latitude", ".a.lng", ".pins[0].lat"])
+
+    def test_fake_phones_are_the_run_range_and_stable_per_run(self):
+        class C:
+            run_id, _cache = "r1", {}
+        one = trust.fake_phones(C)
+        self.assertEqual(len(one), 80)
+        self.assertTrue(all(p.startswith("+9190000001") and 20 <= int(p[-2:]) <= 99 for p in one))
+        C._cache = {}
+        self.assertEqual(trust.fake_phones(C), one)
+
+    def test_phone_code_ignores_codes_from_earlier_messages(self):
+        from unittest import mock
+        log = [{"body": "Your Nivas code is 111111"}, {"body": "Your Nivas code is 222222"}]
+
+        class C:
+            sms_stub = "http://stub"
+        with mock.patch.object(trust, "stub_call", return_value=log):
+            self.assertEqual(trust.sms_count(C, "+919000000120"), 2)
+            self.assertEqual(trust.phone_code(C, "+919000000120", seconds=0), "222222")
+            with self.assertRaises(trust.Stop):
+                trust.phone_code(C, "+919000000120", seconds=0, after=2)
+
+    def test_phone_code_needs_the_stub(self):
+        class C:
+            sms_stub = ""
+        with self.assertRaises(trust.NotRun):
+            trust.phone_code(C, "+919000000120")
+
+
 class GuardTest(unittest.TestCase):
     def run_script(self, *args, env=None):
         import os
@@ -112,6 +167,14 @@ class GuardTest(unittest.TestCase):
         p = self.run_script(str(UAT / "vendors.py"), "--base-url", "https://uat.example.org")
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("--allow-remote", p.stderr)
+
+    def test_trust_script_is_guarded_too(self):
+        p = self.run_script(str(UAT / "trust.py"), "--base-url", "https://uat.example.org")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("--allow-remote", p.stderr)
+        p = self.run_script(str(UAT / "trust.py"), "--list")
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("uat.trust.UAT-245", p.stdout)
 
     def test_list_needs_no_stack(self):
         p = self.run_script(str(UAT / "placements.py"), "--list")
