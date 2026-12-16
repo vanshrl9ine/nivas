@@ -327,5 +327,41 @@ class BillingDataTest(unittest.TestCase):
         self.assertIn(api.sent["email"], billing.created["accounts"])
 
 
+class VerifyPhoneTest(unittest.TestCase):
+    """DEC-64: demo sellers need OTP-verified phones for a reveal; the code comes from the SMS stub."""
+
+    def test_only_a_code_newer_than_the_request_is_used(self):
+        from unittest import mock
+        log = [{"body": "Your Nivas code is 111111"}]
+
+        class Client:
+            def __init__(self):
+                self.calls = []
+
+            def get(self, path):
+                return {"phoneVerified": False}
+
+            def post(self, path, body=None):
+                self.calls.append((path, body))
+                if path.endswith("/request"):
+                    log.append({"body": "Your Nivas code is 222222"})
+        client = Client()
+        with mock.patch.object(seed, "stub_messages", side_effect=lambda stub, phone: list(log)), \
+                redirect_stdout(io.StringIO()):
+            self.assertTrue(seed.verify_phone(client, {"email": "o@x", "phone": "+919000000201"}, "http://stub"))
+        self.assertEqual(client.calls[-1], ("/api/v1/auth/me/phone/verify", {"phone": "+919000000201",
+                                                                            "code": "222222"}))
+
+    def test_an_already_verified_phone_is_left_alone(self):
+        class Client:
+            def get(self, path):
+                return {"phoneVerified": True}
+
+            def post(self, *args, **kwargs):
+                raise AssertionError("nothing should be sent")
+        with redirect_stdout(io.StringIO()):
+            self.assertTrue(seed.verify_phone(Client(), {"email": "o@x", "phone": "+919000000201"}, "http://stub"))
+
+
 if __name__ == "__main__":
     unittest.main()

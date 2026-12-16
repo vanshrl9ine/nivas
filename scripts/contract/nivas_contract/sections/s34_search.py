@@ -172,8 +172,13 @@ def _fixtures():
                                  path=f"/api/v1/properties/{LISTINGS['GONE'][0]}/similar",
                                  query={"size": 8}, headers={"Cache-Control": "public, max-age=300"},
                                  notes="non-ACTIVE id -> []")
-    F["similar.size-too-big"] = err("invalid_parameter", 400, "size must be at most 12",
-                                    path=f"/api/v1/properties/{LISTINGS['RENT2'][0]}/similar", query={"size": 13})
+    # DEC-60: above 12 is capped (200, at most 12 items); below 1 or not a number is 400.
+    F["similar.size-too-big"] = fx("PropertySummaryList", 200, sim,
+                                   path=f"/api/v1/properties/{LISTINGS['RENT2'][0]}/similar", query={"size": 50},
+                                   headers={"Cache-Control": "public, max-age=300"},
+                                   notes="DEC-60: size above 12 is capped at 12, not refused")
+    F["similar.size-zero"] = err("invalid_parameter", 400, "size must be at least 1",
+                                 path=f"/api/v1/properties/{LISTINGS['RENT2'][0]}/similar", query={"size": 0})
     F["sitemap.buckets"] = fx("SitemapBuckets", 200, {"buckets": [
         {"listingType": "RENT", "propertyType": "APARTMENT", "bedrooms": 2, "sellerType": "OWNER",
          "citySlug": "bengaluru", "localitySlug": "bengaluru-koramangala", "localityUrlSlug": "koramangala",
@@ -296,9 +301,12 @@ def c_similar_unknown(ctx, a):
 
 
 def c_similar_size(ctx, a):
+    """DEC-60: size above 12 is capped at 12 (200); size 0 is 400 invalid_parameter."""
     item = ctx.live_listing(listingType="RENT")
-    r = ctx.get(f"/properties/{item['id']}/similar", {"size": 13})
-    a.status(r, 400)
+    r = ctx.get(f"/properties/{item['id']}/similar", {"size": 50})
+    a.status(r, 200)
+    a.that(isinstance(r.json, list) and len(r.json) <= 12, f"size=50 returned {len(r.json or [])} items, cap is 12")
+    a.problem(ctx.get(f"/properties/{item['id']}/similar", {"size": 0}), 400, "invalid_parameter")
 
 
 def c_buckets(ctx, a):
@@ -323,7 +331,8 @@ CHECKS = [
     LiveCheck("3.4.trending-cache", "GET /search/trending cache headers", c_trending),
     LiveCheck("3.4.similar", "similar: same city and type, not itself, cache", c_similar),
     LiveCheck("3.4.similar-unknown", "similar for unknown id -> []", c_similar_unknown),
-    LiveCheck("3.4.similar-size-cap", "similar size=13 -> 400", c_similar_size),
+    LiveCheck("3.4.similar-size-cap", "similar size=50 -> 200 capped at 12; size=0 -> 400 (DEC-60)",
+              c_similar_size),
     LiveCheck("3.4.sitemap-buckets", "GET /seo/sitemap/buckets shape and cache", c_buckets),
 ]
 for _c in CHECKS:

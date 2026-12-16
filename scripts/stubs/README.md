@@ -18,6 +18,39 @@ Mailpit (email) is part of the local compose stack (BE1-13), not a stub here.
 (default `$NIVAS_STUB_LOG_DIR`, else `$NIVAS_RUN_DIR/stubs`, else `<tmp>/nivas-run/stubs`; on the team stack
 `export NIVAS_RUN_DIR=<scratchpad>/run`). Logs are `<log dir>/{razorpay,sms,ga-mp}.log`.
 
+## Where the stubs listen, and services in compose
+
+The stubs bind `127.0.0.1` by default, so the adapter settings above work for services started on the host
+(`./mvnw spring-boot:run`, the IDE). Inside a compose container `127.0.0.1` is the container itself, so a
+service running in compose cannot reach a loopback stub. For that case:
+
+1. Start the stubs on an address the containers can reach: `python3 scripts/stubs/all_stubs.py --host 0.0.0.0`
+   (or `export NIVAS_STUB_HOST=0.0.0.0`; every stub reads it as its default). The stub prints a warning when it
+   is not on loopback.
+2. Firewall ports 9109, 9119 and 9129 to the local machine and the Docker bridge, for example
+   `sudo ufw deny in on <public interface> to any port 9109:9129 proto tcp`, or bind the Docker bridge address
+   (`--host 172.17.0.1`) instead of `0.0.0.0`.
+3. Point the services at the host through `host.docker.internal`, and on Linux add the host-gateway mapping to
+   each service that calls a stub (a local override file, never the shared stack's compose file):
+
+   ```yaml
+   services:
+     monetization-service:
+       extra_hosts: ["host.docker.internal:host-gateway"]
+       environment:
+         NIVAS_RAZORPAY_BASE_URL: http://host.docker.internal:9109
+         NIVAS_GA_MP_BASE_URL: http://host.docker.internal:9129
+     notification-service:
+       extra_hosts: ["host.docker.internal:host-gateway"]
+       environment:
+         NIVAS_SMS_BASE_URL: http://host.docker.internal:9119
+   ```
+
+**Never expose the stubs beyond the local machine.** They have no authentication: `/__requests` on the SMS stub
+returns message bodies with sign-in and verification codes, `/__callback` POSTs to any URL it is given, and
+`/__mode` changes behaviour for every caller. Do not bind a public address, publish the ports, or run them on a
+shared host other people can reach.
+
 ## Control endpoints (every stub)
 
 | Request | Effect |
