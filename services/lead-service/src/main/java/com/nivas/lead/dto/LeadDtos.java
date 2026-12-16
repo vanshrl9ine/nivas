@@ -83,16 +83,22 @@ public final class LeadDtos {
     }
 
     /**
-     * An enquiry as its sender sees it. Deliberately leaves out the seller's CRM
-     * fields (status, follow-up, notes): marking a lead spam or lost is the
-     * seller's private bookkeeping.
+     * §3.6 {@code GET /me/enquiries} item (BE3-14): an enquiry or reveal as its
+     * sender sees it. Leaves out the seller's CRM fields (status, follow-up,
+     * notes): marking a lead spam or lost is the seller's private bookkeeping.
+     * {@code revealedPhone} only on the caller's own reveals, and only while the
+     * seller's number is still their verified phone (DEC-64).
      */
-    public record SentEnquiryResponse(UUID id, UUID propertyId, String propertyTitle, String message,
-            Instant createdAt) {
+    public record MyEnquiry(UUID id, String type, Instant createdAt, String message, MyEnquiryListing listing,
+            String revealedPhone) {
+    }
 
-        public static SentEnquiryResponse from(Lead lead) {
-            return new SentEnquiryResponse(lead.getId(), lead.getListing().getId(), lead.getListing().getTitle(),
-                    lead.getMessage(), lead.getCreatedAt());
+    public record MyEnquiryListing(UUID id, String ref, String slug, String title, boolean live, String city,
+            String localityName, java.math.BigDecimal price, String coverImageUrl) {
+
+        public static MyEnquiryListing from(com.nivas.listing.ListingRef l) {
+            return new MyEnquiryListing(l.getId(), l.getRef(), l.getSlug(), l.getTitle(), l.isLive(), l.getCity(),
+                    l.getLocalityName(), l.getPrice(), l.getCoverImageUrl());
         }
     }
 

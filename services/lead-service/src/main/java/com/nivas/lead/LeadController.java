@@ -29,7 +29,7 @@ import com.nivas.lead.dto.LeadDtos.LeadAcceptedResponse;
 import com.nivas.lead.dto.LeadDtos.LeadCount;
 import com.nivas.lead.dto.LeadDtos.LeadResponse;
 import com.nivas.lead.dto.LeadDtos.LeadStatusUpdate;
-import com.nivas.lead.dto.LeadDtos.SentEnquiryResponse;
+import com.nivas.lead.dto.LeadDtos.MyEnquiry;
 import com.nivas.security.AppUserPrincipal;
 import com.nivas.security.CurrentUser;
 
@@ -114,10 +114,10 @@ public class LeadController {
     }
 
     @GetMapping("/me/enquiries")
-    @Operation(summary = "Enquiries the caller has sent, newest first")
-    public PageResponse<SentEnquiryResponse> sent(@CurrentUser AppUserPrincipal principal,
-            @PageableDefault(size = 20) Pageable pageable) {
-        return leadService.listSentBy(principal.getId(), pageable);
+    @Operation(summary = "Enquiries and contact reveals the caller made, newest first")
+    public ResponseEntity<List<MyEnquiry>> sent(@CurrentUser AppUserPrincipal principal) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate())
+                .body(leadService.myEnquiries(principal.getId()));
     }
 
     @PatchMapping("/leads/{leadId}")

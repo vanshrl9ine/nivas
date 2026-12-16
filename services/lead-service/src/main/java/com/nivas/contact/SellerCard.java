@@ -6,7 +6,7 @@ import com.nivas.contracts.identity.Role;
 import com.nivas.users.UserContacts.UserContact;
 
 /** How a seller is shown on the reveal card: a short name, a type, and the number in three spellings. */
-final class SellerCard {
+public final class SellerCard {
 
     static final String DEFAULT_NAME = "Seller";
 
@@ -39,7 +39,7 @@ final class SellerCard {
     }
 
     /** {@code +} and digits; a bare ten-digit number is taken as Indian. */
-    static String e164(String phone) {
+    public static String e164(String phone) {
         String digits = phone.replaceAll("[^0-9]", "");
         if (digits.length() == 10) {
             digits = "91" + digits;

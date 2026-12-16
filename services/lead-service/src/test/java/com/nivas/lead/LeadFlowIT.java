@@ -244,12 +244,16 @@ class LeadFlowIT {
 
         mvc.perform(get("/api/v1/me/enquiries").header("Authorization", userToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content.length()").value(1))
-                .andExpect(jsonPath("$.content[0].id").value(leadId))
-                .andExpect(jsonPath("$.content[0].propertyId").value(listingId.toString()))
-                .andExpect(jsonPath("$.content[0].propertyTitle").value("3BHK in Baner"))
-                .andExpect(jsonPath("$.content[0].createdAt").exists())
-                .andExpect(jsonPath("$.content[0].status").doesNotExist());
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(leadId))
+                .andExpect(jsonPath("$[0].type").value("ENQUIRY"))
+                .andExpect(jsonPath("$[0].message").value("Visit Sunday?"))
+                .andExpect(jsonPath("$[0].listing.id").value(listingId.toString()))
+                .andExpect(jsonPath("$[0].listing.title").value("3BHK in Baner"))
+                .andExpect(jsonPath("$[0].listing.live").value(true))
+                .andExpect(jsonPath("$[0].revealedPhone").doesNotExist())
+                .andExpect(jsonPath("$[0].createdAt").exists())
+                .andExpect(jsonPath("$[0].status").doesNotExist());
 
         mvc.perform(get("/api/v1/me/enquiries")).andExpect(status().isUnauthorized());
     }
@@ -551,6 +555,71 @@ class LeadFlowIT {
                 .collect(java.util.stream.Collectors.joining(","));
         mvc.perform(get("/api/v1/leads/counts").param("propertyIds", tooMany).header("Authorization", ownerToken))
                 .andExpect(status().isBadRequest());
+    }
+
+    /** BE3-14 (F-16, §3.6): enquiries and reveals, newest first, with listing links; a closed listing is not live. */
+    @Test
+    void myEnquiriesListEnquiriesAndRevealsWithListingLinks() throws Exception {
+        UUID sellerId = UUID.randomUUID();
+        UUID buyerId = UUID.randomUUID();
+        UUID enquired = UUID.randomUUID();
+        UUID revealed = UUID.randomUUID();
+        publishUser(new UserChanged(sellerId, "s14@example.test", "Anita Rao", "+919876500014", true,
+                Role.OWNER, true, true, null, null, null), 1);
+        publishUser(new UserChanged(buyerId, null, "Dev", "+919812300014", true, Role.SEEKER, true, false,
+                null, null, null), 1);
+        publish(roundTwoSnapshot(enquired, sellerId, 1, PropertyStatus.ACTIVE, "nvenq014", "2-bhk-in-hsr"));
+        publish(roundTwoSnapshot(revealed, sellerId, 1, PropertyStatus.ACTIVE, "nvrev014", "3-bhk-in-btm"));
+        awaitReplicated(enquired, sellerId, buyerId);
+        awaitReplicated(revealed);
+
+        mvc.perform(post("/api/v1/properties/{id}/leads", enquired).header("Authorization", bearer(buyerId))
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"name":"Dev","email":"dev@example.test","phone":"+919812300014","message":"Pets ok?"}"""))
+                .andExpect(status().isCreated());
+        mvc.perform(post(REVEAL, revealed).header("Authorization", bearer(buyerId))).andExpect(status().isOk());
+        // The enquired listing is rented out afterwards.
+        publish(roundTwoSnapshot(enquired, sellerId, 2, PropertyStatus.RENTED, "nvenq014", "2-bhk-in-hsr"));
+        await().atMost(Duration.ofSeconds(60)).until(() -> "RENTED".equals(jdbc.queryForObject(
+                "SELECT status FROM listing_ref WHERE id = ?", String.class, enquired)));
+
+        mvc.perform(get("/api/v1/me/enquiries").header("Authorization", bearer(buyerId)))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("no-store"),
+                        org.hamcrest.Matchers.containsString("private"))))
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].type").value("CONTACT_REVEAL"))
+                .andExpect(jsonPath("$[0].message").doesNotExist())
+                .andExpect(jsonPath("$[0].revealedPhone").value("+919876500014"))
+                .andExpect(jsonPath("$[0].listing.ref").value("nvrev014"))
+                .andExpect(jsonPath("$[0].listing.slug").value("3-bhk-in-btm"))
+                .andExpect(jsonPath("$[0].listing.live").value(true))
+                .andExpect(jsonPath("$[0].listing.localityName").value("Koramangala"))
+                .andExpect(jsonPath("$[0].listing.price").value(40000))
+                .andExpect(jsonPath("$[1].type").value("ENQUIRY"))
+                .andExpect(jsonPath("$[1].message").value("Pets ok?"))
+                .andExpect(jsonPath("$[1].revealedPhone").doesNotExist())
+                .andExpect(jsonPath("$[1].listing.ref").value("nvenq014"))
+                .andExpect(jsonPath("$[1].listing.live").value(false));
+        // The seller sees none of the buyer's list, and nobody else does either.
+        mvc.perform(get("/api/v1/me/enquiries").header("Authorization", bearer(sellerId)))
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    private static ListingSnapshot roundTwoSnapshot(UUID id, UUID owner, long version, PropertyStatus status,
+            String ref, String slug) {
+        Instant now = Instant.now();
+        return new ListingSnapshot(id, version, owner, status, "Bright home " + ref, "Sunny and quiet.",
+                com.nivas.contracts.listing.ListingType.RENT, com.nivas.contracts.listing.PropertyType.APARTMENT,
+                com.nivas.contracts.listing.PossessionStatus.READY_TO_MOVE, null, null,
+                com.nivas.contracts.listing.Furnishing.SEMI_FURNISHED, List.of(), (short) 2, (short) 2, (short) 1,
+                (short) 3, (short) 10, (short) 5, 900, 1100, new BigDecimal("40000"), null, null, null, null, true,
+                null, "bengaluru-koramangala", "Koramangala", "Bengaluru", "Karnataka", "560034", null, 12.93, 77.62,
+                null, false, 0L, 1, "https://img.example/1.jpg", 70, null, now, now.plus(Duration.ofDays(60)), now,
+                now, ref, slug, "bengaluru", "koramangala", com.nivas.contracts.listing.SellerType.OWNER,
+                com.nivas.contracts.listing.AddressVisibility.PUBLIC,
+                com.nivas.contracts.listing.ContactPreference.PHONE_AND_ENQUIRY, false);
     }
 
     /** BE3-15 (F-27): a private address comes with the reveal; a failed lookup fails closed and counts nothing. */

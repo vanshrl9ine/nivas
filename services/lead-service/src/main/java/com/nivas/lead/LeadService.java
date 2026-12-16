@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -12,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -29,8 +31,11 @@ import com.nivas.lead.domain.LeadStatus;
 import com.nivas.lead.dto.LeadDtos.CreateLeadRequest;
 import com.nivas.lead.dto.LeadDtos.LeadCount;
 import com.nivas.lead.dto.LeadDtos.LeadResponse;
-import com.nivas.lead.dto.LeadDtos.SentEnquiryResponse;
+import com.nivas.lead.dto.LeadDtos.MyEnquiry;
+import com.nivas.lead.dto.LeadDtos.MyEnquiryListing;
+import com.nivas.contact.SellerCard;
 import com.nivas.listing.ListingDirectory;
+import com.nivas.users.UserContacts;
 import com.nivas.listing.ListingRef;
 import com.nivas.listing.ListingRefRepository;
 import com.nivas.security.AppUserPrincipal;
@@ -49,6 +54,7 @@ public class LeadService {
     private final LeadProperties properties;
     private final Clock clock;
     private LeadNoteRepository notes;
+    private UserContacts users;
 
     public LeadService(LeadRepository leadRepository, ListingDirectory listingDirectory,
             ListingRefRepository listings, LeadEvents events, JdbcTemplate jdbc, TransactionTemplate transactions,
@@ -66,6 +72,11 @@ public class LeadService {
     @org.springframework.beans.factory.annotation.Autowired
     void notes(LeadNoteRepository notes) {
         this.notes = notes;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void users(UserContacts users) {
+        this.users = users;
     }
 
     /** What {@link #create} did: a new lead, a replay of the same request, or a repeat added to an earlier lead. */
@@ -221,10 +232,26 @@ public class LeadService {
         return PageResponse.from(leadRepository.findByOwnerId(ownerId, pageable), LeadResponse::from);
     }
 
-    /** What the caller has asked about, for "You enquired on ..." on the listing page. */
+    static final int MY_ENQUIRIES_LIMIT = 100;
+
+    /**
+     * §3.6 (BE3-14): the caller's enquiries and reveals, newest first (the latest
+     * {@value #MY_ENQUIRIES_LIMIT}). A reveal carries the seller's number only
+     * while it is still their verified phone and the account is enabled.
+     */
     @Transactional(readOnly = true)
-    public PageResponse<SentEnquiryResponse> listSentBy(UUID seekerId, Pageable pageable) {
-        return PageResponse.from(leadRepository.findBySeekerId(seekerId, pageable), SentEnquiryResponse::from);
+    public List<MyEnquiry> myEnquiries(UUID seekerId) {
+        return leadRepository.findBySeekerId(seekerId, PageRequest.of(0, MY_ENQUIRIES_LIMIT)).stream()
+                .map(lead -> {
+                    boolean reveal = lead.isContactReveal();
+                    String phone = reveal ? users.find(lead.getListing().getOwnerId())
+                            .filter(UserContacts.UserContact::enabled)
+                            .filter(UserContacts.UserContact::hasVerifiedPhone)
+                            .map(contact -> SellerCard.e164(contact.phone())).orElse(null) : null;
+                    return new MyEnquiry(lead.getId(), reveal ? "CONTACT_REVEAL" : "ENQUIRY", lead.getCreatedAt(),
+                            reveal ? null : lead.getMessage(), MyEnquiryListing.from(lead.getListing()), phone);
+                })
+                .toList();
     }
 
     @Transactional
