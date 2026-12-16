@@ -10,6 +10,7 @@ Python 3 standard library only unless noted. Run from the repository root.
 | `cleanup-test-data.py` | lists test data on a shared stack (dry run); `--apply` only with DEC-07 approval (runbook `docs/runbooks/test-data-cleanup.md`, QA1-C) | only with `--apply` |
 | `seed-demo.py` | seeds the demo accounts and listings, and the SEO and placement fixtures (QA1-D) | yes (local; `--allow-remote` for staging; never production) |
 | `demo-billing.py` | walks the paid-plan journey end to end against the mock gateway (QA1-D) | yes (local; `--allow-remote` for staging; never production) |
+| `uat/placements.py` | placement API UAT rows UAT-139…171, 238 (QA1-J) | buys placements, tears them down (UAT-238); `--read-only` |
 | `load-test.js` | k6 load profile (k6 is not installed here) | no |
 | `env.sh` | `source` it to put JDK 21 on the path (be1 owns it) | — |
 
@@ -75,6 +76,28 @@ python3 scripts/demo-billing.py                                           # paid
   (BE2-07) paying must not make a listing verified.
 - Tests: `python3 -m unittest scripts/contract/tests/test_seed_scripts.py` (an in-process fake API; never the
   shared stack).
+
+## Placement UAT (`uat/placements.py`, QA1-J)
+
+```sh
+python3 scripts/seed-demo.py --fixtures-only --placement-fixtures       # once per stack
+python3 scripts/uat/placements.py [--base-url … --allow-remote] [--junit placements.xml] [--only UAT-143,UAT-144]
+python3 scripts/uat/placements.py --read-only                            # gate rows only, nothing bought
+```
+
+- One row per UAT id on the DEC-12 paths (serve `GET /search/promoted`, counting
+  `POST /analytics/promotion-events`, checkout `POST /checkout`); each failure names the UAT row and PL rule.
+  UAT-141 (release gate) is computed from the run: a package on sale whose surface rows did not pass is reported
+  with "take the surface out of `NIVAS_PLACEMENT_SURFACES_LIVE`".
+- Buys BOOST_SEARCH for P1–P3 (the city's 3 slots), BOOST_LOCALITY up to the Koramangala capacity,
+  SEARCH_SPOTLIGHT and CONQUEST for P1, ALERT_SPONSOR when on sale; pays through the signed mock webhook or the
+  Razorpay stub (`--razorpay-stub`). UAT-170 moves P3's boost to a `UAT qa1-<run>` listing, which UAT-142.close
+  then closes (UAT-171 reads its release and credit note). UAT-238 runs last whatever failed: ADMIN cancels every
+  placement the run bought, archives the run's listings and compares free slots with the snapshot taken first.
+- Needs: the fixture manifest (`--fixtures`), ADMIN credentials for UAT-167/238, `--surfaces-live` and
+  `--email-enabled` matching the stack (UAT-139). Rows waiting on a ticket are in `uat/placements-pending.json`.
+  UAT-164 (alert negatives) and UAT-168 (ineligible days, needs a backdating trigger) report NOTRUN with the
+  reason.
 
 ## Contract ITs (`*ContractIT.java`, QA1-E)
 
