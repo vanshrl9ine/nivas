@@ -12,10 +12,8 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.nivas.billing.BillingService;
+import com.nivas.billing.BuyerNotifications;
 import com.nivas.billing.domain.Subscription;
-import com.nivas.contracts.events.EventTypes;
-import com.nivas.contracts.events.NotificationRequested;
-import com.nivas.contracts.events.Topics;
 import com.nivas.messaging.OutboxRecorder;
 
 /**
@@ -70,8 +68,7 @@ public class BillingNotices {
         if (fresh == 0) {
             return false;
         }
-        outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, userId.toString(), 0,
-                new NotificationRequested(keys.getFirst(), template, userId, null, null, params));
+        BuyerNotifications.request(outbox, keys.getFirst(), template, userId, params);
         log.info("Requested {} for user {} ({})", template, userId, keys.getFirst());
         return true;
     }

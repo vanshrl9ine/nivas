@@ -108,6 +108,12 @@ class BillingNoticesIT {
         assertThat(params.path("packageCode").asString()).isEqualTo("LISTING_5");
         assertThat(params.path("expiresOn").asString()).isEqualTo(LocalDate.ofInstant(endsAt, IST).toString());
         assertThat(notices.getFirst().path("recipientId").asString()).isEqualTo(seller.toString());
+        // On EMAIL as well as IN_APP (§3.17, B2-W2-5).
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM outbox_events WHERE event_type = ? AND aggregate_id = ?
+                  AND payload::jsonb #>> '{payload,template}' = ? AND payload::jsonb #>> '{payload,channel}' = 'EMAIL'
+                """, Long.class, EventTypes.NOTIFICATION_REQUESTED, seller.toString(), BillingNotices.PLAN_EXPIRING))
+                .isEqualTo(1);
 
         // Run again, by trigger and by the scheduled sweep: still one.
         assertThat(post(TRIGGER, UUID.randomUUID(), Role.ADMIN).getStatusCode().value()).isEqualTo(202);
@@ -161,6 +167,7 @@ class BillingNoticesIT {
                 """, String.class, EventTypes.NOTIFICATION_REQUESTED, user.toString()).stream()
                 .map(row -> objectMapper.readTree(row).path("payload"))
                 .filter(payload -> template.equals(payload.path("template").asString()))
+                .filter(payload -> "IN_APP".equals(payload.path("channel").asString()))
                 .toList();
     }
 

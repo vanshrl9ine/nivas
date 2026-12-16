@@ -165,9 +165,9 @@ public class PaymentOrder extends AuditableEntity {
         this.gaClientId = clientId;
     }
 
-    /** Unpaid past its time. Only a PENDING order expires. */
+    /** Unpaid past its time. A PENDING or FAILED order expires. */
     public boolean expire() {
-        if (status != OrderStatus.PENDING) {
+        if (status != OrderStatus.PENDING && status != OrderStatus.FAILED) {
             return false;
         }
         this.status = OrderStatus.EXPIRED;
@@ -182,6 +182,23 @@ public class PaymentOrder extends AuditableEntity {
         }
         this.status = OrderStatus.CANCELLED;
         this.failureReason = "cancelled";
+        return true;
+    }
+
+    /**
+     * The buyer started again from this order with {@code /retry} (B2-W2-1).
+     * A FAILED order is still payable on its provider order, so it is closed
+     * here: any capture after this is a late capture and is refunded. EXPIRED
+     * and CANCELLED are closed already.
+     *
+     * @return whether this changed the order
+     */
+    public boolean supersede() {
+        if (status != OrderStatus.FAILED) {
+            return false;
+        }
+        this.status = OrderStatus.CANCELLED;
+        this.failureReason = "retried";
         return true;
     }
 

@@ -363,6 +363,7 @@ class DeliveryReportIT {
                 String.class, EventTypes.NOTIFICATION_REQUESTED, user.toString()).stream()
                 .map(row -> JSON.readTree(row).path("payload"))
                 .filter(payload -> template.equals(payload.path("template").asString()))
+                .filter(payload -> "IN_APP".equals(payload.path("channel").asString()))
                 .toList();
     }
 

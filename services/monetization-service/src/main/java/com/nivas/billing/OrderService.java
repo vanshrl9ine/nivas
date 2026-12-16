@@ -1,7 +1,9 @@
 package com.nivas.billing;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -394,8 +396,8 @@ public class OrderService {
         }
         PaymentGateway.WebhookEvent event = parsed.get();
 
-        // Recorded in its own transaction — see PaymentEventRecorder for why the
-        // duplicate cannot be caught inline.
+        // Claimed in this transaction (B2-W2-2): if applying it fails, the claim
+        // rolls back with it and the provider's redelivery is processed.
         Optional<PaymentEvent> recorded = eventRecorder.recordIfNew(
                 gateway.name(), event.eventId(), event.eventType(), rawBody);
         if (recorded.isEmpty()) {
@@ -427,10 +429,11 @@ public class OrderService {
 
         if (!event.paid()) {
             if (order.markFailed(event.failureReason())) {
-                // Whatever it was holding goes back: slots on sale, the coupon
-                // use to the coupon.
+                // Slots go back on sale. The coupon use stays with the order:
+                // a declined attempt can be followed by a capture on the same
+                // provider order at the discounted price (B2-W2-3). It goes
+                // back when the order expires, is cancelled or is retried.
                 placementService.cancelForOrder(order.getId());
-                couponService.release(order.getId());
             }
             orderRepository.save(order);
             record.markProcessed(order.getId());
@@ -442,8 +445,8 @@ public class OrderService {
         // (BE2-08). A mismatch is not fulfilled; it needs a person.
         if (!capturedAsOrdered(event, order)) {
             if (order.getStatus() != OrderStatus.PAID && order.markFailed("amount_mismatch")) {
+                // As for a decline, the coupon use stays until the order is closed (B2-W2-3).
                 placementService.cancelForOrder(order.getId());
-                couponService.release(order.getId());
             }
             orderRepository.save(order);
             record.markFailed("Captured " + event.amountPaise() + " " + event.currency() + " for an order of "
@@ -485,13 +488,29 @@ public class OrderService {
 
         // markPaid returns false when the order was already paid — a different
         // event id for the same payment, which the event-level check cannot see.
-        // A FAILED order (a declined attempt, then a successful retry) is paid
-        // and fulfilled like any other.
+        // A FAILED order (a declined attempt, then a successful one on the same
+        // provider order) is paid and fulfilled like any other. One the buyer
+        // has retried is CANCELLED by then and took the late-capture branch
+        // above (B2-W2-1).
         if (!order.markPaid(event.gatewayPaymentId(), clock.instant())) {
             replayedCounter.increment();
             record.markProcessed(order.getId());
             eventRecorder.save(record);
             log.info("Order {} was already paid; not fulfilling twice", order.getId());
+            return false;
+        }
+
+        // The listing may have closed (taken down, paused, sold) between
+        // checkout and capture. Read under a share lock, so a snapshot that
+        // closes it now waits for this booking and then releases it.
+        if (order.getPropertyId() != null && !listingStillLive(order.getPropertyId())) {
+            order.markRefundDue("listing_closed");
+            owesRefund(order, "listing_closed");
+            orderRepository.save(order);
+            record.markProcessed(order.getId());
+            eventRecorder.save(record);
+            log.warn("Order {} was paid for listing {}, which is no longer live; refunding", order.getId(),
+                    order.getPropertyId());
             return false;
         }
 
@@ -515,6 +534,20 @@ public class OrderService {
         log.info("Fulfilled order {} ({} paise) for user {}",
                 order.getId(), order.getAmountPaise(), order.getUserId());
         return true;
+    }
+
+    /**
+     * Whether the listing an order promotes is still ACTIVE in the replica
+     * (B2-W2-4). A listing the replica has never seen is taken as live: the
+     * checkout found it, from listing-service if not from the replica.
+     */
+    private boolean listingStillLive(UUID listingId) {
+        return jdbc.sql("SELECT status FROM listing_ref WHERE id = :id FOR SHARE")
+                .param("id", listingId)
+                .query(String.class)
+                .optional()
+                .map("ACTIVE"::equals)
+                .orElse(true);
     }
 
     /**
@@ -575,9 +608,8 @@ public class OrderService {
         params.put("reason", refundReason(order.getFailureReason()));
         params.put("url", "/dashboard/orders/" + order.getId());
         params.put("invoicePdfUrl", "/api/v1/orders/" + order.getId() + "/invoice.pdf");
-        outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, order.getUserId().toString(), 0,
-                new NotificationRequested("order:" + order.getId() + ":refund_issued", "billing.refund_issued",
-                        order.getUserId(), null, null, params));
+        BuyerNotifications.request(outbox, "order:" + order.getId() + ":refund_issued", "billing.refund_issued",
+                order.getUserId(), params);
         return true;
     }
 
@@ -585,7 +617,9 @@ public class OrderService {
     static String refundReason(String code) {
         return switch (code == null ? "" : code) {
             case "slot_unavailable" -> "The promotion slot was sold while you were paying";
-            case "late_capture" -> "Your payment arrived after the order had expired or been cancelled";
+            case "late_capture" -> "Your payment arrived after the order had expired, been cancelled or been "
+                    + "tried again";
+            case "listing_closed" -> "The listing was no longer live when your payment arrived";
             default -> "Your order could not be completed";
         };
     }
@@ -640,9 +674,8 @@ public class OrderService {
         // The dedupe key makes a re-sent request a single receipt; the order can
         // only be paid once anyway, but notification-service should not have to
         // know that.
-        outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, order.getUserId().toString(), 0,
-                new NotificationRequested("order:" + order.getId() + ":receipt", "billing.receipt",
-                        order.getUserId(), null, null, params));
+        BuyerNotifications.request(outbox, "order:" + order.getId() + ":receipt", "billing.receipt",
+                order.getUserId(), params);
         // GA4 purchase, server side (BE2-26): queued in this same transaction,
         // so only a committed payment is ever reported, and only once.
         measurementProtocol.queuePurchase(order);
@@ -702,11 +735,17 @@ public class OrderService {
      * @return the order's status afterwards; unchanged when the provider
      *         could not be reached
      */
+    /** How long after an unpaid order closes the provider is still asked about it (B2-W2-2). */
+    static final Duration LATE_CAPTURE_WINDOW = Duration.ofHours(24);
+    /** How often, within that window, one closed order is asked about. */
+    static final Duration LATE_CAPTURE_POLL = Duration.ofHours(1);
+
     @Transactional
     public OrderStatus reconcile(UUID orderId) {
         PaymentOrder order = orderRepository.findById(orderId)
                 .orElseThrow(() -> NotFoundException.of("Order", orderId));
-        if (order.getStatus() != OrderStatus.PENDING && order.getStatus() != OrderStatus.FAILED) {
+        boolean unpaid = order.getStatus() == OrderStatus.PENDING || order.getStatus() == OrderStatus.FAILED;
+        if (!unpaid && !recentlyClosedUnpaid(order)) {
             return order.getStatus();
         }
         // An order made with another provider (before a switch) is not this one's to answer for.
@@ -724,6 +763,12 @@ public class OrderService {
                 .filter(PaymentGateway.GatewayPayment::captured)
                 .findFirst();
         if (captured.isEmpty()) {
+            if (!unpaid) {
+                // Asked about a closed order: not again for a while (see dueForLateCaptureCheck).
+                jdbc.sql("UPDATE orders SET reconciled_at = :now WHERE id = :id")
+                        .param("now", Timestamp.from(clock.instant())).param("id", order.getId())
+                        .update();
+            }
             return order.getStatus();
         }
         PaymentGateway.GatewayPayment payment = captured.get();
@@ -747,7 +792,44 @@ public class OrderService {
                 PageRequest.of(0, limit));
     }
 
-    /** PENDING orders past their {@code expiresAt}, for the expiry job. */
+    /**
+     * An EXPIRED or CANCELLED order with no payment on it, closed within the
+     * last {@link #LATE_CAPTURE_WINDOW}: a capture the provider took for it may
+     * have had its webhook lost, and must reach the late-capture refund rather
+     * than stay captured with nothing delivered (B2-W2-2).
+     */
+    private boolean recentlyClosedUnpaid(PaymentOrder order) {
+        return (order.getStatus() == OrderStatus.EXPIRED || order.getStatus() == OrderStatus.CANCELLED)
+                && order.getGatewayPaymentId() == null
+                && order.getUpdatedAt() != null
+                && order.getUpdatedAt().isAfter(clock.instant().minus(LATE_CAPTURE_WINDOW));
+    }
+
+    /**
+     * Closed, unpaid orders to ask the provider about, for the reconciliation
+     * job: each at most once per {@link #LATE_CAPTURE_POLL} while it is within
+     * {@link #LATE_CAPTURE_WINDOW} of closing.
+     */
+    @Transactional(readOnly = true)
+    public List<UUID> dueForLateCaptureCheck(int limit) {
+        Instant now = clock.instant();
+        return jdbc.sql("""
+                SELECT id FROM orders
+                WHERE status IN ('EXPIRED', 'CANCELLED') AND gateway_payment_id IS NULL AND gateway = :gateway
+                  AND updated_at > :since AND updated_at < :settled
+                  AND (reconciled_at IS NULL OR reconciled_at < :pollBefore)
+                ORDER BY updated_at LIMIT :limit
+                """)
+                .param("gateway", gateway.name())
+                .param("since", Timestamp.from(now.minus(LATE_CAPTURE_WINDOW)))
+                .param("settled", Timestamp.from(now.minus(payments.reconcileAfter())))
+                .param("pollBefore", Timestamp.from(now.minus(LATE_CAPTURE_POLL)))
+                .param("limit", limit)
+                .query(UUID.class)
+                .list();
+    }
+
+    /** PENDING and FAILED orders past their {@code expiresAt}, for the expiry job. */
     @Transactional(readOnly = true)
     public List<UUID> dueForExpiry(int limit) {
         return orderRepository.findExpiredIds(clock.instant(), PageRequest.of(0, limit));
@@ -762,7 +844,8 @@ public class OrderService {
      */
     @Transactional
     public boolean expire(UUID orderId) {
-        if (reconcile(orderId) != OrderStatus.PENDING) {
+        OrderStatus now = reconcile(orderId);
+        if (now != OrderStatus.PENDING && now != OrderStatus.FAILED) {
             return false;
         }
         PaymentOrder order = orderRepository.findById(orderId).orElseThrow();
@@ -798,6 +881,10 @@ public class OrderService {
      */
     @Transactional
     public CheckoutResponse retry(UUID orderId, UUID userId) {
+        // Taken first, so two retries of one order (or a retry and the
+        // webhook of a capture on it) are serialised on the row.
+        jdbc.sql("SELECT id FROM orders WHERE id = :id AND user_id = :user FOR UPDATE")
+                .param("id", orderId).param("user", userId).query(UUID.class).optional();
         PaymentOrder order = orderRepository.findByIdAndUserId(orderId, userId)
                 .orElseThrow(() -> NotFoundException.of("Order", orderId));
         if (!order.getStatus().isRetryable()) {
@@ -805,6 +892,19 @@ public class OrderService {
                     "Only a failed, expired or cancelled order can be tried again; this one is "
                             + order.getStatus());
         }
+        if (orderRepository.existsByRetryOf(order.getId())) {
+            throw new BillingConflictException(BillingConflictException.ORDER_NOT_RETRYABLE,
+                    "This order has been tried again already; pay the newer order");
+        }
+        // The old order is closed in this transaction (B2-W2-1): a FAILED one
+        // could still be paid on its provider order, and would then be
+        // fulfilled a second time. Closed, a capture on it is refunded. Its
+        // coupon use goes back first, so the new order can take it again.
+        if (order.supersede()) {
+            placementService.cancelForOrder(order.getId());
+        }
+        couponService.release(order.getId());
+        orderRepository.saveAndFlush(order);
         CheckoutRequest again = new CheckoutRequest(order.getSalesPackage().getCode(), order.getPropertyId(),
                 null, order.getCouponCode(), order.getBuyerState(),
                 new CheckoutAnalytics(order.getGaClientId()));

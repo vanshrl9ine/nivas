@@ -308,6 +308,174 @@ class RazorpayGatewayIT {
         assertThat(notices(seller, "billing.refund_issued")).isEqualTo(1);
     }
 
+    /**
+     * Review B2-W2-1 (webhook path): the first payment of a FAILED order that
+     * the buyer has retried lands after the retry was paid. It is refunded;
+     * no second placement, invoice or receipt. A second retry is refused.
+     */
+    @Test
+    void aRetriedOrdersLatePaymentIsRefundedAndNotFulfilledTwice() {
+        String city = "Retrypur-" + shortId();
+        UUID seller = UUID.randomUUID();
+        UUID listing = UUID.randomUUID();
+        publishListing(listing, seller, city);
+        String code = "RTY" + shortId().toUpperCase();
+        post("/api/v1/admin/coupons", UUID.randomUUID(), Role.ADMIN,
+                Map.of("code", code, "amountOffPaise", 10_000, "maxRedemptions", 1));
+
+        JsonNode first = checkout(seller, Map.of("packageCode", "BOOST_CITY_HOME", "listingId", listing.toString(),
+                "couponCode", code));
+        String firstId = first.path("orderId").asString();
+        String firstGatewayOrder = first.path("gateway").path("gatewayOrderId").asString();
+        String declined = failed(firstGatewayOrder);
+        webhook(declined, sign(declined), "evt_" + shortId());
+        assertThat(status(first, seller)).isEqualTo("FAILED");
+        // B2-W2-3: the declined order keeps its coupon use.
+        assertThat(couponUses(code)).isEqualTo(1);
+
+        var retried = post("/api/v1/orders/" + firstId + "/retry", seller, Map.of());
+        assertThat(retried.getStatusCode().value()).as("%s", retried.getBody()).isEqualTo(201);
+        assertThat(retried.getBody().path("couponCode").asString()).isEqualTo(code);
+        assertThat(couponUses(code)).isEqualTo(1);
+        JsonNode closed = order(first, seller);
+        assertThat(closed.path("status").asString()).isEqualTo("CANCELLED");
+        assertThat(closed.path("failureReason").asString()).isEqualTo("retried");
+        var twice = post("/api/v1/orders/" + firstId + "/retry", seller, Map.of());
+        assertThat(twice.getStatusCode().value()).isEqualTo(409);
+        assertThat(twice.getBody().path("code").asString()).isEqualTo("order_not_retryable");
+
+        JsonNode second = retried.getBody();
+        String secondBody = captured(second.path("gateway").path("gatewayOrderId").asString(), "pay_" + shortId(),
+                second.path("gateway").path("amountPaise").asLong(), "INR");
+        assertThat(webhook(secondBody, sign(secondBody), "evt_" + shortId()).getBody().path("fulfilled")
+                .asBoolean()).isTrue();
+
+        // The bank late-authorises the first attempt, and Razorpay captures it.
+        String latePayment = "pay_" + shortId();
+        long firstAmount = first.path("gateway").path("amountPaise").asLong();
+        String late = captured(firstGatewayOrder, latePayment, firstAmount, "INR");
+        assertThat(webhook(late, sign(late), "evt_" + shortId()).getBody().path("fulfilled").asBoolean())
+                .isFalse();
+
+        JsonNode refunded = order(first, seller);
+        assertThat(refunded.path("status").asString()).isEqualTo("REFUNDED");
+        assertThat(refunded.path("failureReason").asString()).isEqualTo("late_capture");
+        assertThat(RAZORPAY.refundCalls(latePayment)).isEqualTo(1);
+        assertThat(placementCount(firstId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM invoices WHERE order_id = ?::uuid", Long.class,
+                firstId)).isZero();
+        assertThat(placementCount(second.path("orderId").asString())).isPositive();
+        assertThat(outbox(EventTypes.ORDER_PAID, seller)).isEqualTo(1);
+        assertThat(notices(seller, "billing.receipt")).isEqualTo(1);
+        assertThat(notices(seller, "billing.refund_issued")).isEqualTo(1);
+        assertThat(couponUses(code)).isEqualTo(1);
+    }
+
+    /**
+     * Review B2-W2-1 (confirm path) and B2-W2-2: a retried order's late
+     * payment reported through confirm, and a cancelled order's capture whose
+     * webhook never came, both reach the late-capture refund.
+     */
+    @Test
+    void aClosedOrdersCaptureIsRefundedThroughConfirmAndThroughReconciliation() {
+        UUID seller = UUID.randomUUID();
+        JsonNode first = checkout(seller, "LISTING_5");
+        String firstId = first.path("orderId").asString();
+        String gatewayOrderId = first.path("gateway").path("gatewayOrderId").asString();
+        String declined = failed(gatewayOrderId);
+        webhook(declined, sign(declined), "evt_" + shortId());
+        assertThat(post("/api/v1/orders/" + firstId + "/retry", seller, Map.of()).getStatusCode().value())
+                .isEqualTo(201);
+
+        String paymentId = "pay_" + shortId();
+        RAZORPAY.pay(gatewayOrderId, paymentId, 99_900, "INR");
+        var confirmed = post("/api/v1/orders/" + firstId + "/confirm", seller, Map.of("gatewayOrderId",
+                gatewayOrderId, "gatewayPaymentId", paymentId,
+                "signature", hmac(gatewayOrderId + "|" + paymentId, KEY_SECRET)));
+        assertThat(confirmed.getStatusCode().value()).as("%s", confirmed.getBody()).isEqualTo(200);
+        assertThat(confirmed.getBody().path("status").asString()).isIn("REFUND_DUE", "REFUNDED");
+        assertThat(status(first, seller)).isEqualTo("REFUNDED");
+        assertThat(RAZORPAY.refundCalls(paymentId)).isEqualTo(1);
+        assertThat(outbox(EventTypes.ORDER_PAID, seller)).isZero();
+
+        // Cancelled, then paid in the still-open window, and the webhook is lost.
+        UUID buyer = UUID.randomUUID();
+        JsonNode cancelled = checkout(buyer, "LISTING_5");
+        assertThat(post("/api/v1/orders/" + cancelled.path("orderId").asString() + "/cancel", buyer, Map.of())
+                .getStatusCode().value()).isEqualTo(200);
+        String lostPayment = "pay_" + shortId();
+        RAZORPAY.pay(cancelled.path("gateway").path("gatewayOrderId").asString(), lostPayment, 99_900, "INR");
+        await().atMost(Duration.ofSeconds(15)).pollInterval(Duration.ofMillis(500)).untilAsserted(() -> {
+            reconciliation.run();
+            assertThat(status(cancelled, buyer)).isEqualTo("REFUNDED");
+        });
+        assertThat(order(cancelled, buyer).path("failureReason").asString()).isEqualTo("late_capture");
+        assertThat(RAZORPAY.refundCalls(lostPayment)).isEqualTo(1);
+        reconciliation.run();
+        assertThat(RAZORPAY.refundCalls(lostPayment)).isEqualTo(1);
+    }
+
+    /**
+     * Review B2-W2-3: a declined attempt then a capture on the same Razorpay
+     * order is paid at the discounted price with the coupon use still counted.
+     */
+    @Test
+    void aDeclineThenACaptureOnTheSameOrderKeepsTheCouponUse() {
+        String code = "KEEP" + shortId().toUpperCase();
+        post("/api/v1/admin/coupons", UUID.randomUUID(), Role.ADMIN,
+                Map.of("code", code, "amountOffPaise", 10_000, "maxRedemptions", 1));
+        UUID seller = UUID.randomUUID();
+        JsonNode checkout = checkout(seller, Map.of("packageCode", "LISTING_5", "couponCode", code));
+        String gatewayOrderId = checkout.path("gateway").path("gatewayOrderId").asString();
+        String declined = failed(gatewayOrderId);
+        webhook(declined, sign(declined), "evt_" + shortId());
+        assertThat(status(checkout, seller)).isEqualTo("FAILED");
+        assertThat(couponUses(code)).isEqualTo(1);
+        // Nobody else can take the use while the order can still be paid.
+        assertThat(post("/api/v1/checkout", UUID.randomUUID(), Map.of("packageCode", "LISTING_5", "couponCode", code))
+                .getStatusCode().value()).isEqualTo(409);
+
+        String body = captured(gatewayOrderId, "pay_" + shortId(), checkout.path("gateway").path("amountPaise")
+                .asLong(), "INR");
+        assertThat(webhook(body, sign(body), "evt_" + shortId()).getBody().path("fulfilled").asBoolean()).isTrue();
+        assertThat(status(checkout, seller)).isEqualTo("PAID");
+        assertThat(couponUses(code)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM coupon_redemptions WHERE order_id = ?::uuid",
+                Long.class, checkout.path("orderId").asString())).isEqualTo(1);
+    }
+
+    /**
+     * Review B2-W2-4: the listing is taken down between checkout and capture.
+     * The capture is refunded and no slot is booked.
+     */
+    @Test
+    void aCaptureForAListingClosedSinceCheckoutIsRefundedAndBooksNothing() {
+        String city = "Closedpur-" + shortId();
+        UUID seller = UUID.randomUUID();
+        UUID listing = UUID.randomUUID();
+        publishListing(listing, seller, city);
+        int freeBefore = freeSlots("BOOST_CITY_HOME", city, "CITY_HOME_FEATURED");
+        JsonNode checkout = checkout(seller, Map.of("packageCode", "BOOST_CITY_HOME", "listingId", listing.toString()));
+
+        publishListing(listing, seller, city, 2, PropertyStatus.ARCHIVED);
+        await().atMost(Duration.ofSeconds(30)).until(() -> "ARCHIVED".equals(jdbc.query(
+                "SELECT status FROM listing_ref WHERE id = ?", rs -> rs.next() ? rs.getString(1) : null, listing)));
+
+        String paymentId = "pay_" + shortId();
+        String body = captured(checkout.path("gateway").path("gatewayOrderId").asString(), paymentId,
+                checkout.path("gateway").path("amountPaise").asLong(), "INR");
+        assertThat(webhook(body, sign(body), "evt_" + shortId()).getBody().path("fulfilled").asBoolean()).isFalse();
+
+        JsonNode order = order(checkout, seller);
+        assertThat(order.path("status").asString()).isEqualTo("REFUNDED");
+        assertThat(order.path("failureReason").asString()).isEqualTo("listing_closed");
+        assertThat(RAZORPAY.refundCalls(paymentId)).isEqualTo(1);
+        assertThat(placementCount(checkout.path("orderId").asString())).isZero();
+        assertThat(freeSlots("BOOST_CITY_HOME", city, "CITY_HOME_FEATURED")).isEqualTo(freeBefore);
+        assertThat(notices(seller, "billing.refund_issued")).isEqualTo(1);
+        assertThat(outbox(EventTypes.ORDER_PAID, seller)).isZero();
+    }
+
     @Test
     void aCaptureForASlotTakenMeanwhileIsRefundedOnceAndTheBuyerTold() {
         String city = "Racepur-" + shortId();
@@ -492,12 +660,21 @@ class RazorpayGatewayIT {
                 Long.class, type, user.toString());
     }
 
+    /** How many times the buyer was told, counted on IN_APP; EMAIL must match it (B2-W2-5). */
     private long notices(UUID user, String template) {
-        return jdbc.queryForObject("""
-                SELECT count(*) FROM outbox_events
-                WHERE event_type = ? AND aggregate_id = ? AND payload::text ~ ?
-                """, Long.class, EventTypes.NOTIFICATION_REQUESTED, user.toString(),
-                "\"template\":\\s*\"" + template.replace(".", "\\.") + "\"");
+        List<String> channels = noticeChannels(user, template);
+        long inApp = channels.stream().filter("IN_APP"::equals).count();
+        assertThat(channels.stream().filter("EMAIL"::equals).count()).as("EMAIL %s: %s", template, channels)
+                .isEqualTo(inApp);
+        assertThat(channels).as("channels of %s", template).containsOnly("IN_APP", "EMAIL");
+        return inApp;
+    }
+
+    private List<String> noticeChannels(UUID user, String template) {
+        return jdbc.queryForList("""
+                SELECT payload::jsonb #>> '{payload,channel}' FROM outbox_events
+                WHERE event_type = ? AND aggregate_id = ? AND payload::jsonb #>> '{payload,template}' = ?
+                """, String.class, EventTypes.NOTIFICATION_REQUESTED, user.toString(), template);
     }
 
     private ResponseEntity<JsonNode> webhook(String body, String signature, String eventId) {
@@ -513,6 +690,18 @@ class RazorpayGatewayIT {
                 "payload":{"payment":{"entity":{"id":"%s","entity":"payment","amount":%d,"currency":"%s",\
                 "status":"captured","order_id":"%s","method":"upi"}}},"created_at":%d}"""
                 .formatted(paymentId, amountPaise, currency, gatewayOrderId, Instant.now().getEpochSecond());
+    }
+
+    private static String failed(String gatewayOrderId) {
+        return """
+                {"entity":"event","event":"payment.failed","contains":["payment"],"payload":{"payment":{"entity":\
+                {"id":"pay_%s","entity":"payment","amount":99900,"currency":"INR","status":"failed",\
+                "order_id":"%s","error_code":"BAD_REQUEST_ERROR","error_reason":"payment_declined"}}}}"""
+                .formatted(shortId(), gatewayOrderId);
+    }
+
+    private long placementCount(String orderId) {
+        return jdbc.queryForObject("SELECT count(*) FROM placements WHERE order_id = ?::uuid", Long.class, orderId);
     }
 
     private static String orderPaid(String gatewayOrderId, String paymentId, long amountPaise) {
@@ -544,15 +733,19 @@ class RazorpayGatewayIT {
     }
 
     private void publishListing(UUID id, UUID owner, String city) {
+        publishListing(id, owner, city, 1, PropertyStatus.ACTIVE);
+    }
+
+    private void publishListing(UUID id, UUID owner, String city, long version, PropertyStatus status) {
         Instant now = Instant.now();
-        ListingSnapshot snapshot = new ListingSnapshot(id, 1, owner, PropertyStatus.ACTIVE,
+        ListingSnapshot snapshot = new ListingSnapshot(id, version, owner, status,
                 "A test home", null, null, null, null, null, null, null, List.of(),
                 null, null, null, null, null, null, null, null,
                 new BigDecimal("5000000"), null, null, null, null, false,
                 null, "test-locality", "Test Locality", city, "Karnataka", null, null, null, null,
                 null, false, 0, 0, null, 0,
                 null, now, null, now, now);
-        String message = codec.write(codec.envelope(EventTypes.LISTING_CHANGED, id.toString(), 1, snapshot));
+        String message = codec.write(codec.envelope(EventTypes.LISTING_CHANGED, id.toString(), version, snapshot));
         kafka.send(Topics.LISTING, id.toString(), message).join();
         await().atMost(Duration.ofSeconds(30)).until(() -> jdbc.query("SELECT status FROM listing_ref WHERE id = ?",
                 rs -> rs.next() ? rs.getString(1) : null, id) != null);

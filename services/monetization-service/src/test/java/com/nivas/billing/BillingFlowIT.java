@@ -125,9 +125,14 @@ class BillingFlowIT {
         assertThat(entitlement.path("autoVerify").asBoolean()).isFalse();
         assertThat(entitlement.path("validUntil").isNull()).isFalse();
 
-        JsonNode receipt = singleOutboxPayload(EventTypes.NOTIFICATION_REQUESTED, seller);
+        JsonNode receipt = singleNotice(seller, "IN_APP");
         assertThat(receipt.path("template").asString()).isEqualTo("billing.receipt");
         assertThat(receipt.path("recipientId").asString()).isEqualTo(seller.toString());
+        // Emailed too (B2-W2-5): the same receipt on EMAIL, under its own key.
+        JsonNode emailed = singleNotice(seller, "EMAIL");
+        assertThat(emailed.path("template").asString()).isEqualTo("billing.receipt");
+        assertThat(emailed.path("dedupeKey").asString()).isEqualTo(receipt.path("dedupeKey").asString() + ":email");
+        assertThat(emailed.path("params")).isEqualTo(receipt.path("params"));
         assertThat(outboxTopic(EventTypes.NOTIFICATION_REQUESTED, seller)).isEqualTo(Topics.NOTIFICATION);
         assertThat(outboxTopic(EventTypes.ORDER_PAID, seller)).isEqualTo(Topics.BILLING);
 
@@ -318,19 +323,34 @@ class BillingFlowIT {
         assertThat(freeFeatured(scope)).isEqualTo(freeBefore - 1);
 
         UUID admin = UUID.randomUUID();
-        assertThat(post(cancel, admin, Role.ADMIN, Map.of()).getStatusCode().value()).isEqualTo(204);
+        assertThat(post(cancel, admin, Role.ADMIN, Map.of("reason", "x".repeat(501))).getStatusCode().value())
+                .isEqualTo(400);
+        assertThat(post(cancel, admin, Role.ADMIN, Map.of("reason", "Seller asked to stop the boost"))
+                .getStatusCode().value()).isEqualTo(204);
         assertThat(freeFeatured(scope)).isEqualTo(freeBefore);
         JsonNode order = get(orderPath, seller).getBody();
         assertThat(order.path("placements").get(0).path("status").asString()).isEqualTo("RELEASED");
         assertThat(order.path("placements").get(0).path("releaseReason").asString()).isEqualTo("ADMIN_CANCELLED");
         assertThat(order.path("creditNotes")).hasSize(1);
         assertThat(order.path("creditNotes").get(0).path("reason").asString()).isEqualTo("ADMIN_CANCELLED");
+        // Who did it, and why, with what it issued (review B2-W2-6).
+        Map<String, Object> audit = jdbc.queryForMap(
+                "SELECT actor_id, action, order_id, credit_note_id, reason FROM admin_audit WHERE placement_id = ?",
+                UUID.fromString(placementId));
+        assertThat(audit.get("actor_id")).isEqualTo(admin);
+        assertThat(audit.get("action")).isEqualTo("PLACEMENT_CANCELLED");
+        assertThat(audit.get("order_id").toString()).isEqualTo(checkout.path("orderId").asString());
+        assertThat(audit.get("credit_note_id").toString())
+                .isEqualTo(order.path("creditNotes").get(0).path("id").asString());
+        assertThat(audit.get("reason")).isEqualTo("Seller asked to stop the boost");
         assertThat(internalLive("CITY_HOME_FEATURED", scope).path("listingIds").toString())
                 .doesNotContain(listing.toString());
 
-        // Again: nothing more happens. Unknown: 404.
+        // Again: nothing more happens, and nothing more is audited. Unknown: 404.
         assertThat(post(cancel, admin, Role.ADMIN, Map.of()).getStatusCode().value()).isEqualTo(204);
         assertThat(get(orderPath, seller).getBody().path("creditNotes")).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM admin_audit WHERE placement_id = ?", Long.class,
+                UUID.fromString(placementId))).isEqualTo(1);
         assertThat(post("/api/v1/admin/placements/" + UUID.randomUUID() + "/cancel", admin, Role.ADMIN, Map.of())
                 .getStatusCode().value()).isEqualTo(404);
     }
@@ -384,7 +404,8 @@ class BillingFlowIT {
         assertThat(order.path("refundedAt").isNull()).isFalse();
         assertThat(jdbc.queryForObject("SELECT gateway_refund_id FROM orders WHERE id = ?", String.class, orderId))
                 .startsWith("rfnd_");
-        JsonNode notice = singleOutboxPayload(EventTypes.NOTIFICATION_REQUESTED, late);
+        JsonNode notice = singleNotice(late, "IN_APP");
+        assertThat(singleNotice(late, "EMAIL").path("template").asString()).isEqualTo("billing.refund_issued");
         // The catalogue's id (§3.17.4), sent once the refund is confirmed.
         assertThat(notice.path("template").asString()).isEqualTo("billing.refund_issued");
         assertThat(notice.path("params").path("reasonCode").asString()).isEqualTo("slot_unavailable");
@@ -495,8 +516,13 @@ class BillingFlowIT {
                 """, Long.class, code)).isEqualTo(5);
     }
 
+    /**
+     * A declined attempt keeps the coupon use (review B2-W2-3): the same
+     * provider order can still be paid at the discounted price. The use moves
+     * to the new order when the buyer retries, which closes the old one.
+     */
     @Test
-    void aFailedPaymentGivesTheCouponUseBack() {
+    void aFailedPaymentKeepsTheCouponUseUntilTheOrderIsRetried() {
         String code = "BACK" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
         post("/api/v1/admin/coupons", UUID.randomUUID(), Role.ADMIN,
                 Map.of("code", code, "amountOffPaise", 10_000, "maxRedemptions", 1));
@@ -513,11 +539,24 @@ class BillingFlowIT {
                 .header("X-Nivas-Signature", gateway.signForTesting(failed)).body(failed)
                 .retrieve().toBodilessEntity();
 
+        String orderPath = "/api/v1/orders/" + checkout.path("orderId").asString();
+        assertThat(get(orderPath, buyer).getBody().path("status").asString()).isEqualTo("FAILED");
         assertThat(jdbc.queryForObject("SELECT redeemed_count FROM coupons WHERE code = ?", Integer.class, code))
-                .isZero();
-        // So someone else can now use it.
+                .isEqualTo(1);
+        // Still held: nobody else gets it while the order can be paid.
         assertThat(post("/api/v1/checkout", UUID.randomUUID(), Role.OWNER,
-                Map.of("packageCode", "LISTING_5", "couponCode", code)).getStatusCode().value()).isEqualTo(201);
+                Map.of("packageCode", "LISTING_5", "couponCode", code)).getStatusCode().value()).isEqualTo(409);
+
+        // The retry closes the old order and takes the use over.
+        ResponseEntity<JsonNode> retried = post(orderPath + "/retry", buyer, Role.OWNER, Map.of());
+        assertThat(retried.getStatusCode().value()).as("%s", retried.getBody()).isEqualTo(201);
+        assertThat(retried.getBody().path("couponCode").asString()).isEqualTo(code);
+        assertThat(get(orderPath, buyer).getBody().path("status").asString()).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("SELECT redeemed_count FROM coupons WHERE code = ?", Integer.class, code))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT order_id FROM coupon_redemptions r JOIN coupons c "
+                + "ON c.id = r.coupon_id WHERE c.code = ?", UUID.class, code).toString())
+                .isEqualTo(retried.getBody().path("orderId").asString());
     }
 
     // -- sweep findings ------------------------------------------------------
@@ -782,8 +821,21 @@ class BillingFlowIT {
     }
 
     private String outboxTopic(String type, UUID user) {
-        return jdbc.queryForObject("SELECT topic FROM outbox_events WHERE event_type = ? AND aggregate_id = ?",
+        return jdbc.queryForObject(
+                "SELECT DISTINCT topic FROM outbox_events WHERE event_type = ? AND aggregate_id = ?",
                 String.class, type, user.toString());
+    }
+
+    /** The one notification command for this user on this channel. */
+    private JsonNode singleNotice(UUID user, String channel) {
+        List<JsonNode> rows = jdbc.queryForList(
+                "SELECT payload::text FROM outbox_events WHERE event_type = ? AND aggregate_id = ?",
+                String.class, EventTypes.NOTIFICATION_REQUESTED, user.toString()).stream()
+                .map(row -> objectMapper.readTree(row).path("payload"))
+                .filter(payload -> channel.equals(payload.path("channel").asString()))
+                .toList();
+        assertThat(rows).as("%s notices for %s", channel, user).hasSize(1);
+        return rows.getFirst();
     }
 
     private String listingStatus(UUID listing) {
