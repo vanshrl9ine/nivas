@@ -38,6 +38,7 @@ import hmac
 import json
 import os
 import random
+import re
 import sys
 import time
 import urllib.error
@@ -245,6 +246,41 @@ def sign_in(client: Client, account: dict) -> dict:
     client.access_token = tokens["accessToken"]
     client.refresh_token = tokens["refreshToken"]
     return tokens["user"]
+
+
+def stub_messages(sms_stub: str, phone: str) -> list[dict]:
+    url = f"{sms_stub.rstrip('/')}/__requests?" + urllib.parse.urlencode({"to": phone})
+    with urllib.request.urlopen(url, timeout=10) as response:
+        return json.loads(response.read().decode() or "[]")
+
+
+def verify_phone(client: Client, account: dict, sms_stub: str) -> bool:
+    """DEC-64: a seller's number is revealed only once it is OTP-verified. The code comes from the SMS stub."""
+    me = client.get("/api/v1/auth/me") or {}
+    if me.get("phoneVerified"):
+        log(f"  {account['email']}: phone already verified")
+        return True
+    phone = account["phone"]
+    try:
+        before = len(stub_messages(sms_stub, phone))
+        client.post("/api/v1/auth/me/phone/request", {"phone": phone})
+        deadline = time.monotonic() + 20
+        code = None
+        while code is None and time.monotonic() < deadline:
+            for message in stub_messages(sms_stub, phone)[before:]:
+                found = re.findall(r"\b(\d{6})\b", message.get("body") or "")
+                code = found[-1] if found else code
+            if code is None:
+                time.sleep(0.5)
+        if code is None:
+            log(f"  {account['email']}: no code reached the SMS stub (is the stack sending through it?)")
+            return False
+        client.post("/api/v1/auth/me/phone/verify", {"phone": phone, "code": code})
+        log(f"  {account['email']}: phone verified")
+        return True
+    except (ApiError, OSError, ValueError) as error:
+        log(f"  {account['email']}: phone not verified ({error})")
+        return False
 
 
 def load_localities(client: Client) -> dict[str, list[dict]]:
@@ -716,6 +752,9 @@ def main() -> int:
     parser.add_argument("--fixtures-only", action="store_true", help="create only the requested fixtures")
     parser.add_argument("--fixtures-out", type=Path, default=testdata.run_dir() / "fixtures.json",
                         help="where to write the fixture ids and refs (default $NIVAS_RUN_DIR/fixtures.json)")
+    parser.add_argument("--sms-stub", default=os.environ.get("NIVAS_SMS_STUB_URL"),
+                        help="SMS stub the stack sends through (scripts/stubs, e.g. http://127.0.0.1:9119): verify the "
+                             "demo accounts' phones, which DEC-64 needs before a seller's number is revealed")
     parser.add_argument("--lifecycle-jobs", action="store_true",
                         help="finally run the ADMIN non-production job triggers (needs NIVAS_CONTRACT_ADMIN_EMAIL "
                              "and NIVAS_CONTRACT_ADMIN_PASSWORD)")
@@ -750,6 +789,13 @@ def main() -> int:
 
     seeker_client = Client(args.base_url)
     seeker = sign_in(seeker_client, SEEKER)
+
+    log("\nPhones (DEC-64: reveal shows only OTP-verified seller phones)")
+    if args.sms_stub:
+        for client, account in ((owner_client, OWNER), (agent_client, AGENT), (seeker_client, SEEKER)):
+            verify_phone(client, account, args.sms_stub)
+    else:
+        log("  not verified: without --sms-stub a reveal on the demo listings answers 403 seller_enquiries_only")
 
     log("\nPlans")
     sellers = [owner_client, agent_client]

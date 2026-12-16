@@ -69,6 +69,7 @@ python3 scripts/smoke-api.py --profile production --list      # the subset it ru
 
 ```sh
 python3 scripts/seed-demo.py                                              # demo catalogue on localhost
+python3 scripts/seed-demo.py --sms-stub http://127.0.0.1:9119             # also OTP-verify the demo phones
 python3 scripts/seed-demo.py --fixtures-only --seo-fixtures --placement-fixtures
 python3 scripts/seed-demo.py --fixtures-only --lifecycle-jobs             # ADMIN job triggers (T-27)
 python3 scripts/demo-billing.py                                           # paid-plan walkthrough
@@ -77,6 +78,9 @@ python3 scripts/demo-billing.py                                           # paid
 - Both refuse a non-local `--base-url` without `--allow-remote`, and any URL on `$NIVAS_PROD_HOST`, before the
   first request. Checkout needs `NIVAS_PAID_PLANS_ENABLED=true` on monetization; a 409 `paid_plans_disabled`
   stops with that hint. Both read the gateway order id at the top level or in the `gateway` block (BE2-19).
+- DEC-64: a reveal shows a seller's number only once it is OTP-verified. With `--sms-stub` (the stack sending SMS
+  through `scripts/stubs`) the demo owner, agent and seeker phones are verified from the stub's codes; without
+  it a reveal on the demo listings answers 403 `seller_enquiries_only`.
 - Fixtures belong to `fixture-owner@nivas.demo` (OWNER) and `fixture-agent@nivas.demo` (AGENT), each on
   LISTING_25. Titles are built from each listing's own fields and pincodes are per city. A re-run finds every
   fixture by its exact title and creates nothing. Ids, refs, slugs and statuses go to `--fixtures-out`

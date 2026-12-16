@@ -163,9 +163,12 @@ def publish(ctx, owner: str, lid: str, **extra):
     return ctx.request("PATCH", f"/properties/{lid}/status", auth=owner, body={"status": "ACTIVE", **extra})
 
 
-def seller(ctx, label: str, role: str = "OWNER") -> str:
-    """A tagged seller with LISTING_5 bought, so it can publish more than one listing."""
-    key = account(ctx, label, role)
+def seller(ctx, label: str, role: str = "OWNER", verify: bool = False) -> str:
+    """A tagged seller with LISTING_5 bought, so it can publish more than one listing.
+
+    verify: also OTP-verify its phone through the SMS stub. DEC-64: a reveal shows only a verified seller's
+    number, so every row that expects a successful reveal uses a verified seller."""
+    key = verified(ctx, label, role)[0] if verify else account(ctx, label, role)
     if f"plan:{key}" not in ctx._cache:
         try:
             ctx._cache[f"plan:{key}"] = ctx.pay(Asserter(), key, "LISTING_5")
@@ -424,7 +427,7 @@ def _(ctx, a):
 
 @check("UAT-219", "private address: no addressLine and ≤ 2 dp coordinates in public reads; reveal shows it")
 def _(ctx, a):
-    owner = seller(ctx, "private-owner")
+    owner = seller(ctx, "private-owner", verify=True)  # DEC-64: the reveal below must succeed
     lid = live_listing(ctx, owner, "private")
     ref = ref_of(ctx, owner, lid)
     reads = {"public detail": ctx.get(f"/properties/{lid}"), "SEO detail": ctx.get(f"/seo/listings/{ref}")}
@@ -774,9 +777,10 @@ def _(ctx, a):
 
 # -------------------------------------------------------------------------------- P2-in rows (UAT-239+)
 
-@check("UAT-239", "enquiries only (F-46): no reveal (403), enquiries work; conquest opt-out empties the rail")
+@check("UAT-239", "enquiries only (F-46, DEC-64): no reveal (403) for ENQUIRY_ONLY or an unverified seller phone; "
+       "enquiries work; conquest opt-out empties the rail")
 def _(ctx, a):
-    owner = seller(ctx, "enquiry-only")
+    owner = seller(ctx, "enquiry-only", verify=True)  # verified, so the 403 below is the F-46 choice
     lid = live_listing(ctx, owner, "enquiry-only", contactPreference="ENQUIRY_ONLY", conquestOptOut=True)
     ref = ref_of(ctx, owner, lid)
     a.that(dig(ctx.get(f"/seo/listings/{ref}").json, "contactPreference") == "ENQUIRY_ONLY",
@@ -790,6 +794,14 @@ def _(ctx, a):
     a.status(rail, 200)
     a.that(not (dig(rail.json, "SIMILAR_RAIL") or dig(rail.json, "rail") or []), "an opted-out listing's similar "
            "rail has promoted cards")
+    # DEC-64: a seller whose phone is not OTP-verified is enquiries-only whatever the listing says.
+    unverified = seller(ctx, "unverified-seller")
+    ulid = live_listing(ctx, unverified, "unverified-seller")
+    refused = ctx.request("POST", f"/properties/{ulid}/contact-reveal", auth=seeker, body={})
+    a.problem(refused, 403, "seller_enquiries_only")
+    a.that(not dig(refused.json, "phone") and not dig(refused.json, "address"), "the refusal carries contact data")
+    a.that(not crm_lead(ctx, unverified, ulid), "a refused reveal created a lead")
+    a.status(enquiry(ctx, ulid, phone, key=seeker), 201)
 
 
 @check("UAT-240", "map search (F-37): clusters when wide, pins when close, private pins ≤ 2 dp, polygon cap",

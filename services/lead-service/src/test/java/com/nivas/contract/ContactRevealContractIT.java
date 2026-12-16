@@ -188,8 +188,9 @@ class ContactRevealContractIT {
     }
 
     /**
-     * Review B3-W1-1: a seller whose phone was never verified is enquiries-only. The reveal is 403
-     * seller_enquiries_only, the number is not shown, and no lead or quota is spent.
+     * DEC-64 (final; review B3-W1-1, UAT-239): a seller whose phone was never OTP-verified is enquiries-only. The
+     * reveal is 403 seller_enquiries_only, with no number and no address, and no lead or quota is spent. Every
+     * successful reveal in this class is of {@code seller}, whose phone is verified.
      */
     @Test
     void aSellerWithAnUnverifiedPhoneIsEnquiriesOnly() {
@@ -200,7 +201,7 @@ class ContactRevealContractIT {
         awaitReplica(theirs, "ACTIVE");
         ResponseEntity<String> r = await().atMost(TIMEOUT).until(() -> reveal(theirs, seeker),
                 x -> x.getStatusCode().value() != 404 && x.getStatusCode().value() != 503);
-        assertThat(r.getBody()).doesNotContain("98333").doesNotContain("44455");
+        assertThat(r.getBody()).doesNotContain("98333").doesNotContain("44455").doesNotContain("5th Cross");
         assertProblem(r, 403, "seller_enquiries_only");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE listing_id = ?", Long.class, theirs))
                 .as("no lead for a refused reveal").isZero();

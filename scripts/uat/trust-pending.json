@@ -20,7 +20,7 @@
   "uat.trust.UAT-203": "BE2-24 (seller type everywhere), BE2-03 (merged; after the redeploy)",
   "uat.trust.UAT-209": "BE2-02, BE1-01 (merged; after the redeploy), BE3-10 (city-only alert)",
   "uat.trust.UAT-210": "BE2-25 (trending threshold)",
-  "uat.trust.UAT-239": "BE1-22 (enquiries-only fields), BE3-21 (no reveal)",
+  "uat.trust.UAT-239": "BE1-22 (enquiries-only fields), BE3-21 (no reveal), DEC-64 via the be3 B3-W1-1 change (unverified seller phone)",
   "uat.trust.UAT-240": "BE2-27 (map search)",
   "uat.trust.UAT-241": "BE2-28 (weekly seller digest)",
   "uat.trust.UAT-242": "BE3-18 (compare payload)",

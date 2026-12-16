@@ -45,6 +45,7 @@
   "3.4.similar-size-cap": "BE2-17 (DEC-60: cap above 12 instead of 400)",
   "3.4.sitemap-buckets": "BE2-03 (+BE1-07 route)",
 
+  "3.5.reveal-unverified-seller": "DEC-64 (be3 B3-W1-1 change: reveal only OTP-verified seller phones)",
   "3.5.reveal-anonymous": "BE3-03 (+BE1-07 route; platform 401 body lacks timestamp)",
   "3.5.reveal-unknown": "BE3-03 (+BE1-07 route)",
   "3.5.reveal-unverified-phone": "BE3-03",

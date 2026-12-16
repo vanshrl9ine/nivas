@@ -59,17 +59,20 @@ def _fixtures():
               "seller": {"displayName": "Priya S.", "type": "OWNER"},
               "address": {"line": "188, 5th Cross, 6th Block", "pincode": "560034"},
               "revealedAt": "2026-12-16T15:00:00Z"}
+    # DEC-64: every successful reveal is of a seller whose phone is OTP-verified (seller.phoneVerified on the SEO
+    # detail of LIVE, RENT2, AGENT and P2 is true); an unverified seller is 403 seller_enquiries_only below.
+    verified = "the seller's phone is OTP-verified (DEC-64)"
     F["reveal.ok.private-address"] = fx("ContactReveal", 200, reveal, method="POST", path=base, auth="U",
                                         headers=NO_STORE, private=True,
-                                        notes="fake number from the reserved 90000 0000x test range")
+                                        notes=f"{verified}; fake number from the reserved 90000 0000x test range")
     pub = dict(reveal, address=None, seller={"displayName": "Ravi K.", "type": "AGENT"})
     F["reveal.ok.public-address"] = fx("ContactReveal", 200, pub, method="POST",
                                        path=f"/api/v1/properties/{LISTINGS['AGENT'][0]}/contact-reveal", auth="U",
-                                       headers=NO_STORE, private=True)
+                                       headers=NO_STORE, private=True, notes=verified)
     tok = promo_token(PLACEMENT_IDS["P2"], "LOCALITY_TOP", LISTINGS["P2"][0], "bengaluru-koramangala", 1)
     F["reveal.ok.with-promotion"] = fx("ContactReveal", 200, dict(reveal, address=None), method="POST",
                                        path=f"/api/v1/properties/{LISTINGS['P2'][0]}/contact-reveal", auth="U",
-                                       req={"promotionToken": tok}, headers=NO_STORE, private=True)
+                                       req={"promotionToken": tok}, headers=NO_STORE, private=True, notes=verified)
     for code, status, detail in [
         ("unauthenticated", 401, "Sign in to see the number"),
         ("phone_verification_required", 403, "Verify your phone number to see the seller's number"),
@@ -83,6 +86,12 @@ def _fixtures():
             path = f"/api/v1/properties/{ZERO_ID}/contact-reveal"  # unknown, or not ACTIVE
         F[f"reveal.{code}"] = err(code, status, detail, method="POST", path=path,
                                   auth=None if code == "unauthenticated" else "U")
+    F["reveal.seller_enquiries_only"]["notes"] = "F-46: the listing is ENQUIRY_ONLY"
+    # DEC-64: a seller whose phone is not OTP-verified is enquiries-only: no number, no quota, no lead, no address.
+    F["reveal.seller_enquiries_only.unverified-seller"] = err(
+        "seller_enquiries_only", 403, "This seller takes enquiries only", method="POST",
+        path=f"/api/v1/properties/{LISTINGS['SCRIPT'][0]}/contact-reveal", auth="U",
+        notes="DEC-64: the seller's phone is not verified (seller.phoneVerified false on its SEO detail)")
     F["reveal.rate_limited"] = fx("problem:rate_limited+retry", 429,
                                   err("rate_limited", 429, "You have seen 10 numbers this hour", path=base)["response"]["body"],
                                   method="POST", path=base, auth="U", headers={"Retry-After": "1800"})
@@ -161,6 +170,27 @@ def c_reveal_unverified(ctx, a):
     a.problem(r, 403, "phone_verification_required")
 
 
+def c_reveal_unverified_seller(ctx, a):
+    """DEC-64 (UAT-239): a live listing whose seller has no verified phone -> 403 seller_enquiries_only."""
+    if not ctx.user("seeker").get("phoneVerified") and not ctx.fixture_refs:
+        raise NotRun("the seeker account needs a verified phone, or the check meets phone_verification_required")
+    target = LISTINGS["SCRIPT"][0] if ctx.fixture_refs else None
+    if not target:
+        hits = ctx.get("/search", {"size": 30}).json or {}
+        for item in (hits.get("results") or {}).get("content") or hits.get("content") or []:
+            ref = item.get("ref") if isinstance(item, dict) else None
+            detail = ctx.get(f"/seo/listings/{ref}").json if ref else None
+            seller = (detail or {}).get("seller") or {}
+            if seller.get("phoneVerified") is False and (detail or {}).get("contactPreference") != "ENQUIRY_ONLY":
+                target = item.get("id")
+                break
+    if not target:
+        raise NotRun("no live listing of a seller with an unverified phone among the first 30 results")
+    r = ctx.request("POST", f"/properties/{target}/contact-reveal", auth="seeker")
+    a.problem(r, 403, "seller_enquiries_only")
+    a.that(not (r.json or {}).get("phone") and not (r.json or {}).get("address"), "the refusal carries contact data")
+
+
 def _owned_ids(ctx) -> list:
     """Every listing id the owner account has, paging /properties/mine to the end (qa2 request, wave 0 #3)."""
     ids, page = [], 0
@@ -214,6 +244,8 @@ def c_crm(ctx, a):
 CHECKS = [
     LiveCheck("3.5.reveal-anonymous", "reveal anonymous -> 401 unauthenticated", c_reveal_anon),
     LiveCheck("3.5.reveal-unknown", "reveal unknown listing -> 404 listing_not_found", c_reveal_unknown),
+    LiveCheck("3.5.reveal-unverified-seller", "reveal of a seller with an unverified phone -> 403 "
+              "seller_enquiries_only (DEC-64)", c_reveal_unverified_seller, writes=True),
     LiveCheck("3.5.reveal-unverified-phone", "reveal with an unverified phone -> 403 phone_verification_required",
               c_reveal_unverified),
     LiveCheck("3.6.lead-counts", "GET /leads/counts: shape, own ids only, private", c_counts),
