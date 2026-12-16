@@ -71,6 +71,16 @@ public class User extends AuditableEntity {
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
+    /** Agent profile (F-30, BE3-16): self-declared; shown on an agent's listings. */
+    @Column(name = "agency_name", length = 120)
+    private String agencyName;
+
+    @Column(name = "agent_rera_number", length = 50)
+    private String agentReraNumber;
+
+    @Column(name = "agent_rera_state", length = 40)
+    private String agentReraState;
+
     /** Shown wherever a deleted account's name is still referenced. */
     public static final String DELETED_NAME = "Deleted user";
 
@@ -177,6 +187,9 @@ public class User extends AuditableEntity {
         this.emailVerified = false;
         this.enabled = false;
         this.deletedAt = now;
+        this.agencyName = null;
+        this.agentReraNumber = null;
+        this.agentReraState = null;
     }
 
     public boolean isDeleted() {
@@ -185,6 +198,38 @@ public class User extends AuditableEntity {
 
     public Instant getDeletedAt() {
         return deletedAt;
+    }
+
+    public boolean hasPassword() {
+        return passwordHash != null;
+    }
+
+    /**
+     * Replaces the email with one whose verification link was just confirmed
+     * (BE3-16). The address and its verified flag change together, never apart
+     * (review B3-W0-3).
+     */
+    public void confirmEmail(String email) {
+        this.email = normaliseEmail(email);
+        this.emailVerified = true;
+    }
+
+    public String getAgencyName() {
+        return agencyName;
+    }
+
+    public String getAgentReraNumber() {
+        return agentReraNumber;
+    }
+
+    public String getAgentReraState() {
+        return agentReraState;
+    }
+
+    public void setAgentProfile(String agencyName, String agentReraNumber, String agentReraState) {
+        this.agencyName = agencyName;
+        this.agentReraNumber = agentReraNumber;
+        this.agentReraState = agentReraState;
     }
 
     public boolean isEmailVerified() {

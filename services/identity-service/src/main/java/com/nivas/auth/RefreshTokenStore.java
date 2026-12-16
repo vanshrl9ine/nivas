@@ -83,6 +83,28 @@ public class RefreshTokenStore {
         return removed;
     }
 
+    /**
+     * Signs the user out everywhere except the session {@code keep} (the caller's
+     * own, after a password change, BE3-16); everywhere when {@code keep} is null.
+     */
+    public long revokeAllExcept(UUID userId, UUID keep) {
+        if (keep == null || !isActive(userId, keep)) {
+            return revokeAll(userId);
+        }
+        Set<String> tokenIds = redis.opsForSet().members(userKey(userId));
+        if (tokenIds == null) {
+            return 0;
+        }
+        long removed = 0;
+        for (String id : tokenIds) {
+            if (!id.equals(keep.toString())) {
+                revoke(userId, UUID.fromString(id));
+                removed++;
+            }
+        }
+        return removed;
+    }
+
     private static String tokenKey(UUID tokenId) {
         return TOKEN_KEY_PREFIX + tokenId;
     }

@@ -64,11 +64,23 @@ public final class AuthDtos {
             Role role,
             boolean emailVerified,
             boolean phoneVerified,
-            Instant createdAt) {
+            Instant createdAt,
+            // BE3-16 (§3.7): whether a password is set; OWNER/AGENT for sellers (null otherwise); agent profile.
+            boolean hasPassword,
+            String sellerType,
+            String agencyName,
+            String agentReraNumber,
+            String agentReraState) {
 
         public static UserResponse from(User user) {
+            String sellerType = switch (user.getRole()) {
+                case OWNER, AGENT -> user.getRole().name();
+                default -> null;
+            };
             return new UserResponse(user.getId(), user.getEmail(), user.getFullName(), user.getPhone(),
-                    user.getRole(), user.isEmailVerified(), user.isPhoneVerified(), user.getCreatedAt());
+                    user.getRole(), user.isEmailVerified(), user.isPhoneVerified(), user.getCreatedAt(),
+                    user.hasPassword(), sellerType, user.getAgencyName(), user.getAgentReraNumber(),
+                    user.getAgentReraState());
         }
     }
 
