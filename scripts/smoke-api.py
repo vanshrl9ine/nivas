@@ -864,9 +864,9 @@ def main(argv=None) -> int:
         for c in (selected if production else CHECKS):
             w = runner.waiting_on(pending, c.id)
             print(f"{c.id:<34} {('waiting on ' + w) if w else 'expected to pass'}{' [--write]' if c.writes else ''}")
-        unknown = [k for k in pending if not any(c.id == k for c in CHECKS)]
+        unknown = runner.validate_pending_file(PENDING_FILE, {c.id for c in CHECKS})
         for k in unknown:
-            print(f"smoke-pending.json entry {k!r} matches no check")
+            print(f"smoke-pending.json {k}")
         return 1 if unknown else 0
 
     refuse_remote_write(args.base_url, args.write, args.allow_remote)

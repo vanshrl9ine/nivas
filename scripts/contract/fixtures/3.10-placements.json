@@ -775,7 +775,7 @@
           "timestamp": "2026-12-16T15:00:00Z"
         }
       },
-      "notes": "more than 10 events or a malformed pageViewId"
+      "notes": "more than 10 events or a malformed pageViewId; the shape is checked before the tokens, so 11 events with a bad token are invalid_parameter too (DEC-44)"
     },
     "promotion-clicks.live": {
       "shape": "PromotionClickLive",

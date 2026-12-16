@@ -87,7 +87,7 @@ class FakeApi:
             if parts == ["payments", "webhook"]:
                 expected = hmac.new(b"secret", raw, hashlib.sha256).hexdigest()
                 if not hmac.compare_digest(expected, signature or ""):
-                    return 401, {"fulfilled": False}
+                    return 401, {"status": 401, "code": "invalid_signature"}  # DEC-63
                 buyer = self.orders.pop(body["payload"]["payment"]["entity"]["order_id"], None)
                 if buyer:
                     buyer["plan"] = 25

@@ -492,10 +492,11 @@ def walkthrough(api: Api, args, run_id: str) -> int:
 
     status, forged = checkout(api, {"packageCode": "LISTING_5"})
     bad = webhook_body(gateway_order_id(forged))
-    _, rejected = api.post("/api/v1/payments/webhook", raw_body=bad,
-                           headers={"X-Nivas-Signature": "0" * 64})
-    check(rejected.get("fulfilled") is False, "a wrongly signed webhook is refused",
-          f"response was {rejected}")
+    status, rejected = api.post("/api/v1/payments/webhook", raw_body=bad,
+                                headers={"X-Nivas-Signature": "0" * 64})
+    # DEC-63: 401 invalid_signature (the provider retries); a stack older than BE2-08 answered 200 unfulfilled.
+    check(status == 401 and (rejected or {}).get("code") == "invalid_signature",
+          "a wrongly signed webhook is refused with 401 invalid_signature", f"HTTP {status}, response was {rejected}")
 
     _, ent = api.get("/api/v1/me/entitlements")
     check(ent["packageCode"] == "LISTING_25",

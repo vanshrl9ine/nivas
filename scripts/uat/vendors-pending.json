@@ -1,17 +1,5 @@
 {
-  "_comment": "Vendor UAT rows (scripts/uat/vendors.py) whose ticket has not reached the stack under test: they run and report PENDING, not FAIL. A listed row that passes reports FIXED: delete its line. Never add a line to hide a regression. Baseline: integration 9dd49c8 (2026-12-16).",
-  "uat.vendors.UAT-172": "BE3-08 (SMTP provider and templates)",
-  "uat.vendors.UAT-173": "BE3-08",
-  "uat.vendors.UAT-196": "BE3-10",
-  "uat.vendors.UAT-197": "BE3-10 (digests, POST /admin/alerts/run)",
-  "uat.vendors.UAT-198": "BE3-10 (unsubscribe endpoints)",
-  "uat.vendors.UAT-227": "BE3-08, BE3-17 (lifecycle templates)",
-  "uat.vendors.UAT-229": "BE3-08",
-  "uat.vendors.UAT-175": "BE3-07 (merged in wave 1; needs a stack with NIVAS_SMS_PROVIDER=exotel against the stub)",
-  "uat.vendors.UAT-176": "BE3-07 (merged in wave 1; same stack)",
-  "uat.vendors.UAT-179": "BE2-19 (Razorpay adapter)",
-  "uat.vendors.UAT-180": "BE2-19 (order expiry, retry, cancel)",
-  "uat.vendors.UAT-181": "BE2-19 (late capture refund)",
-  "uat.vendors.UAT-235": "BE2-26 (GA MP purchase)",
-  "uat.vendors.UAT-187": "BE1-14 (uploads)"
+  "_comment": "Vendor UAT rows (scripts/uat/vendors.py) waiting on an open item: they run and report PENDING, not FAIL. Each line names one open item by id (an unmerged backlog ticket, an open review finding or a defect filed in TEAM/requests/qa1-to-<lane>.md as W2-QA1-<LANE>-<n>), the lane that fixes it (owner) and its priority (P0-P2, test-strategy 6.2) - DEC-75. Never a decision, free text or a merged item: the integrating QA deletes a line when its item merges, and a check that still fails then gets a filed defect. Never add a line to hide a regression. A listed check that passes reports FIXED: delete its line. Baseline: round2/integration 10d7551 (2026-12-16); a stack built from an older commit (the shared stack runs main 7eaa5d8) fails checks whose item has merged since, until its redeploy.",
+  "uat.vendors.UAT-227": { "ticket": "BE3-17", "owner": "be3", "priority": "P1", "note": "lifecycle templates" },
+  "uat.vendors.UAT-235": { "ticket": "BE2-26", "owner": "be2", "priority": "P1", "note": "GA MP purchase" }
 }
