@@ -124,7 +124,7 @@ nivas:
   # writes messages to the log. It counts as "enabled" only when NIVAS_ENV is
   # local, ci, test or unset; elsewhere phone codes answer 503 sms_unavailable.
   sms:
-    environment: ${NIVAS_ENV:}
+    environment: ${nivas.env:${NIVAS_ENV:}}
     provider: ${NIVAS_SMS_PROVIDER:logging}
     base-url: ${NIVAS_SMS_BASE_URL:https://api.exotel.com}
     account-sid: ${NIVAS_SMS_ACCOUNT_SID:}
