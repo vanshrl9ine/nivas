@@ -120,6 +120,25 @@ class SearchPipelineIT {
         assertThat(idsIn(city, "ANY")).containsExactlyInAnyOrder(open.toString(), families.toString());
     }
 
+    /** API-16: results show the city as the seller wrote it; filters and type-ahead stay case-blind. */
+    @Test
+    void resultsKeepTheCitysOwnSpelling() {
+        UUID id = UUID.randomUUID();
+        String city = "CaseVille" + Math.abs(id.getLeastSignificantBits() % 100000);
+        publish(snapshot(id, 1, PropertyStatus.ACTIVE, city));
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(city.toUpperCase())).containsExactly(id.toString()));
+
+        assertThat(search(city.toLowerCase()).results().content()).singleElement()
+                .satisfies(s -> assertThat(s.city()).isEqualTo(city));
+        String suggestions = http.get().uri(b -> b.path("/api/v1/search/suggest").queryParam("q", "Bright 2")
+                        .queryParam("city", city.toLowerCase()).build())
+                .retrieve().body(String.class);
+        assertThat(suggestions).contains(id.toString());
+        String unscoped = http.get().uri(b -> b.path("/api/v1/search/suggest").queryParam("q", city).build())
+                .retrieve().body(String.class);
+        assertThat(unscoped).contains(id.toString());
+    }
+
     /** API-12: bad geo boxes and pages past the result window are the caller's mistake. */
     @Test
     void impossibleGeoBoxesAndDeepPagesAreBadRequests() {
