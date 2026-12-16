@@ -15,6 +15,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.nivas.common.exception.NotFoundException;
 import com.nivas.common.exception.ServiceUnavailableException;
 import com.nivas.common.ratelimit.RateLimiter;
+import com.nivas.contact.ContactRevealDtos.Address;
 import com.nivas.contact.ContactRevealDtos.ContactRevealResponse;
 import com.nivas.contact.ContactRevealDtos.Seller;
 import com.nivas.contact.ContactRevealErrors.ListingNotFound;
@@ -27,6 +28,8 @@ import com.nivas.lead.LeadEvents;
 import com.nivas.lead.LeadRepository;
 import com.nivas.lead.PromotionTokens;
 import com.nivas.lead.domain.Lead;
+import com.nivas.listing.ListingContactClient;
+import com.nivas.listing.ListingContactClient.ListingContact;
 import com.nivas.listing.ListingDirectory;
 import com.nivas.listing.ListingRef;
 import com.nivas.listing.ListingRefRepository;
@@ -58,6 +61,13 @@ public class ContactRevealService {
 
     private final UserContacts users;
     private final ListingDirectory listingDirectory;
+    private ListingContactClient contacts;
+
+    /** BE3-15; set by Spring (setter, so the reveal's constructor keeps its shape). */
+    @org.springframework.beans.factory.annotation.Autowired
+    void contacts(ListingContactClient contacts) {
+        this.contacts = contacts;
+    }
     private final ListingRefRepository listings;
     private final ContactReveals reveals;
     private final LeadRepository leads;
@@ -103,18 +113,22 @@ public class ContactRevealService {
         if (seller.phone() == null || seller.phone().isBlank()) {
             throw new SellerEnquiriesOnly();
         }
+        // F-27 (BE3-15): asked before anything is counted, so a failed lookup costs
+        // the buyer no quota and gives the seller no lead. Fails closed.
+        Address address = address(listingId);
 
         // Microseconds: what Postgres stores, so a repeat answers the same revealedAt.
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         Instant since = now.minus(FREE_REPEAT_WINDOW);
         Optional<Instant> earlier = reveals.revealedSince(userId, listingId, since);
         if (earlier.isPresent()) {
-            return answer(listing, seller, earlier.get());
+            return answer(listing, seller, earlier.get(), address);
         }
 
         String subject = userId.toString();
-        rateLimiter.consume("contact-reveal-day", subject, DAILY_LIMIT, Duration.ofDays(1));
+        // Hourly first (B3-W1-4): a reveal the hourly limit refuses must not use up a daily slot.
         rateLimiter.consume("contact-reveal-hour", subject, HOURLY_LIMIT, Duration.ofHours(1));
+        rateLimiter.consume("contact-reveal-day", subject, DAILY_LIMIT, Duration.ofDays(1));
 
         Instant revealedAt = transactions.execute(status -> reveals.claim(userId, listingId, now, since)
                 .map(revealId -> {
@@ -129,7 +143,24 @@ public class ContactRevealService {
                 })
                 // A concurrent click counted it first: this one is the free repeat.
                 .orElseGet(() -> reveals.revealedSince(userId, listingId, since).orElse(now)));
-        return answer(listing, seller, revealedAt);
+        return answer(listing, seller, revealedAt, address);
+    }
+
+    /** The private address, only when the listing keeps it private; null for a public one. */
+    private Address address(UUID listingId) {
+        ListingContact contact;
+        try {
+            contact = contacts.contact(listingId);
+        } catch (NotFoundException ex) {
+            throw new ListingNotFound();
+        } catch (ServiceUnavailableException ex) {
+            throw new TemporarilyUnavailable();
+        }
+        // listing-service is the source of truth on status; the replica may lag a takedown.
+        if (contact.status() != null && !"ACTIVE".equalsIgnoreCase(contact.status())) {
+            throw new ListingNotFound();
+        }
+        return contact.privateAddress() ? new Address(contact.addressLine().strip(), contact.pincode()) : null;
     }
 
     private ListingRef liveListing(UUID listingId) {
@@ -142,11 +173,12 @@ public class ContactRevealService {
         }
     }
 
-    private static ContactRevealResponse answer(ListingRef listing, UserContact seller, Instant revealedAt) {
+    private static ContactRevealResponse answer(ListingRef listing, UserContact seller, Instant revealedAt,
+            Address address) {
         String type = SellerCard.type(listing.getSellerType(), seller);
         String phone = SellerCard.e164(seller.phone());
         return new ContactRevealResponse(phone, SellerCard.display(phone), SellerCard.whatsappUrl(phone),
-                new Seller(SellerCard.displayName(seller, type), type), null, revealedAt);
+                new Seller(SellerCard.displayName(seller, type), type), address, revealedAt);
     }
 
     private static String leadName(UserContact seeker) {
