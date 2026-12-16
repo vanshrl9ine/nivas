@@ -548,6 +548,21 @@ class ListingFlowIT {
     }
 
     @Test
+    void uploadsAreOffByDefaultAndLinksStillWork() {
+        // BE1-14: no storage configured here, so the form shows link inputs.
+        var config = http.get().uri("/api/v1/media/config").retrieve().toEntity(JsonNode.class);
+        assertThat(config.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(config.getHeaders().getCacheControl()).isEqualTo("public, max-age=300");
+        assertThat(config.getBody().get("enabled").asBoolean()).isFalse();
+        assertThat(config.getBody().get("types")).hasSize(3);
+        var refused = http.post().uri("/api/v1/media/uploads").header("Authorization", ownerToken)
+                .body(Map.of("contentType", "image/jpeg", "sizeBytes", 1000)).retrieve().toEntity(JsonNode.class);
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(refused.getBody().get("code").asString()).isEqualTo("uploads_disabled");
+        assertThat(goLive(create()).getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
     void anAgentsListingSaysAgent() {
         UUID agent = UUID.randomUUID();
         String agentToken = TestTokens.bearer(TestTokens.user(agent, Role.AGENT));

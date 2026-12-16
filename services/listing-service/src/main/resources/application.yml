@@ -79,6 +79,25 @@ nivas:
     expiry-interval: PT10M
   analytics:
     view-flush-interval: 30000
+  # Photo uploads (BE1-14, §A5.4). Off unless storage is configured.
+  media:
+    uploads-enabled: ${NIVAS_MEDIA_UPLOADS_ENABLED:false}
+    s3:
+      # Empty means AWS itself; MinIO and other S3-compatible stores set it.
+      endpoint: ${NIVAS_MEDIA_S3_ENDPOINT:}
+      # The address browsers PUT to, when it differs from the one this service uses (compose).
+      presign-endpoint: ${NIVAS_MEDIA_S3_PRESIGN_ENDPOINT:}
+      region: ${NIVAS_MEDIA_S3_REGION:ap-south-1}
+      path-style: ${NIVAS_MEDIA_S3_PATH_STYLE:false}
+      # Optional: without them the AWS default credentials chain (instance role) is used.
+      access-key: ${NIVAS_MEDIA_S3_ACCESS_KEY:}
+      secret-key: ${NIVAS_MEDIA_S3_SECRET_KEY:}
+    bucket-uploads: ${NIVAS_MEDIA_BUCKET_UPLOADS:nivas-uploads}
+    bucket-public: ${NIVAS_MEDIA_BUCKET_PUBLIC:nivas-media}
+    base-url: ${NIVAS_MEDIA_BASE_URL:http://localhost:9000/nivas-media}
+    orphan-ttl: ${NIVAS_MEDIA_ORPHAN_TTL:PT24H}
+    # Hosts a pasted https image link may come from (comma separated).
+    image-url-hosts: ${NIVAS_IMAGE_URL_HOSTS:images.unsplash.com}
 
 springdoc:
   swagger-ui:

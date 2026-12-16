@@ -36,16 +36,26 @@ public final class PropertyDtos {
     private PropertyDtos() {
     }
 
+    /**
+     * One photo: either an uploaded one by {@code mediaId} (BE1-14) or a pasted
+     * link by {@code url}.
+     */
     public record ImagePayload(
             /**
              * http(s) only: the URL is rendered as an image source and a link, so
              * {@code javascript:} or {@code data:} would be stored script.
              */
-            @NotBlank @Size(max = 2000)
+            @Size(max = 2000)
             @Pattern(regexp = "(?i)https?://\\S+", message = "must be an http or https link") String url,
             @Size(max = 180) String caption,
             @Min(1) Integer width,
-            @Min(1) Integer height) {
+            @Min(1) Integer height,
+            java.util.UUID mediaId) {
+
+        /** A link only, as before uploads. */
+        public ImagePayload(String url, String caption, Integer width, Integer height) {
+            this(url, caption, width, height, null);
+        }
     }
 
     public record UpsertPropertyRequest(
@@ -91,7 +101,8 @@ public final class PropertyDtos {
             Facing facing,
 
             Set<Amenity> amenities,
-            @Valid @Size(max = 30) List<ImagePayload> images) {
+            // More than 20 is refused with too_many_images; this only bounds the request.
+            @Valid @Size(max = 100) List<ImagePayload> images) {
     }
 
     /**

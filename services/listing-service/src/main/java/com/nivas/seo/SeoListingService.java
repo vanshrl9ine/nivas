@@ -62,11 +62,14 @@ public class SeoListingService {
     private final PropertyRepository properties;
     private final SellerProfileRepository sellers;
     private final PlaceDirectory places;
+    private final com.nivas.media.MediaProperties media;
 
-    public SeoListingService(PropertyRepository properties, SellerProfileRepository sellers, PlaceDirectory places) {
+    public SeoListingService(PropertyRepository properties, SellerProfileRepository sellers, PlaceDirectory places,
+            com.nivas.media.MediaProperties media) {
         this.properties = properties;
         this.sellers = sellers;
         this.places = places;
+        this.media = media;
     }
 
     @Transactional(readOnly = true)
@@ -105,7 +108,7 @@ public class SeoListingService {
                 : places.locality(p.getLocality().getId()).orElse(null);
         PublicLocation location = PublicLocation.of(p);
         List<SeoListingResponse.Image> images = p.getImages().stream()
-                .map(SeoListingService::image)
+                .map(this::image)
                 .toList();
         return new SeoListingResponse(p.getId(), identity.ref(), identity.slug(), p.getStatus(),
                 p.getListingType(), p.getPropertyType(), p.getTitle(), p.getDescription(),
@@ -160,9 +163,11 @@ public class SeoListingService {
         throw new ListingNotFoundException(notFound);
     }
 
-    private static SeoListingResponse.Image image(PropertyImage image) {
-        // og derivatives exist only for uploaded media (BE1-14).
+    private SeoListingResponse.Image image(PropertyImage image) {
+        // A 1200x630 share image exists only for uploaded photos (BE1-14), not pasted links.
+        String og = image.getMediaId() == null ? null
+                : media.publicUrl(com.nivas.media.MediaUpload.publicKey(image.getMediaId(), "og.jpg"));
         return new SeoListingResponse.Image(image.getUrl(), image.getCaption(), image.getWidth(),
-                image.getHeight(), image.getPosition(), null);
+                image.getHeight(), image.getPosition(), og);
     }
 }

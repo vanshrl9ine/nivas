@@ -8,3 +8,6 @@ nivas:
   outbox:
     # The relay is exercised in its own right below; polling fast keeps the test quick.
     poll-interval: 200
+  media:
+    # The tests' pasted photo links.
+    image-url-hosts: cdn.test,images.unsplash.com

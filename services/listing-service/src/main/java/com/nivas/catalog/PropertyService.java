@@ -18,9 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.nivas.catalog.domain.Locality;
 import com.nivas.catalog.domain.Property;
-import com.nivas.catalog.domain.PropertyImage;
 import com.nivas.catalog.domain.PropertyPriceChange;
-import com.nivas.catalog.dto.PropertyDtos.ImagePayload;
 import com.nivas.catalog.lifecycle.ListingExpiryNotices;
 import com.nivas.catalog.dto.PropertyDtos.OwnerListingResponse;
 import com.nivas.catalog.dto.PropertyDtos.PropertyDetailResponse;
@@ -76,11 +74,12 @@ public class PropertyService {
     private final ListingExpiryNotices expiryNotices;
     private final Clock clock;
     private final PlaceDirectory places;
+    private final com.nivas.media.MediaAttachments attachments;
 
     public PropertyService(PropertyRepository propertyRepository, PropertyPriceChangeRepository priceChanges,
             LocalityRepository localityRepository, SellerProfileRepository sellers, ListingQuota quota,
             ListingSnapshots snapshots, ListingProperties settings, ListingExpiryNotices expiryNotices,
-            Clock clock, PlaceDirectory places) {
+            Clock clock, PlaceDirectory places, com.nivas.media.MediaAttachments attachments) {
         this.propertyRepository = propertyRepository;
         this.priceChanges = priceChanges;
         this.localityRepository = localityRepository;
@@ -91,6 +90,7 @@ public class PropertyService {
         this.expiryNotices = expiryNotices;
         this.clock = clock;
         this.places = places;
+        this.attachments = attachments;
     }
 
     // -- reads ---------------------------------------------------------------
@@ -166,9 +166,10 @@ public class PropertyService {
         PlaceDirectory.City city = requireKnownCity(request);
         Property property = new Property(principal.getId(), request.title().trim(), request.listingType(),
                 request.propertyType(), request.price(), city.name(), city.state());
-        apply(property, request, city);
+        apply(property, request, city, principal);
         assignRef(property);
         Property saved = propertyRepository.saveAndFlush(property);
+        attachments.attached(saved);
 
         log.info("Created listing {} for owner {}", saved.getId(), principal.getId());
         // A DRAFT is still published as a snapshot: analytics counts drafts, and
@@ -185,9 +186,10 @@ public class PropertyService {
         Property property = load(propertyId);
         requireCanManage(property, principal);
         PlaceDirectory.City city = requireKnownCity(request);
-        apply(property, request, city);
+        apply(property, request, city, principal);
         assignRef(property);
         propertyRepository.saveAndFlush(property);
+        attachments.attached(property);
 
         // Only emit when something another service could see changed — the
         // aggregate tracks that itself, so a no-op save is free.
@@ -419,7 +421,8 @@ public class PropertyService {
         }
     }
 
-    private void apply(Property property, UpsertPropertyRequest request, PlaceDirectory.City city) {
+    private void apply(Property property, UpsertPropertyRequest request, PlaceDirectory.City city,
+            AppUserPrincipal principal) {
         property.updateBasics(request.title().trim(), request.description(),
                 request.propertyType(), request.listingType());
 
@@ -449,16 +452,10 @@ public class PropertyService {
         property.replaceAmenities(amenities);
 
         if (request.images() != null) {
-            List<PropertyImage> images = request.images().stream().map(PropertyService::toImage).toList();
-            property.replaceImages(images);
+            // Position comes from list order in the aggregate, never the request, so
+            // a client cannot create a positional collision.
+            property.replaceImages(attachments.resolve(request.images(), property, principal));
         }
-    }
-
-    private static PropertyImage toImage(ImagePayload payload) {
-        // Position comes from list order in the aggregate, never the request, so
-        // a client cannot create a positional collision.
-        return new PropertyImage(payload.url().trim(), payload.caption(), (short) 0,
-                payload.width(), payload.height());
     }
 
     /** Owners manage their own listings; admins manage anyone's. */

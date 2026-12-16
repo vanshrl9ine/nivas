@@ -47,6 +47,10 @@ public class PropertyImage {
     @Column(name = "height")
     private Integer height;
 
+    /** The upload this image was made from (BE1-14); null for a pasted link. */
+    @Column(name = "media_id")
+    private UUID mediaId;
+
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -61,6 +65,15 @@ public class PropertyImage {
         this.position = position;
         this.width = width;
         this.height = height;
+    }
+
+    public PropertyImage(String url, String caption, short position, Integer width, Integer height, UUID mediaId) {
+        this(url, caption, position, width, height);
+        this.mediaId = mediaId;
+    }
+
+    public UUID getMediaId() {
+        return mediaId;
     }
 
     public UUID getId() {
