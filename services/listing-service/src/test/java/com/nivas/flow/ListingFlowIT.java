@@ -260,6 +260,53 @@ class ListingFlowIT {
         assertThat(goLive(create()).getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
+    /** API-17: a price too large for the column is a validation error, not a conflict. */
+    @Test
+    void oversizedAmountsAreValidationErrors() {
+        for (Map.Entry<String, Object> bad : List.<Map.Entry<String, Object>>of(
+                Map.entry("price", 1e30), Map.entry("securityDeposit", new java.math.BigDecimal("1000000000000")),
+                Map.entry("maintenanceMonthly", new java.math.BigDecimal("10000000000")),
+                Map.entry("price", new java.math.BigDecimal("40000.123")))) {
+            var refused = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                    .body(listingBody(List.of(), Map.of(bad.getKey(), bad.getValue())))
+                    .retrieve().toEntity(JsonNode.class);
+            assertThat(refused.getStatusCode()).as(bad.toString()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(refused.getBody().get("errors").valueStream().map(e -> e.get("field").asString()))
+                    .as(bad.toString()).containsExactly(bad.getKey());
+        }
+    }
+
+    /** API-18: unsafe image links and impossible details are refused on create and update. */
+    @Test
+    void implausibleListingDetailsAreRefused() {
+        List<Map.Entry<Map<String, Object>, String>> cases = List.of(
+                Map.entry(Map.of("images", List.of(Map.of("url", "javascript:alert(1)"))), "images[0].url"),
+                Map.entry(Map.of("images", List.of(Map.of("url", "data:text/html,hi"))), "images[0].url"),
+                Map.entry(Map.of("pincode", "abcdef"), "pincode"),
+                Map.entry(Map.of("pincode", "5600"), "pincode"),
+                Map.entry(Map.of("floorNumber", -5), "floorNumber"),
+                Map.entry(Map.of("totalFloors", 0), "totalFloors"),
+                Map.entry(Map.of("builtUpAreaSqft", 100, "carpetAreaSqft", 2000), "builtUpAreaSqft"));
+        UUID existing = create();
+        for (var c : cases) {
+            var created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                    .body(listingBody(List.of(), c.getKey())).retrieve().toEntity(JsonNode.class);
+            var updated = http.put().uri("/api/v1/properties/{id}", existing).header("Authorization", ownerToken)
+                    .body(listingBody(List.of(), c.getKey())).retrieve().toEntity(JsonNode.class);
+            for (var response : List.of(created, updated)) {
+                assertThat(response.getStatusCode()).as(c.toString()).isEqualTo(HttpStatus.BAD_REQUEST);
+                assertThat(response.getBody().get("errors").valueStream().map(e -> e.get("field").asString()))
+                        .as(c.toString()).contains(c.getValue());
+            }
+        }
+        // Plausible values still go through: a basement floor, a PIN code, equal areas.
+        var fine = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("HTTPS://cdn.test/a.jpg"), Map.of("floorNumber", -1, "totalFloors", 4,
+                        "pincode", "560095", "builtUpAreaSqft", 900, "carpetAreaSqft", 900)))
+                .retrieve().toEntity(JsonNode.class);
+        assertThat(fine.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+    }
+
     /** API-2: concurrent publishes must not take a seller past their plan's limit. */
     @Test
     void concurrentPublishesRespectTheQuota() throws Exception {

@@ -95,6 +95,13 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ProblemDetail handleIntegrityViolation(DataIntegrityViolationException ex) {
+        // SQLState class 22 is a value the column cannot hold (numeric overflow,
+        // string too long, bad date): the request's fault, not a conflict. It
+        // means a bean-validation rule is missing, so it is logged all the same.
+        if (sqlStateClass(ex).equals("22")) {
+            log.warn("Database rejected a value that validation let through", ex);
+            return problem(HttpStatus.BAD_REQUEST, "A value is out of range or too long", "invalid_value");
+        }
         log.warn("Database constraint rejected a write", ex);
         return problem(HttpStatus.CONFLICT, "The request conflicts with existing data", "constraint_violation");
     }
@@ -208,5 +215,15 @@ public class GlobalExceptionHandler {
         extras.put("timestamp", Instant.now().toString());
         extras.forEach(problem::setProperty);
         return problem;
+    }
+
+    private static String sqlStateClass(Throwable ex) {
+        for (Throwable t = ex; t != null; t = t.getCause()) {
+            if (t instanceof java.sql.SQLException sql && sql.getSQLState() != null
+                    && sql.getSQLState().length() >= 2) {
+                return sql.getSQLState().substring(0, 2);
+            }
+        }
+        return "";
     }
 }

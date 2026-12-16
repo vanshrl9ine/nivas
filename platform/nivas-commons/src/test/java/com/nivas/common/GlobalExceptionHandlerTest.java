@@ -78,6 +78,18 @@ class GlobalExceptionHandlerTest {
                     new com.nivas.common.exception.ApiException.FieldError("price", "must be above zero")));
         }
 
+        @GetMapping("/overflow")
+        String overflow() {
+            throw new org.springframework.dao.DataIntegrityViolationException("could not execute statement",
+                    new java.sql.SQLException("ERROR: numeric field overflow", "22003"));
+        }
+
+        @GetMapping("/duplicate")
+        String duplicate() {
+            throw new org.springframework.dao.DataIntegrityViolationException("could not execute statement",
+                    new java.sql.SQLException("duplicate key value violates unique constraint", "23505"));
+        }
+
         @GetMapping("/misuse")
         String misuse() {
             throw new InvalidDataAccessApiUsageException("a programming error, not the caller's");
@@ -128,6 +140,15 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.detail").value("Cannot sort by 'bogus'"));
         mvc.perform(get("/sorted-jpql").accept(MediaType.APPLICATION_JSON)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("invalid_sort"));
+    }
+
+    @Test
+    @DisplayName("API-17: a value the database cannot hold is a 400; a real conflict stays a 409")
+    void dataExceptionsAreBadRequests() throws Exception {
+        mvc.perform(get("/overflow")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("invalid_value"));
+        mvc.perform(get("/duplicate")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("constraint_violation"));
     }
 
     @Test

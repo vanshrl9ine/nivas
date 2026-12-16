@@ -27,6 +27,8 @@ import com.nivas.catalog.dto.PropertyDtos.PropertyDetailResponse;
 import com.nivas.catalog.dto.PropertyDtos.UpsertPropertyRequest;
 import com.nivas.catalog.snapshot.ListingQuality;
 import com.nivas.catalog.snapshot.ListingSnapshots;
+import com.nivas.common.exception.ApiException;
+import com.nivas.common.exception.ValidationException;
 import com.nivas.common.PageResponse;
 import com.nivas.common.exception.BadRequestException;
 import com.nivas.common.exception.ConflictException;
@@ -134,6 +136,7 @@ public class PropertyService {
 
     @Transactional
     public PropertyDetailResponse create(UpsertPropertyRequest request, AppUserPrincipal principal) {
+        requireConsistentAreas(request);
         Property property = new Property(principal.getId(), request.title().trim(), request.listingType(),
                 request.propertyType(), request.price(), request.city().trim(), request.state().trim());
         apply(property, request);
@@ -150,6 +153,7 @@ public class PropertyService {
     @CacheEvict(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#propertyId")
     public PropertyDetailResponse update(UUID propertyId, UpsertPropertyRequest request,
             AppUserPrincipal principal) {
+        requireConsistentAreas(request);
         Property property = load(propertyId);
         requireCanManage(property, principal);
         apply(property, request);
@@ -337,6 +341,16 @@ public class PropertyService {
 
     private PropertyDetailResponse detail(Property property) {
         return PropertyDetailResponse.from(property, sellers.findById(property.getOwnerId()).orElse(null));
+    }
+
+    /** Built-up area includes the carpet area, so it cannot be smaller. */
+    static void requireConsistentAreas(UpsertPropertyRequest request) {
+        if (request.carpetAreaSqft() != null && request.builtUpAreaSqft() != null
+                && request.builtUpAreaSqft() < request.carpetAreaSqft()) {
+            throw new ValidationException("Built-up area cannot be smaller than the carpet area",
+                    List.of(new ApiException.FieldError("builtUpAreaSqft",
+                            "must be at least the carpet area (" + request.carpetAreaSqft() + " sq ft)")));
+        }
     }
 
     private void apply(Property property, UpsertPropertyRequest request) {
