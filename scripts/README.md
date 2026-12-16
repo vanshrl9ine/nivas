@@ -40,3 +40,19 @@ python3 scripts/smoke-api.py --list                           # checks and the t
 - Signed-in reads use the demo accounts on localhost, else `NIVAS_CONTRACT_{SEEKER,OWNER}_EMAIL` / `_PASSWORD`.
 - Budgets: a run makes about 6 searches (the shared limit is 60 a minute per IP), no OTP and no anonymous
   enquiry. `--edge-key` (or `NIVAS_INTERNAL_API_KEY`) adds the edge-key half of the click-intake check.
+
+## Contract ITs (`*ContractIT.java`, QA1-E)
+
+Launch-contract integration tests live next to each service's own ITs
+(`services/<svc>/src/test/java/com/nivas/contract/*ContractIT.java`, gateway in `com.nivas.gateway.contract`) and
+run with every `./mvnw verify`. Tests that wait on an unmerged ticket are listed in
+`contract/it-pending.properties` (`Class.method = ticket`, or `Class.* = ticket`): a listed test that fails is
+reported as skipped with `PENDING … waiting on <ticket>: <first failure line>`; one that passes prints `FIXED … delete
+its line`. `-Dnivas.pending.strict=true` (or `NIVAS_PENDING_STRICT=true`) fails both, for release candidates
+(DEC-33). Delete a line in the change that lands the feature; never add one to hide a regression.
+`python3 -m unittest discover -s scripts/contract/tests` checks that every line names a real test and a ticket.
+
+```sh
+./mvnw -q -pl services/search-service -am verify -Dit.test=SearchContractIT   # one IT
+grep -h 'PENDING\|FIXED' services/*/target/failsafe-reports/TEST-*ContractIT.xml   # what is waiting
+```
