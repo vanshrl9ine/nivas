@@ -155,6 +155,42 @@ class SavedSearchAlertJobTest {
         assertThat(saved.getLastAlertedAt()).isNull();
     }
 
+    @Test
+    @DisplayName("review B3-W2-4: a search another instance is alerting is skipped, untouched")
+    void aSearchLeasedElsewhereIsSkipped() {
+        AlertLease lease = mock(AlertLease.class);
+        job.setLease(lease);
+        when(lease.take(saved.getId(), null)).thenReturn(false);
+
+        assertThat(job.dispatch(saved)).isEqualTo(SavedSearchAlertJob.Outcome.BUSY);
+
+        verifyNoInteractions(search, quota, notifier);
+        verify(repository, never()).save(any());
+        verify(lease, never()).release(any());
+        assertThat(saved.getLastAlertedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("review B3-W2-4: the lease is released after the search, also when it fails")
+    void theLeaseIsReleasedAfterwards() {
+        AlertLease lease = mock(AlertLease.class);
+        job.setLease(lease);
+        when(lease.take(saved.getId(), null)).thenReturn(true);
+        UUID listing = UUID.randomUUID();
+        when(search.trySearch(any())).thenReturn(Optional.of(response(listing)));
+        when(quota.claim(any(), any())).thenReturn(List.of(listing));
+        when(quota.tryConsumeDaily(saved.getUserId())).thenReturn(true);
+
+        assertThat(job.dispatch(saved)).isEqualTo(SavedSearchAlertJob.Outcome.SENT);
+        verify(lease).release(saved.getId());
+
+        when(lease.take(saved.getId(), NOW)).thenReturn(true);
+        when(search.trySearch(any())).thenThrow(new IllegalStateException("boom"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> job.dispatch(saved))
+                .isInstanceOf(IllegalStateException.class);
+        verify(lease, org.mockito.Mockito.times(2)).release(saved.getId());
+    }
+
     private static SearchResponse response(UUID... ids) {
         List<PropertySummary> content = java.util.Arrays.stream(ids)
                 .map(id -> new PropertySummary(id.toString(), "A flat", "RENT", "APARTMENT", BigDecimal.TEN, null,

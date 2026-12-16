@@ -112,6 +112,9 @@ class AlertEmailIT {
     @Autowired
     private SignedTokens tokens;
 
+    @Autowired
+    private AlertLease lease;
+
     @Test
     void aMatchingListingGoingLiveRequestsOneInstantEmailAndInAppAlert() throws Exception {
         UUID user = UUID.randomUUID();
@@ -435,7 +438,40 @@ class AlertEmailIT {
         }
     }
 
+    /**
+     * Review B3-W2-4: while another instance holds a search, this instance's digest run skips it and moves nothing;
+     * once released, the next run sends. An instance whose copy of the watermark is stale gets no lease.
+     */
+    @Test
+    void aSearchAnotherInstanceIsAlertingIsLeftToIt() throws Exception {
+        UUID user = UUID.randomUUID();
+        String city = city();
+        UUID searchId = UUID.fromString(save(user, "Homes in " + city, "DAILY", null,
+                "{\"city\":\"%s\"}".formatted(city)));
+        UUID home = UUID.randomUUID();
+        golive(home, city, "NVLSE001", 30000);
+        searchFinds(city, home);
+
+        assertThat(lease.take(searchId, null)).as("the other instance").isTrue();
+        assertThat(lease.take(searchId, null)).as("one holder at a time").isFalse();
+        runAlerts("DAILY");
+        assertThat(alertsFor(user)).isEmpty();
+        assertThat(alerted(searchId)).isFalse();
+
+        lease.release(searchId);
+        runAlerts("DAILY");
+        assertThat(awaitAlerts(user, 2)).allSatisfy(
+                a -> assertThat(a.get("params").get("homes.0.ref").asString()).isEqualTo("NVLSE001"));
+        assertThat(alerted(searchId)).isTrue();
+        assertThat(lease.take(searchId, null)).as("a stale watermark").isFalse();
+    }
+
     // ---- helpers -----------------------------------------------------------------------------
+
+    private boolean alerted(UUID searchId) {
+        return jdbc.sql("SELECT last_alerted_at IS NOT NULL FROM saved_searches WHERE id = :id")
+                .param("id", searchId).query(Boolean.class).single();
+    }
 
     /** Makes the promoted stub offer {@code listing} for {@code city}; returns its placement id. */
     private static UUID promote(String city, UUID listing) {
