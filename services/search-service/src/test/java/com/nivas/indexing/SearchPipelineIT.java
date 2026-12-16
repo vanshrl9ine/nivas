@@ -482,6 +482,42 @@ class SearchPipelineIT {
         assertThat(equal.getStatusCode().value()).isEqualTo(200);
     }
 
+    /**
+     * BE2-03, §3.4 as the web reads it (fe1): buckets are leaves only, so a
+     * city's count is the sum of its buckets and a locality's the sum of its
+     * own; {@code localitySlug: null} is only listings with no locality, never a
+     * roll-up of the city.
+     */
+    @Test
+    void sitemapBucketsHaveNoRollUpsAndNullLocalityMeansNoLocality() {
+        UUID seed = UUID.randomUUID();
+        String citySlug = "leafville" + Math.abs(seed.getLeastSignificantBits() % 100000);
+        String city = "Leafville" + citySlug.substring("leafville".length());
+        String koramangala = citySlug + "-koramangala";
+        String indiranagar = citySlug + "-indiranagar";
+        // Three listings alike in every bucket key except the locality.
+        publish(withRoundTwo(snapshot(UUID.randomUUID(), 1, PropertyStatus.ACTIVE, city), "l0000001", citySlug,
+                koramangala, "koramangala", SellerType.OWNER, AddressVisibility.PUBLIC));
+        publish(withRoundTwo(snapshot(UUID.randomUUID(), 1, PropertyStatus.ACTIVE, city), "l0000002", citySlug,
+                koramangala, "koramangala", SellerType.OWNER, AddressVisibility.PUBLIC));
+        publish(withRoundTwo(snapshot(UUID.randomUUID(), 1, PropertyStatus.ACTIVE, city), "l0000003", citySlug,
+                indiranagar, "indiranagar", SellerType.OWNER, AddressVisibility.PUBLIC));
+        publish(withRoundTwo(snapshot(UUID.randomUUID(), 1, PropertyStatus.ACTIVE, city), "l0000004", citySlug,
+                null, null, SellerType.OWNER, AddressVisibility.PUBLIC));
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(citySlug)).hasSize(4));
+
+        List<tools.jackson.databind.JsonNode> mine = bucketsFor(citySlug);
+        assertThat(mine).hasSize(3);
+        assertThat(mine.stream().mapToLong(b -> b.get("count").asLong()).sum()).isEqualTo(4);
+        java.util.Map<String, Long> byLocality = new java.util.HashMap<>();
+        for (tools.jackson.databind.JsonNode bucket : mine) {
+            String locality = bucket.get("localitySlug").isNull() ? "(none)" : bucket.get("localitySlug").asString();
+            assertThat(byLocality.put(locality, bucket.get("count").asLong())).as(locality).isNull();
+        }
+        assertThat(byLocality).containsExactlyInAnyOrderEntriesOf(
+                java.util.Map.of(koramangala, 2L, indiranagar, 1L, "(none)", 1L));
+    }
+
     /** BE2-03: every ACTIVE listing is in exactly one bucket, and paging visits each bucket once. */
     @Test
     void sitemapBucketsCoverEveryActiveListingOnce() {
