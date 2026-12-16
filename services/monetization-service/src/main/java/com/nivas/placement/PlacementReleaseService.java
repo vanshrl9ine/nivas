@@ -130,9 +130,6 @@ public class PlacementReleaseService {
         }
     }
 
-    /** Recorded when an admin gives no reason (the §3.14 call has no body yet). */
-    public static final String NO_REASON_GIVEN = "no reason given";
-
     /**
      * An admin's cancel of one placement. Cancelling one that no longer holds a
      * slot changes nothing, so a teardown can be repeated safely. A cancel that
@@ -141,7 +138,7 @@ public class PlacementReleaseService {
      * (review B2-W2-6).
      *
      * @param adminId the admin doing it, from their token
-     * @param reason  why; {@link #NO_REASON_GIVEN} when not given
+     * @param reason  why, required (DEC-92 f); written to the audit as given, trimmed
      */
     @Transactional
     public void adminCancel(UUID placementId, UUID adminId, String reason) {
@@ -156,7 +153,10 @@ public class PlacementReleaseService {
             return;
         }
         UUID creditNoteId = released.get().map(CreditNote::id).orElse(null);
-        String why = reason == null || reason.isBlank() ? NO_REASON_GIVEN : reason.strip();
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("An admin cancel needs a reason");
+        }
+        String why = reason.strip();
         jdbc.sql("""
                 INSERT INTO admin_audit (actor_id, action, placement_id, order_id, credit_note_id, reason)
                 VALUES (:actor, 'PLACEMENT_CANCELLED', :placement, :order, :creditNote, :reason)

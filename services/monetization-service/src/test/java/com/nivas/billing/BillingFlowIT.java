@@ -305,6 +305,18 @@ class BillingFlowIT {
     }
 
     /** BE2-04 (UAT-238): an admin cancel releases one placement; only an admin may. */
+    /** §A5.0: readiness says whether payments are on, and nothing about the gateway. */
+    @Test
+    void readinessShowsPaymentsWithoutTheGateway() {
+        var response = http.get().uri("/actuator/health/readiness").retrieve().toEntity(JsonNode.class);
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        JsonNode payments = response.getBody().path("components").path("payments");
+        // The test profile turns paid plans on with the mock gateway.
+        assertThat(payments.path("details").path("payments").asString()).isEqualTo("enabled");
+        assertThat(response.getBody().toString()).doesNotContain("mock").doesNotContain("secret")
+                .doesNotContain("webhook");
+    }
+
     @Test
     void anAdminCancelGivesTheSlotBack() {
         UUID seller = UUID.randomUUID();
@@ -328,6 +340,13 @@ class BillingFlowIT {
         UUID admin = UUID.randomUUID();
         assertThat(post(cancel, admin, Role.ADMIN, Map.of("reason", "x".repeat(501))).getStatusCode().value())
                 .isEqualTo(400);
+        // The reason is required (DEC-92 f): no body, an empty body or a blank reason is refused.
+        assertThat(http.post().uri(cancel)
+                .header(HttpHeaders.AUTHORIZATION, TestTokens.bearer(TestTokens.user(admin, Role.ADMIN)))
+                .retrieve().toEntity(JsonNode.class).getStatusCode().value()).isEqualTo(400);
+        assertThat(post(cancel, admin, Role.ADMIN, Map.of()).getStatusCode().value()).isEqualTo(400);
+        assertThat(post(cancel, admin, Role.ADMIN, Map.of("reason", "   ")).getStatusCode().value()).isEqualTo(400);
+        assertThat(freeFeatured(scope)).isEqualTo(freeBefore - 1);
         assertThat(post(cancel, admin, Role.ADMIN, Map.of("reason", "Seller asked to stop the boost"))
                 .getStatusCode().value()).isEqualTo(204);
         assertThat(freeFeatured(scope)).isEqualTo(freeBefore);
@@ -350,12 +369,13 @@ class BillingFlowIT {
                 .doesNotContain(listing.toString());
 
         // Again: nothing more happens, and nothing more is audited. Unknown: 404.
-        assertThat(post(cancel, admin, Role.ADMIN, Map.of()).getStatusCode().value()).isEqualTo(204);
+        assertThat(post(cancel, admin, Role.ADMIN, Map.of("reason", "teardown again")).getStatusCode().value())
+                .isEqualTo(204);
         assertThat(get(orderPath, seller).getBody().path("creditNotes")).hasSize(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM admin_audit WHERE placement_id = ?", Long.class,
                 UUID.fromString(placementId))).isEqualTo(1);
-        assertThat(post("/api/v1/admin/placements/" + UUID.randomUUID() + "/cancel", admin, Role.ADMIN, Map.of())
-                .getStatusCode().value()).isEqualTo(404);
+        assertThat(post("/api/v1/admin/placements/" + UUID.randomUUID() + "/cancel", admin, Role.ADMIN,
+                Map.of("reason", "no such placement")).getStatusCode().value()).isEqualTo(404);
     }
 
     // -- review holds pause placements (DEC-96, amends DEC-55) --------------
