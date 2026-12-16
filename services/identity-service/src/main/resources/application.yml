@@ -91,6 +91,8 @@ nivas:
     monetization-service: ${NIVAS_CLIENT_MONETIZATION:{noop}dev-monetization-secret}
     analytics-service: ${NIVAS_CLIENT_ANALYTICS:{noop}dev-analytics-secret}
     notification-service: ${NIVAS_CLIENT_NOTIFICATION:{noop}dev-notification-secret}
+    # Calls notification-service to send codes by SMS (BE3-07).
+    otp-service: ${NIVAS_CLIENT_OTP:{noop}dev-otp-secret}
   # identity-service calls otp-service; it mints its own service token, so it
   # needs a client id (which enables the client beans) but no secret.
   client:

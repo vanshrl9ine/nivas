@@ -49,49 +49,63 @@ public class TemplateRegistry {
 
     private static final String OTP_WARNING = " Do not share it with anyone; Nivas will never ask for it.";
 
-    static final Map<String, Template> TEMPLATES = Map.of(
-            "otp.login", new Template(
+    static final Map<String, Template> TEMPLATES = Map.ofEntries(
+            Map.entry("otp.sign_in", new Template(
                     "Your Nivas sign-in code",
                     "{{code}} is your Nivas sign-in code. It expires in {{expiresInMinutes}} minutes."
-                            + OTP_WARNING),
-            "otp.verify_phone", new Template(
+                            + OTP_WARNING)),
+            Map.entry("auth.password_reset_email", new Template(
+                    "Reset your Nivas password",
+                    "Someone asked to reset the password of your Nivas account. If it was you, open this link "
+                            + "within {{expiresInMinutes}} minutes to choose a new password: {{url}} "
+                            + "If it was not you, ignore this email; your password stays as it is.")),
+            Map.entry("auth.password_reset_sms", new Template(
+                    "Your Nivas password reset code",
+                    "{{code}} is your Nivas password reset code. It expires in {{expiresInMinutes}} minutes. "
+                            + "If you did not ask for it, ignore this message.")),
+            // Older id for otp.sign_in, still sent by producers built before it was renamed.
+            Map.entry("otp.login", new Template(
+                    "Your Nivas sign-in code",
+                    "{{code}} is your Nivas sign-in code. It expires in {{expiresInMinutes}} minutes."
+                            + OTP_WARNING)),
+            Map.entry("otp.verify_phone", new Template(
                     "Confirm your phone number",
                     "{{code}} is your code to confirm this number on Nivas. It expires in {{expiresInMinutes}} minutes."
-                            + OTP_WARNING),
-            "otp.lead_contact", new Template(
+                            + OTP_WARNING)),
+            Map.entry("otp.lead_contact", new Template(
                     "Confirm your number to contact the seller",
                     "{{code}} is your Nivas code to contact the seller. It expires in {{expiresInMinutes}} minutes."
-                            + OTP_WARNING),
-            "lead.new", new Template(
+                            + OTP_WARNING)),
+            Map.entry("lead.new", new Template(
                     "New enquiry for {{listingTitle}}",
                     "Someone is interested in your listing \"{{listingTitle}}\" in {{city}}. "
                             + "Sellers who reply within an hour are far more likely to close. "
-                            + "Open your leads to respond."),
-            "lead.follow-up", new Template(
+                            + "Open your leads to respond.")),
+            Map.entry("lead.follow-up", new Template(
                     "Follow up: {{listingTitle}}",
-                    "Reminder to follow up on the enquiry for \"{{listingTitle}}\". {{note}}"),
-            "saved-search.alert", new Template(
+                    "Reminder to follow up on the enquiry for \"{{listingTitle}}\". {{note}}")),
+            Map.entry("saved-search.alert", new Template(
                     "{{matchCount}} new {{matchCount|home|homes}} for \"{{savedSearchName}}\"",
                     "{{matchCount}} new {{matchCount|listing matches|listings match}} your saved search "
                             + "\"{{savedSearchName}}\". "
-                            + "Have a look before someone else does."),
-            "billing.receipt", new Template(
+                            + "Have a look before someone else does.")),
+            Map.entry("billing.receipt", new Template(
                     "Receipt: {{packageName}}",
                     "Thank you for your payment of {{currency}} {{amount}} for {{packageName}}. "
-                            + "Order reference: {{orderId}}. Keep this message for your records."),
-            "billing.refund", new Template(
+                            + "Order reference: {{orderId}}. Keep this message for your records.")),
+            Map.entry("billing.refund", new Template(
                     "Refund: {{packageName}}",
                     "We could not deliver {{packageName}}: {{reason}}. "
                             + "Your payment of {{currency}} {{amount}} is being refunded in full and should "
-                            + "reach you within 5–7 working days. Order reference: {{orderId}}."),
-            "listing.expiring", new Template(
+                            + "reach you within 5–7 working days. Order reference: {{orderId}}.")),
+            Map.entry("listing.expiring", new Template(
                     "\"{{listingTitle}}\" expires on {{expiresOn}}",
                     "Your listing \"{{listingTitle}}\" in {{city}} stops being shown in search on {{expiresOn}}. "
-                            + "If it is still available, Refresh it to keep it live."),
-            "listing.expired", new Template(
+                            + "If it is still available, Refresh it to keep it live.")),
+            Map.entry("listing.expired", new Template(
                     "\"{{listingTitle}}\" has expired",
                     "Your listing \"{{listingTitle}}\" in {{city}} is no longer shown in search. "
-                            + "If it is still available, Repost it in one step, with its details and photos intact."));
+                            + "If it is still available, Repost it in one step, with its details and photos intact.")));
 
     public boolean knows(String templateId) {
         return templateId != null && TEMPLATES.containsKey(templateId);
@@ -145,6 +159,6 @@ public class TemplateRegistry {
 
     /** Templates whose parameters are secrets and must not outlive the delivery. */
     public static boolean isSensitive(String templateId) {
-        return templateId != null && templateId.startsWith("otp.");
+        return templateId != null && (templateId.startsWith("otp.") || templateId.startsWith("auth.password_reset"));
     }
 }

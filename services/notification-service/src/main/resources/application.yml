@@ -14,6 +14,15 @@ spring:
       connection-timeout: 10000
   flyway:
     locations: classpath:db/messaging,classpath:db/migration
+  data:
+    redis:
+      host: ${NIVAS_REDIS_HOST:localhost}
+      port: ${NIVAS_REDIS_PORT:6379}
+      timeout: 2s
+      lettuce:
+        pool:
+          enabled: true
+          max-wait: 2s
   kafka:
     bootstrap-servers: ${NIVAS_KAFKA_SERVERS:localhost:29092}
     producer:
@@ -43,6 +52,11 @@ management:
     health:
       probes:
         enabled: true
+      group:
+        readiness:
+          # "sms: enabled|disabled" only; never a host, key or number.
+          include: readinessState,sms
+          show-details: always
   metrics:
     tags:
       application: ${spring.application.name}
@@ -68,6 +82,26 @@ nivas:
     retry-max-backoff: 30m
     retry-interval: PT15S
     retry-batch-size: 50
+  # SMS (BE3-07, tech-design §A5.2). Off by default: the logging provider
+  # writes messages to the log. It counts as "enabled" only when NIVAS_ENV is
+  # local, ci, test or unset; elsewhere phone codes answer 503 sms_unavailable.
+  sms:
+    environment: ${NIVAS_ENV:}
+    provider: ${NIVAS_SMS_PROVIDER:logging}
+    base-url: ${NIVAS_SMS_BASE_URL:https://api.exotel.com}
+    account-sid: ${NIVAS_SMS_ACCOUNT_SID:}
+    api-key: ${NIVAS_SMS_API_KEY:}
+    api-token: ${NIVAS_SMS_API_TOKEN:}
+    sender-id: ${NIVAS_SMS_SENDER_ID:}
+    dlt-entity-id: ${NIVAS_SMS_DLT_ENTITY_ID:}
+    # template=dltTemplateId,... e.g. otp.sign_in=1107...,otp.verify_phone=1107...
+    dlt-template-ids: ${NIVAS_SMS_DLT_TEMPLATE_IDS:}
+    daily-cap: ${NIVAS_SMS_DAILY_CAP:2000}
+    per-destination-hourly: 5
+    per-destination-daily: 10
+    # Public base of the API, for the delivery-status callback URL. Empty: no
+    # callback is requested.
+    callback-base-url: ${NIVAS_PUBLIC_API_URL:}
 
 springdoc:
   swagger-ui:
