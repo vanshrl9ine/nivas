@@ -413,6 +413,49 @@ class ListingFlowIT {
         assertThat(latestSnapshot(untouched).toString()).doesNotContain("9876543210").doesNotContain("me@x.in");
     }
 
+    /** BE1-10 (UAT-044): a seller's list pages in a total order and refuses what it cannot serve. */
+    @Test
+    void myListingsPageInAStableOrder() {
+        List<UUID> ids = new java.util.ArrayList<>();
+        for (int i = 0; i < 25; i++) {
+            ids.add(create());
+        }
+        // Saved in the same instant: only the id can tell them apart.
+        jdbc.update("UPDATE properties SET updated_at = TIMESTAMPTZ '2026-12-01 10:00:00+00' WHERE owner_id = ?",
+                owner);
+
+        List<String> seen = new java.util.ArrayList<>();
+        for (int page = 0; page < 4; page++) {
+            var response = http.get().uri("/api/v1/properties/mine?size=7&page={page}", page)
+                    .header("Authorization", ownerToken).retrieve().toEntity(JsonNode.class);
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(response.getHeaders().getCacheControl()).isEqualTo("private, no-store");
+            response.getBody().get("content").valueStream().forEach(item -> seen.add(item.get("id").asString()));
+        }
+        assertThat(seen).hasSize(25).doesNotHaveDuplicates()
+                .containsExactlyInAnyOrderElementsOf(ids.stream().map(UUID::toString).toList());
+        // Equal updatedAt, so the default order falls to id descending.
+        assertThat(seen).containsExactlyElementsOf(jdbc.queryForList(
+                "SELECT id::text FROM properties WHERE owner_id = ? ORDER BY updated_at DESC, id DESC", String.class,
+                owner));
+
+        JsonNode ascending = http.get().uri("/api/v1/properties/mine?size=100&sort=updatedAt,desc&sort=id,asc")
+                .header("Authorization", ownerToken).retrieve().body(JsonNode.class);
+        List<String> ascendingIds = ascending.get("content").valueStream().map(n -> n.get("id").asString()).toList();
+        assertThat(ascendingIds).containsExactlyElementsOf(seen.reversed());
+
+        for (String query : List.of("size=1000", "size=101", "sort=ownerId", "sort=price&sort=title,desc")) {
+            var refused = http.get().uri("/api/v1/properties/mine?" + query).header("Authorization", ownerToken)
+                    .retrieve().toEntity(JsonNode.class);
+            assertThat(refused.getStatusCode()).as(query).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(refused.getBody().get("code").asString()).as(query).isEqualTo("invalid_parameter");
+        }
+        for (String sort : List.of("price,asc", "publishedAt,desc", "status", "id,asc")) {
+            assertThat(http.get().uri("/api/v1/properties/mine?sort=" + sort).header("Authorization", ownerToken)
+                    .retrieve().toBodilessEntity().getStatusCode()).as(sort).isEqualTo(HttpStatus.OK);
+        }
+    }
+
     /** API-2: concurrent publishes must not take a seller past their plan's limit. */
     @Test
     void concurrentPublishesRespectTheQuota() throws Exception {
