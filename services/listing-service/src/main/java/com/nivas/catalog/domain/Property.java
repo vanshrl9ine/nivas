@@ -446,6 +446,10 @@ public class Property extends AuditableEntity {
      * Swaps the whole photo set. Positions are reassigned densely from zero so the
      * {@code uq_property_images_position} constraint can never be violated by a
      * caller sending sparse or duplicated positions.
+     *
+     * <p>The new rows are inserted before the old ones are deleted (Hibernate
+     * flushes inserts first), so for a moment two rows share a position. The
+     * constraint is deferred to commit for exactly that reason (V4).
      */
     public void replaceImages(List<PropertyImage> replacement) {
         this.images.clear();

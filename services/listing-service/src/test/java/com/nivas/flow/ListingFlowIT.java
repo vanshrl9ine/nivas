@@ -171,18 +171,48 @@ class ListingFlowIT {
                 .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
+    /** API-1: replacing photos on a listing that already has some used to fail with 409. */
+    @Test
+    void photosCanBeReplacedRepeatedly() {
+        UUID id = create();
+        for (List<String> urls : List.of(
+                List.of("https://cdn.test/1.jpg", "https://cdn.test/2.jpg"),
+                List.of("https://cdn.test/1.jpg", "https://cdn.test/2.jpg"),
+                List.of("https://cdn.test/3.jpg", "https://cdn.test/1.jpg", "https://cdn.test/2.jpg"),
+                List.of("https://cdn.test/2.jpg"))) {
+            var updated = http.put().uri("/api/v1/properties/{id}", id).header("Authorization", ownerToken)
+                    .body(listingBody(urls)).retrieve().toEntity(JsonNode.class);
+            assertThat(updated.getStatusCode()).as("PUT %s: %s", urls, updated.getBody()).isEqualTo(HttpStatus.OK);
+            assertThat(updated.getBody().get("images").valueStream().map(n -> n.get("url").asString()))
+                    .containsExactlyElementsOf(urls);
+        }
+        JsonNode persisted = http.get().uri("/api/v1/properties/{id}/manage", id).header("Authorization", ownerToken)
+                .retrieve().body(JsonNode.class);
+        assertThat(persisted.get("images").valueStream().map(n -> n.get("url").asString()))
+                .containsExactly("https://cdn.test/2.jpg");
+    }
+
     private UUID create() {
-        Map<String, Object> body = Map.ofEntries(
+        JsonNode created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"))).retrieve().body(JsonNode.class);
+        return UUID.fromString(created.get("id").asString());
+    }
+
+    private static Map<String, Object> listingBody(List<String> imageUrls) {
+        return listingBody(imageUrls, Map.of());
+    }
+
+    private static Map<String, Object> listingBody(List<String> imageUrls, Map<String, Object> overrides) {
+        Map<String, Object> body = new java.util.HashMap<>(Map.ofEntries(
                 Map.entry("title", "Bright 2 BHK near the metro"),
                 Map.entry("description", "Sunny flat, quiet street, five minutes from the station."),
                 Map.entry("listingType", "RENT"), Map.entry("propertyType", "APARTMENT"),
                 Map.entry("price", 40000), Map.entry("bedrooms", 2), Map.entry("bathrooms", 2),
                 Map.entry("carpetAreaSqft", 900), Map.entry("city", "Bengaluru"), Map.entry("state", "Karnataka"),
                 Map.entry("latitude", 12.97), Map.entry("longitude", 77.59),
-                Map.entry("images", List.of(Map.of("url", "https://cdn.test/1.jpg"))));
-        JsonNode created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken).body(body)
-                .retrieve().body(JsonNode.class);
-        return UUID.fromString(created.get("id").asString());
+                Map.entry("images", imageUrls.stream().map(url -> Map.of("url", url)).toList())));
+        body.putAll(overrides);
+        return body;
     }
 
     private org.springframework.http.ResponseEntity<String> goLive(UUID id) {
