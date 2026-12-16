@@ -475,6 +475,37 @@ class LeadFlowIT {
                 .isZero();
     }
 
+    /**
+     * Review B1-W2-3: a deactivated seller's listing may still be live in the replica until listing-service takes it
+     * down; it takes no enquiries (404, like a listing that is gone), and no lead is written.
+     */
+    @Test
+    void aDeactivatedSellersListingTakesNoEnquiries() throws Exception {
+        UUID sellerId = UUID.randomUUID();
+        UUID listingId = UUID.randomUUID();
+        publishUser(new UserChanged(sellerId, "gone@example.test", "Gone Seller", "+919876500023", true, Role.OWNER,
+                true, true, null, null, null), 1);
+        publish(snapshot(listingId, sellerId, 1, PropertyStatus.ACTIVE, "2BHK in Aundh"));
+        awaitReplicated(listingId, sellerId);
+        String enquiry = """
+                {"name":"Ravi","email":"ravi.b1w23@example.test","phone":"+919812300023","message":"Available?"}""";
+        mvc.perform(post("/api/v1/properties/{id}/leads", listingId)
+                        .contentType(MediaType.APPLICATION_JSON).content(enquiry))
+                .andExpect(status().isCreated());
+
+        // Deactivated: identity publishes the account scrubbed and disabled.
+        publishUser(new UserChanged(sellerId, null, null, null, false, Role.OWNER, false, false, null, null, null),
+                2);
+        await().atMost(Duration.ofSeconds(60)).until(() -> !jdbc.queryForObject(
+                "SELECT enabled FROM user_contacts WHERE user_id = ?", Boolean.class, sellerId));
+        mvc.perform(post("/api/v1/properties/{id}/leads", listingId)
+                        .contentType(MediaType.APPLICATION_JSON).content(enquiry.replace("23\"", "24\"")
+                                .replace("b1w23", "b1w24")))
+                .andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE listing_id = ?", Long.class, listingId))
+                .isEqualTo(1L);
+    }
+
     /** BE3-05: lead counts for the owner's listings; a repeat enquiry is kept; budget only for new leads. */
     @Test
     void countsMatchTheInboxAndARepeatEnquiryIsKeptWithoutUsingBudget() throws Exception {

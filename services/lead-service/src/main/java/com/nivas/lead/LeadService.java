@@ -147,6 +147,13 @@ public class LeadService {
             // It would only inflate the seller's own lead numbers.
             throw new BadRequestException("You cannot send an enquiry about your own listing");
         }
+        // Review B1-W2-3: a deactivated or deleted seller's listings can stay live until
+        // listing-service takes them down; they take no enquiries, and answer like a
+        // listing that is gone (as a contact reveal does). A seller missing from the
+        // replica is not refused: an enquiry shows the buyer nothing of the seller.
+        if (users != null && users.find(listing.getOwnerId()).filter(seller -> !seller.enabled()).isPresent()) {
+            throw NotFoundException.of("Listing", listingId);
+        }
 
         LeadVerification.Result verified = verify.get();
         try {
