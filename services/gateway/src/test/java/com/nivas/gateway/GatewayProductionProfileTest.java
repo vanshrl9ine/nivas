@@ -30,7 +30,9 @@ import com.sun.net.httpserver.HttpServer;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = { "spring.data.redis.port=1", "spring.data.redis.timeout=100ms", "NIVAS_ENV=production",
-                "NIVAS_LB_CIDR_REGEX=127[.]0[.]0[.]1|0:0:0:0:0:0:0:1" })
+                "NIVAS_LB_CIDR_REGEX=127[.]0[.]0[.]1|0:0:0:0:0:0:0:1",
+                // The production guard refuses localhost origins.
+                "NIVAS_ALLOWED_ORIGINS=https://www.nivas.example" })
 class GatewayProductionProfileTest {
 
     private static final HttpServer STUB = stub();

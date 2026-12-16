@@ -105,6 +105,56 @@ pre-existing `dev-<service>-secret` client secrets that match identity's
 not set locally: outside production each service uses the built-in
 `dev-only` secret of each purpose, which the contract kit also signs with.
 
+## Production configuration
+
+Every service refuses to start with a configuration unfit for production.
+`ProductionConfigGuard` (nivas-commons, an `EnvironmentPostProcessor`
+registered in `META-INF/spring.factories`) runs after each service's own
+configuration is loaded; the gateway has its own `GatewayProductionGuard`
+because it does not depend on nivas-commons. Messages name the property or
+variable, never its value.
+
+| With `NIVAS_ENV=production` the guard refuses | Fix |
+| --- | --- |
+| Any effective value containing `dev-only`, `change-me` or `{noop}dev-`, or a `…secret` property starting `dev-` (reported by the variable whose default it is, e.g. "NIVAS_WEBHOOK_SECRET still has a development default") | Set the variable from the secret store |
+| Empty `nivas.identity.signing-key` | `NIVAS_SIGNING_KEY` (PKCS#8 PEM), shared by every identity instance |
+| `…log-otp-codes=true` | Unset `NIVAS_LOG_OTP_CODES` |
+| `localhost`/`127.0.0.1` in allowed origins | `NIVAS_ALLOWED_ORIGINS` = the production web origins |
+| Payment gateway `mock` or unset; a `rzp_test_` key id | `NIVAS_PAYMENT_GATEWAY=razorpay`, live `NIVAS_RAZORPAY_*` |
+| Paid plans on with an empty GST variable | `NIVAS_GSTIN`, `NIVAS_GST_STATE_CODE`, `NIVAS_LEGAL_NAME`, `NIVAS_REGISTERED_ADDRESS` |
+| SMTP with `NIVAS_SMTP_STARTTLS=false` on a port other than 465 | STARTTLS on, or implicit TLS on 465 |
+| `NIVAS_MEDIA_UPLOADS_ENABLED=true` with a non-https `NIVAS_MEDIA_BASE_URL` | The CDN's https URL |
+| notification-service without `NIVAS_POSTAL_ADDRESS` | The registered postal address (every email carries it) |
+| Gateway: a development `NIVAS_EDGE_TRUSTED_KEY`; localhost origins; `NIVAS_LB_CIDR_REGEX` unset | Real values |
+
+In **every** environment except `local`, `test` and `ci` (and unset), paid plans
+on the mock gateway are refused. In production it warns for DEBUG/TRACE
+logging, trace sampling above 0.2, SMS on the logging provider (phone OTP then
+answers 503 `sms_unavailable`) and `NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL=false`.
+
+Token secrets are enforced by `SignedTokens` itself: in production there is no
+development fallback, a purpose whose secret is unset is left out (its
+endpoints fail closed), a `dev-only`/`change-me` value refuses start-up, and
+`nivas.tokens.required-purposes` (per service) refuses start-up when a needed
+secret is missing.
+
+Production variables (all services take `NIVAS_ENV=production`; secrets come
+from the secret store, never from files in this repository):
+
+| Service | Variables |
+| --- | --- |
+| gateway | `NIVAS_ALLOWED_ORIGINS`, `NIVAS_EDGE_TRUSTED_KEY` (= web `NIVAS_INTERNAL_API_KEY`), `NIVAS_EDGE_TRUSTED_PERMITS`, `NIVAS_EDGE_PERMITS`, `NIVAS_LB_CIDR_REGEX`, `NIVAS_MANAGEMENT_PORT`, service URLs `NIVAS_<SERVICE>_URL` |
+| identity | `NIVAS_SIGNING_KEY`, `NIVAS_SIGNING_KEY_ID`, `NIVAS_CLIENT_<SERVICE>` (`{bcrypt}` hashes), `NIVAS_ADMIN_EMAILS` (optional) |
+| every service calling another | `NIVAS_CLIENT_SECRET`, `NIVAS_TOKEN_URI`, `NIVAS_JWKS_URI` |
+| otp | `NIVAS_OTP_PEPPER` |
+| listing | `NIVAS_MEDIA_UPLOADS_ENABLED`, `NIVAS_MEDIA_S3_ENDPOINT/REGION/PATH_STYLE/ACCESS_KEY/SECRET_KEY`, `NIVAS_MEDIA_BUCKET_UPLOADS`, `NIVAS_MEDIA_BUCKET_PUBLIC`, `NIVAS_MEDIA_BASE_URL`, `NIVAS_MEDIA_ORPHAN_TTL`, `NIVAS_IMAGE_URL_HOSTS`, `NIVAS_RERA_REQUIRED_STATES`, `NIVAS_REPORT_ACK_SLA`, `NIVAS_GA_MP_ENABLED`, `NIVAS_GA_MEASUREMENT_ID`, `NIVAS_GA_API_SECRET`, `NIVAS_GA_MP_BASE_URL` |
+| search | `NIVAS_PROMOTION_TOKEN_SECRET` (+ `_PREVIOUS`), `NIVAS_TRENDING_MIN_VIEWS`, `NIVAS_TRENDING_MIN_LISTINGS` |
+| analytics | `NIVAS_PROMOTION_TOKEN_SECRET` (+ `_PREVIOUS`) |
+| lead | `NIVAS_LEAD_VERIFY_SECRET` (+ `_PREVIOUS`), `NIVAS_LEAD_OTP_REQUIRED` |
+| engagement | `NIVAS_UNSUBSCRIBE_TOKEN_SECRET` (+ `_PREVIOUS`), `NIVAS_ALERT_DIGEST_CRON` |
+| notification | `NIVAS_SITE_URL`, `NIVAS_POSTAL_ADDRESS`, `NIVAS_UNSUBSCRIBE_TOKEN_SECRET`, `NIVAS_SMS_CALLBACK_SECRET` (+ `_PREVIOUS`), `NIVAS_EMAIL_PROVIDER`, `NIVAS_SMTP_HOST/PORT/USERNAME/PASSWORD/STARTTLS`, `NIVAS_EMAIL_FROM`, `NIVAS_EMAIL_REPLY_TO`, `NIVAS_NOTIFY_MAX_ATTEMPTS`, `NIVAS_SMS_PROVIDER`, `NIVAS_SMS_BASE_URL`, `NIVAS_SMS_ACCOUNT_SID`, `NIVAS_SMS_API_KEY`, `NIVAS_SMS_API_TOKEN`, `NIVAS_SMS_SENDER_ID`, `NIVAS_SMS_DLT_ENTITY_ID`, `NIVAS_SMS_DLT_TEMPLATE_IDS`, `NIVAS_SMS_DAILY_CAP`, `NIVAS_WHATSAPP_ENABLED`, `NIVAS_WHATSAPP_API_BASE`, `NIVAS_WHATSAPP_PHONE_NUMBER_ID`, `NIVAS_WHATSAPP_TOKEN`, `NIVAS_WHATSAPP_APP_SECRET`, `NIVAS_WHATSAPP_TEMPLATES` |
+| monetization | `NIVAS_PAYMENT_GATEWAY`, `NIVAS_RAZORPAY_KEY_ID/KEY_SECRET/WEBHOOK_SECRET/BASE_URL`, `NIVAS_WEBHOOK_SECRET`, `NIVAS_PAID_PLANS_ENABLED`, `NIVAS_PLACEMENT_SURFACES_LIVE`, `NIVAS_EMAIL_PROVIDER`, `NIVAS_ORDER_PENDING_TTL`, `NIVAS_GSTIN`, `NIVAS_GST_STATE_CODE`, `NIVAS_LEGAL_NAME`, `NIVAS_REGISTERED_ADDRESS`, `NIVAS_GA_MP_ENABLED`, `NIVAS_GA_MEASUREMENT_ID`, `NIVAS_GA_API_SECRET`, `NIVAS_GA_MP_BASE_URL` |
+
 ## The write path
 
 Publishing a listing is the case everything else is designed around. The listing
