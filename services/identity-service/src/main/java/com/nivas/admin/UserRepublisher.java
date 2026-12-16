@@ -29,7 +29,8 @@ import com.nivas.contracts.events.EventTypes;
 public class UserRepublisher {
 
     private static final Logger log = LoggerFactory.getLogger(UserRepublisher.class);
-    private static final UUID FIRST = new UUID(Long.MIN_VALUE, Long.MIN_VALUE);
+    /** Below every id in PostgreSQL's order (bytes, unsigned), which the keyset follows; not Java's signed order. */
+    private static final UUID FIRST = new UUID(0L, 0L);
 
     public record Result(int published) {
     }
