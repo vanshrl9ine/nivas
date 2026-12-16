@@ -197,18 +197,20 @@ class ScopeKeyMigrationIT {
     }
 
     @Test
-    void koramangalaInventoryIsSoldByItsGlobalSlugAndFromTheListingNotTheClient() {
+    void koramangalaInventoryIsSoldByItsGlobalSlugTakenFromTheListing() {
         assertThat(freeSlots("bengaluru-koramangala")).isEqualTo(2);
 
-        // Two Koramangala sellers; each client names some other scope.
+        // Two Koramangala sellers: one restates its scope, one sends none. What
+        // a client sending another scope gets (ignored, DEC-61) is tested in
+        // BillingFlowIT.aCityPlacementMustBeForTheListingsOwnCity.
         UUID first = koramangalaListing();
-        ResponseEntity<JsonNode> one = checkout(first, "bengaluru-indiranagar");
+        ResponseEntity<JsonNode> one = checkout(first, "Bengaluru-Koramangala");
         assertThat(one.getStatusCode().value()).as("%s", one.getBody()).isEqualTo(201);
         assertThat(orderScope(one.getBody())).isEqualTo("bengaluru-koramangala");
         pay(one.getBody().path("gatewayOrderId").asString());
 
         UUID second = koramangalaListing();
-        ResponseEntity<JsonNode> two = checkout(second, "bengaluru");
+        ResponseEntity<JsonNode> two = checkout(second, null);
         assertThat(two.getStatusCode().value()).as("%s", two.getBody()).isEqualTo(201);
         pay(two.getBody().path("gatewayOrderId").asString());
 
@@ -216,7 +218,7 @@ class ScopeKeyMigrationIT {
                 SELECT DISTINCT scope_key FROM placements WHERE property_id IN (?, ?) AND status = 'ACTIVE'
                 """, String.class, first, second)).containsExactly("bengaluru-koramangala");
         assertThat(freeSlots("bengaluru-koramangala")).isZero();
-        // Indiranagar was never touched by the client's claim.
+        // The neighbouring locality's inventory is its own.
         assertThat(freeSlots("bengaluru-indiranagar")).isEqualTo(1);
 
         // The third Koramangala boost has nowhere to go.

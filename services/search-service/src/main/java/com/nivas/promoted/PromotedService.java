@@ -28,6 +28,7 @@ import org.springframework.data.elasticsearch.core.SearchHit;
 import org.springframework.stereotype.Service;
 
 import com.nivas.common.Slugs;
+import com.nivas.places.PlacesClient;
 import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.placement.PlacementClient.LivePlacement;
 import com.nivas.promoted.PromotedDtos.AlertItem;
@@ -89,6 +90,7 @@ public class PromotedService {
     private static final BigDecimal RAIL_PRICE_HIGH = new BigDecimal("1.25");
 
     private final PlacementInventory inventory;
+    private final PlacesClient places;
     private final PropertyQueryBuilder queryBuilder;
     private final PropertySearchService searchService;
     private final ElasticsearchOperations operations;
@@ -104,7 +106,8 @@ public class PromotedService {
 
     public PromotedService(PlacementInventory inventory, PropertyQueryBuilder queryBuilder,
             PropertySearchService searchService, ElasticsearchOperations operations, PromotionTokens tokens,
-            PromotedProperties properties) {
+            PromotedProperties properties, PlacesClient places) {
+        this.places = places;
         this.inventory = inventory;
         this.queryBuilder = queryBuilder;
         this.searchService = searchService;
@@ -150,7 +153,10 @@ public class PromotedService {
 
     private Served<PromotedResponse> listSurfaces(Set<PromotedSurface> surfaces, SearchRequest request) {
         String citySlug = Slugs.slugify(request.city());
-        String locality = singleLocality(request.localitySlugs());
+        // Echoed and served by its canonical slug; an unknown locality is null,
+        // so LOCALITY_TOP is empty for it (B2-W1-5).
+        String single = singleLocality(request.localitySlugs());
+        String locality = single == null || citySlug.isEmpty() ? null : places.canonicalLocality(citySlug, single);
         Context context = new Context(citySlug.isEmpty() ? null : citySlug, locality,
                 request.listingType() == null ? null : request.listingType().name());
         if (citySlug.isEmpty()) {

@@ -359,7 +359,7 @@ class SearchPipelineIT {
 
     /**
      * BE2-17 (F-05): similar homes are live listings of the same city and
-     * listing type, never the listing itself; size is capped at 12.
+     * listing type, never the listing itself; at most 12.
      */
     @Test
     void similarHomesStayInTheCityAndListingType() {
@@ -390,7 +390,7 @@ class SearchPipelineIT {
         await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(city)).containsExactlyInAnyOrderElementsOf(live));
         await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(elsewhere)).hasSize(1));
 
-        var capped = http.get().uri("/api/v1/properties/{id}/similar?size=50", viewed)
+        var capped = http.get().uri("/api/v1/properties/{id}/similar?size=12", viewed)
                 .retrieve().toEntity(PropertySummary[].class);
         assertThat(capped.getHeaders().get("Cache-Control")).containsExactly("public, max-age=300");
         List<String> ids = java.util.Arrays.stream(capped.getBody()).map(PropertySummary::id).toList();
@@ -420,6 +420,31 @@ class SearchPipelineIT {
                     .retrieve().toEntity(String.class);
             assertThat(response.getStatusCode().value()).as(bad).isEqualTo(400);
             assertThat(response.getBody()).as(bad).contains("\"code\":\"invalid_parameter\"");
+        }
+    }
+
+    /**
+     * DEC-60 (the ruling on DEC-45): a size above 12 is capped, not refused.
+     */
+    @Test
+    void similarSizeAboveTwelveIsCapped() {
+        UUID viewed = UUID.randomUUID();
+        String city = "Capville" + Math.abs(viewed.getLeastSignificantBits() % 100000);
+        publish(snapshot(viewed, 1, PropertyStatus.ACTIVE, city));
+        List<String> alike = new java.util.ArrayList<>();
+        for (int i = 0; i < 13; i++) {
+            UUID id = UUID.randomUUID();
+            alike.add(id.toString());
+            publish(snapshot(id, 1, PropertyStatus.ACTIVE, city));
+        }
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(city)).hasSize(14));
+
+        for (String size : List.of("13", "50")) {
+            var response = http.get().uri("/api/v1/properties/{id}/similar?size={size}", viewed, size)
+                    .retrieve().toEntity(PropertySummary[].class);
+            assertThat(response.getStatusCode().value()).as(size).isEqualTo(200);
+            assertThat(response.getBody()).as(size).hasSize(12)
+                    .extracting(PropertySummary::id).isSubsetOf(alike);
         }
     }
 
@@ -455,6 +480,42 @@ class SearchPipelineIT {
         var equal = lenient().get().uri("/api/v1/search?minPrice=1000&maxPrice=1000").retrieve()
                 .toEntity(String.class);
         assertThat(equal.getStatusCode().value()).isEqualTo(200);
+    }
+
+    /**
+     * BE2-03, §3.4 as the web reads it (fe1): buckets are leaves only, so a
+     * city's count is the sum of its buckets and a locality's the sum of its
+     * own; {@code localitySlug: null} is only listings with no locality, never a
+     * roll-up of the city.
+     */
+    @Test
+    void sitemapBucketsHaveNoRollUpsAndNullLocalityMeansNoLocality() {
+        UUID seed = UUID.randomUUID();
+        String citySlug = "leafville" + Math.abs(seed.getLeastSignificantBits() % 100000);
+        String city = "Leafville" + citySlug.substring("leafville".length());
+        String koramangala = citySlug + "-koramangala";
+        String indiranagar = citySlug + "-indiranagar";
+        // Three listings alike in every bucket key except the locality.
+        publish(withRoundTwo(snapshot(UUID.randomUUID(), 1, PropertyStatus.ACTIVE, city), "l0000001", citySlug,
+                koramangala, "koramangala", SellerType.OWNER, AddressVisibility.PUBLIC));
+        publish(withRoundTwo(snapshot(UUID.randomUUID(), 1, PropertyStatus.ACTIVE, city), "l0000002", citySlug,
+                koramangala, "koramangala", SellerType.OWNER, AddressVisibility.PUBLIC));
+        publish(withRoundTwo(snapshot(UUID.randomUUID(), 1, PropertyStatus.ACTIVE, city), "l0000003", citySlug,
+                indiranagar, "indiranagar", SellerType.OWNER, AddressVisibility.PUBLIC));
+        publish(withRoundTwo(snapshot(UUID.randomUUID(), 1, PropertyStatus.ACTIVE, city), "l0000004", citySlug,
+                null, null, SellerType.OWNER, AddressVisibility.PUBLIC));
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(citySlug)).hasSize(4));
+
+        List<tools.jackson.databind.JsonNode> mine = bucketsFor(citySlug);
+        assertThat(mine).hasSize(3);
+        assertThat(mine.stream().mapToLong(b -> b.get("count").asLong()).sum()).isEqualTo(4);
+        java.util.Map<String, Long> byLocality = new java.util.HashMap<>();
+        for (tools.jackson.databind.JsonNode bucket : mine) {
+            String locality = bucket.get("localitySlug").isNull() ? "(none)" : bucket.get("localitySlug").asString();
+            assertThat(byLocality.put(locality, bucket.get("count").asLong())).as(locality).isNull();
+        }
+        assertThat(byLocality).containsExactlyInAnyOrderEntriesOf(
+                java.util.Map.of(koramangala, 2L, indiranagar, 1L, "(none)", 1L));
     }
 
     /** BE2-03: every ACTIVE listing is in exactly one bucket, and paging visits each bucket once. */

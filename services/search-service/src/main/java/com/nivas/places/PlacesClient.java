@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -18,7 +17,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.HttpClientErrorException;
 
 import com.nivas.client.ServiceClients;
 import com.nivas.common.Slugs;
@@ -33,27 +31,23 @@ import com.nivas.common.Slugs;
  * {@code nivas.search.places-refresh}; only one caller refreshes at a time and
  * the others keep using the copy they have.
  *
- * <p>City aliases ({@code bangalore}, {@code gurgaon}) are not part of the
- * internal directory, so an input the directory does not know is asked of
- * listing-service's public resolver ({@code GET /api/v1/places/resolve}); the
- * answers, positive and negative, are remembered for the refresh interval in a
- * bounded map (the input comes from a URL path, so it must not grow without
- * limit).
+ * <p>City aliases ({@code bangalore}, {@code gurgaon}) come with the directory
+ * ({@code aliases}, an addition to §3.1 listing-service made for search), so
+ * every city is resolved from memory: canonical slug, then name, then alias.
+ * An input the loaded directory does not know is simply not a city; no other
+ * service is asked (B2-W1-1), so walking random city strings costs nothing
+ * but a map lookup.
  */
 @Component
 public class PlacesClient {
 
     private static final Logger log = LoggerFactory.getLogger(PlacesClient.class);
 
-    /** Upper bound on remembered resolver answers; the map is cleared when it is reached. */
-    static final int MAX_REMEMBERED_ANSWERS = 1_000;
-
     private final ServiceClients clients;
     private final Clock clock;
     private final Duration refreshAfter;
     private final AtomicReference<Loaded> current = new AtomicReference<>();
     private final ReentrantLock refreshing = new ReentrantLock();
-    private final Map<String, Answer> answers = new ConcurrentHashMap<>();
 
     public PlacesClient(ServiceClients clients, Clock clock,
             @Value("${nivas.search.places-refresh:PT5M}") Duration refreshAfter) {
@@ -88,9 +82,8 @@ public class PlacesClient {
     }
 
     /**
-     * The active city this slug or name denotes, from the directory alone (no
-     * alias lookup, so no extra call per unknown input). For search filters,
-     * where an unknown city simply matches nothing.
+     * The active city this slug, name or alias denotes, from the directory.
+     * For search filters, where an unknown city simply matches nothing.
      */
     public Optional<City> knownCity(String input) {
         String key = Slugs.slugify(input == null ? "" : input.trim());
@@ -103,8 +96,39 @@ public class PlacesClient {
     }
 
     /**
+     * The canonical (global) slug of a locality given as its global slug
+     * ({@code bengaluru-koramangala}) or, within {@code citySlug}, its URL slug
+     * ({@code koramangala}); null when the loaded directory does not know it.
+     * Before the directory has ever loaded, the input is taken as given.
+     */
+    public String canonicalLocality(String citySlug, String input) {
+        String key = Slugs.slugify(input == null ? "" : input.trim());
+        if (key.isEmpty()) {
+            return null;
+        }
+        Loaded loaded = refreshIfStale();
+        if (loaded == null) {
+            return key;
+        }
+        for (Locality locality : loaded.directory().localities()) {
+            if (key.equals(locality.slug())) {
+                return locality.slug();
+            }
+        }
+        for (Locality locality : loaded.directory().localities()) {
+            if (citySlug != null && citySlug.equals(locality.citySlug()) && key.equals(locality.urlSlug())) {
+                return locality.slug();
+            }
+        }
+        return null;
+    }
+
+    /**
      * Resolves a city as a visitor or a link spelled it: slug, name or alias, in
-     * any letter case.
+     * any letter case, from the directory in memory. Unknown input is
+     * NOT_FOUND once the directory has loaded; only while it has never loaded
+     * (listing-service down since start) is a city taken on trust as
+     * UNAVAILABLE.
      */
     public CityLookup resolveCity(String input) {
         String key = Slugs.slugify(input == null ? "" : input.trim());
@@ -112,73 +136,12 @@ public class PlacesClient {
             return CityLookup.notFound();
         }
         Loaded loaded = refreshIfStale();
-        if (loaded != null) {
-            City direct = loaded.find(input.trim(), key);
-            if (direct != null) {
-                return direct.active() ? CityLookup.found(direct) : CityLookup.notFound();
-            }
-        }
-
-        Answer remembered = answers.get(key);
-        if (remembered != null && remembered.until().isAfter(clock.instant())) {
-            return finish(remembered.canonicalSlug(), loaded);
-        }
-
-        try {
-            String canonical = askResolver(key);
-            remember(key, canonical);
-            return finish(canonical, loaded);
-        } catch (RuntimeException e) {
-            if (loaded != null) {
-                // The directory is current and does not know this spelling; only an
-                // alias could still rescue it, and the resolver is unreachable.
-                log.debug("Place resolver unreachable for '{}'; treating it as unknown: {}", key, e.toString());
-                return CityLookup.notFound();
-            }
-            log.warn("Places directory and resolver both unavailable; city '{}' served unchecked: {}",
-                    key, e.toString());
+        if (loaded == null) {
+            log.warn("Places directory unavailable; city '{}' served unchecked", key);
             return CityLookup.unavailable(key);
         }
-    }
-
-    private CityLookup finish(String canonicalSlug, Loaded loaded) {
-        if (canonicalSlug == null) {
-            return CityLookup.notFound();
-        }
-        City city = loaded == null ? null : loaded.bySlug().get(canonicalSlug);
-        if (city != null) {
-            return city.active() ? CityLookup.found(city) : CityLookup.notFound();
-        }
-        // The resolver knows it but our copy does not yet (a city added since the
-        // last refresh). Use what the resolver said rather than 404 a real city.
-        return CityLookup.found(new City(canonicalSlug, titleCase(canonicalSlug), null, true));
-    }
-
-    /** @return the canonical slug, or null when listing-service says there is no such city */
-    private String askResolver(String key) {
-        try {
-            ResolveAnswer answer = clients.call("listing", () -> clients.forService("listing").get()
-                    .uri(b -> b.path("/api/v1/places/resolve").queryParam("city", key).build())
-                    .retrieve()
-                    .body(ResolveAnswer.class));
-            if (answer == null || answer.city() == null || answer.city().slug() == null) {
-                return null;
-            }
-            return answer.city().slug().toLowerCase(Locale.ROOT);
-        } catch (HttpClientErrorException e) {
-            // 404 place_not_found and 400 invalid_parameter both mean "no such city".
-            if (e.getStatusCode().is4xxClientError()) {
-                return null;
-            }
-            throw e;
-        }
-    }
-
-    private void remember(String key, String canonicalSlug) {
-        if (answers.size() >= MAX_REMEMBERED_ANSWERS) {
-            answers.clear();
-        }
-        answers.put(key, new Answer(canonicalSlug, clock.instant().plus(refreshAfter)));
+        City city = loaded.find(input.trim(), key);
+        return city != null && city.active() ? CityLookup.found(city) : CityLookup.notFound();
     }
 
     /** Returns the current copy, refreshing it first when it is missing or old. */
@@ -198,7 +161,6 @@ public class PlacesClient {
             if (fetched != null && !fetched.cities().isEmpty()) {
                 Loaded fresh = Loaded.of(fetched, clock.instant());
                 current.set(fresh);
-                answers.clear();
                 return fresh;
             }
             return loaded;
@@ -219,7 +181,6 @@ public class PlacesClient {
     /** Test hook: installs a directory as if it had just been loaded. */
     public void replace(Directory directory) {
         current.set(Loaded.of(directory, clock.instant()));
-        answers.clear();
     }
 
     static String titleCase(String slug) {
@@ -239,13 +200,22 @@ public class PlacesClient {
 
     // -- shapes ----------------------------------------------------------------
 
-    /** {@code GET /internal/places} (backlog §3.1). */
-    public record Directory(long version, List<City> cities, List<Locality> localities) {
+    /** {@code GET /internal/places} (backlog §3.1, plus {@code aliases}). */
+    public record Directory(long version, List<City> cities, List<Locality> localities, List<Alias> aliases) {
 
         public Directory {
             cities = cities == null ? List.of() : List.copyOf(cities);
             localities = localities == null ? List.of() : List.copyOf(localities);
+            aliases = aliases == null ? List.of() : List.copyOf(aliases);
         }
+
+        public Directory(long version, List<City> cities, List<Locality> localities) {
+            this(version, cities, localities, List.of());
+        }
+    }
+
+    /** An old or popular spelling of a city ({@code bangalore} → {@code bengaluru}). */
+    public record Alias(String alias, String citySlug) {
     }
 
     public record City(String slug, String name, String state, boolean active) {
@@ -255,16 +225,8 @@ public class PlacesClient {
             Double longitude) {
     }
 
-    record ResolveAnswer(String state, ResolvedCity city) {
-    }
-
-    record ResolvedCity(String slug, String name) {
-    }
-
-    private record Answer(String canonicalSlug, Instant until) {
-    }
-
-    record Loaded(Directory directory, Instant loadedAt, Map<String, City> bySlug, Map<String, City> byName) {
+    record Loaded(Directory directory, Instant loadedAt, Map<String, City> bySlug, Map<String, City> byName,
+            Map<String, City> byAlias) {
 
         static Loaded of(Directory directory, Instant at) {
             Map<String, City> bySlug = new HashMap<>();
@@ -278,13 +240,21 @@ public class PlacesClient {
                     byName.putIfAbsent(Slugs.slugify(city.name()), city);
                 }
             }
-            return new Loaded(directory, at, Map.copyOf(bySlug), Map.copyOf(byName));
+            Map<String, City> byAlias = new HashMap<>();
+            for (Alias alias : directory.aliases()) {
+                City city = alias.alias() == null || alias.citySlug() == null ? null
+                        : bySlug.get(alias.citySlug().toLowerCase(Locale.ROOT));
+                if (city != null) {
+                    byAlias.putIfAbsent(Slugs.slugify(alias.alias()), city);
+                }
+            }
+            return new Loaded(directory, at, Map.copyOf(bySlug), Map.copyOf(byName), Map.copyOf(byAlias));
         }
 
         /** Same data, but considered fresh only until a short retry pause has passed. */
         Loaded retryAfter(Instant now, Duration refreshAfter) {
             Duration pause = refreshAfter.compareTo(Duration.ofSeconds(30)) < 0 ? refreshAfter : Duration.ofSeconds(30);
-            return new Loaded(directory, now.minus(refreshAfter).plus(pause), bySlug, byName);
+            return new Loaded(directory, now.minus(refreshAfter).plus(pause), bySlug, byName, byAlias);
         }
 
         City find(String raw, String slugKey) {
@@ -294,6 +264,9 @@ public class PlacesClient {
             }
             if (city == null) {
                 city = byName.get(slugKey);
+            }
+            if (city == null) {
+                city = byAlias.get(slugKey);
             }
             return city;
         }
@@ -307,7 +280,7 @@ public class PlacesClient {
             FOUND,
             /** Not an active city. */
             NOT_FOUND,
-            /** Neither the directory nor the resolver could be reached; {@link #city()} is a best guess. */
+            /** The directory has never loaded; {@link #city()} is a best guess. */
             UNAVAILABLE
         }
 

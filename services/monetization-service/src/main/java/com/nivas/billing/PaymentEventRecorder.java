@@ -1,5 +1,10 @@
 package com.nivas.billing;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+
 import java.util.Optional;
 
 import org.slf4j.Logger;
@@ -41,16 +46,30 @@ public class PaymentEventRecorder {
     }
 
     /**
-     * Records a delivery whose signature did not verify. It is kept for
-     * inspection but does not reserve the event id: otherwise anyone who
-     * posted the id first, or a provider retry during a secret rotation,
-     * would make the genuine delivery look like a replay (API-3).
+     * Records a delivery whose signature did not verify, as hashes only
+     * (BE2-08): the body's SHA-256 and length and the signature header's
+     * SHA-256. Nobody can vouch for its content, so none of it is kept: a
+     * forged body may carry anything. It does not reserve an event id either,
+     * so the genuine delivery is never taken for a replay (API-3).
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void recordRejected(String gateway, String eventId, String eventType, String rawBody) {
-        PaymentEvent event = new PaymentEvent(gateway, eventId, eventType, rawBody, false);
+    public void recordRejected(String gateway, String rawBody, String signatureHeader) {
+        byte[] body = rawBody == null ? new byte[0] : rawBody.getBytes(StandardCharsets.UTF_8);
+        String bodyHash = sha256(body);
+        String payload = "{\"bodySha256\":\"" + bodyHash + "\",\"bodyBytes\":" + body.length
+                + ",\"signatureSha256\":" + (signatureHeader == null ? "null"
+                        : "\"" + sha256(signatureHeader.getBytes(StandardCharsets.UTF_8)) + "\"") + "}";
+        PaymentEvent event = new PaymentEvent(gateway, "rejected:" + bodyHash, "rejected", payload, false);
         event.markFailed("Signature verification failed");
         eventRepository.save(event);
+    }
+
+    static String sha256(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     /**
