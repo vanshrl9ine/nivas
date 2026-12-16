@@ -220,9 +220,14 @@ public class AuthService {
     /**
      * One spelling per number, so "98765 43210", "+919876543210" and
      * "9876543210" are the same account. Ten digits are taken as Indian.
+     *
+     * <p>Leading zeros are dropped first: a trunk prefix ("09876543210") or an
+     * international one ("0091...", "00091...") dials the same handset, and no
+     * country code starts with 0. Without this each spelling had its own OTP
+     * cooldown and quota, and could become a second account.
      */
     static String normalisePhone(String raw) {
-        String digits = raw.replaceAll("[^0-9]", "");
+        String digits = raw.replaceAll("[^0-9]", "").replaceFirst("^0+", "");
         if (digits.length() == 10) {
             digits = "91" + digits;
         }
