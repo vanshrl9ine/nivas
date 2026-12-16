@@ -75,8 +75,9 @@ nivas:
       # its email is verified; taking an address out demotes it at its next
       # sign-in or refresh. Optional: unset means no administrators.
       emails: ${NIVAS_ADMIN_EMAILS:}
-      # Local stacks only, where nobody can verify an email yet. Production
-      # always requires it, whatever this says.
+      # Honoured only when NIVAS_ENV is local, ci or test (nobody can verify an
+      # email there yet). Everywhere else, unset NIVAS_ENV included, a listed
+      # account must verify its email, whatever this says.
       require-verified-email: ${NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL:true}
   security:
     issuer: nivas
