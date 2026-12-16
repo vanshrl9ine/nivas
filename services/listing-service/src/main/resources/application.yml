@@ -79,6 +79,9 @@ nivas:
     expiry-interval: PT10M
   analytics:
     view-flush-interval: 30000
+  moderation:
+    # An open report nobody acknowledged for this long shows as overdue (T-21).
+    report-ack-sla: ${NIVAS_REPORT_ACK_SLA:PT24H}
   # Photo uploads (BE1-14, §A5.4). Off unless storage is configured.
   media:
     uploads-enabled: ${NIVAS_MEDIA_UPLOADS_ENABLED:false}

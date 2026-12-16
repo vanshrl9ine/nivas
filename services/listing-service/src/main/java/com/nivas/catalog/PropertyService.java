@@ -75,11 +75,13 @@ public class PropertyService {
     private final Clock clock;
     private final PlaceDirectory places;
     private final com.nivas.media.MediaAttachments attachments;
+    private final com.nivas.moderation.ListingFlags flags;
 
     public PropertyService(PropertyRepository propertyRepository, PropertyPriceChangeRepository priceChanges,
             LocalityRepository localityRepository, SellerProfileRepository sellers, ListingQuota quota,
             ListingSnapshots snapshots, ListingProperties settings, ListingExpiryNotices expiryNotices,
-            Clock clock, PlaceDirectory places, com.nivas.media.MediaAttachments attachments) {
+            Clock clock, PlaceDirectory places, com.nivas.media.MediaAttachments attachments,
+            com.nivas.moderation.ListingFlags flags) {
         this.propertyRepository = propertyRepository;
         this.priceChanges = priceChanges;
         this.localityRepository = localityRepository;
@@ -91,6 +93,7 @@ public class PropertyService {
         this.clock = clock;
         this.places = places;
         this.attachments = attachments;
+        this.flags = flags;
     }
 
     // -- reads ---------------------------------------------------------------
@@ -285,6 +288,26 @@ public class PropertyService {
     }
 
     /**
+     * Applies a moderator's change to a listing inside the caller's
+     * transaction (BE1-15): saved, published to search and evicted from the
+     * public cache like any other status change.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    @CacheEvict(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#property.id")
+    public void moderate(Property property, java.util.function.Consumer<Property> change) {
+        change.accept(property);
+        saveAndPublish(property);
+    }
+
+    /** A moderator puts a listing back live, with a fresh period if its own ran out. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    @CacheEvict(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#property.id")
+    public void restore(Property property) {
+        property.restore(settings.activePeriod(), clock.instant());
+        saveAndPublish(property);
+    }
+
+    /**
      * Hides a live listing pending moderation, inside the caller's transaction
      * (report auto-hide, BE1-11). The snapshot tells search to drop it.
      */
@@ -323,6 +346,9 @@ public class PropertyService {
      * completeness error about a listing that is complete.
      */
     private void goLive(Property property) {
+        if (property.getTakedownReason() != null) {
+            throw new ConflictException("A moderator removed this listing. You can appeal the decision.");
+        }
         if (property.isHeldForReview()) {
             throw new ConflictException("Visitors reported this listing, so it is hidden while our team reviews it. "
                     + "We will tell you the outcome.");
@@ -330,9 +356,15 @@ public class PropertyService {
         if (property.getStatus() != PropertyStatus.ACTIVE) {
             quota.requireCapacity(property.getOwnerId());
         }
+        // A seller's first ever listing goes live and into the NEW_SELLERS queue (BE1-15).
+        boolean firstFromSeller = property.getPublishedAt() == null
+                && !propertyRepository.existsByOwnerIdAndPublishedAtIsNotNull(property.getOwnerId());
         property.requireComplete(locationProblems(property));
         property.publish(settings.activePeriod());
         // No plan grants the verified badge any more (DEC-05); only an admin's verify sets it.
+        if (firstFromSeller && property.getId() != null) {
+            flags.newSeller(property.getId(), clock.instant());
+        }
     }
 
     /**

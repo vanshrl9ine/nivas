@@ -181,7 +181,8 @@ class ListingFlowIT {
         // Java's signed minimum (which Postgres puts in the middle).
         UUID low = UUID.fromString("00000000-0000-4000-8000-" + id.toString().substring(24));
         // Children first: their foreign keys cascade on delete, not on update.
-        for (String child : List.of("property_amenities", "property_images", "property_price_changes")) {
+        for (String child : List.of("property_amenities", "property_images", "property_price_changes",
+                "listing_flags")) {
             jdbc.update("DELETE FROM " + child + " WHERE property_id = ?", id);
         }
         jdbc.update("UPDATE properties SET id = ? WHERE id = ?", low, id);
