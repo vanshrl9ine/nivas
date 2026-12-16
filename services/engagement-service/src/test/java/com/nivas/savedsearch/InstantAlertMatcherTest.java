@@ -87,6 +87,18 @@ class InstantAlertMatcherTest {
     class Kind {
 
         @Test
+        @DisplayName("API-10: a rental with no stated tenant preference is open to anyone; a sale never matches")
+        void tenantPreference() {
+            assertThat(matches(Map.of("tenantPreference", "BACHELORS"))).as("unstated rental").isTrue();
+            assertThat(matches(Map.of("tenantPreference", "BACHELORS"), with(LISTING, "tenantPreference", "ANY")))
+                    .isTrue();
+            assertThat(matches(Map.of("tenantPreference", "BACHELORS"), with(LISTING, "tenantPreference", "FAMILY")))
+                    .isFalse();
+            assertThat(matches(Map.of("tenantPreference", "BACHELORS"), with(LISTING, "listingType", "SALE")))
+                    .isFalse();
+        }
+
+        @Test
         @DisplayName("listing type must be equal")
         void listingType() {
             assertThat(matches(Map.of("listingType", "RENT"))).isTrue();

@@ -28,6 +28,7 @@ import com.nivas.contracts.listing.ListingType;
 import com.nivas.contracts.listing.PossessionStatus;
 import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.contracts.listing.PropertyType;
+import com.nivas.contracts.listing.TenantPreference;
 import com.nivas.messaging.EventCodec;
 import com.nivas.search.dto.SearchDtos.SearchResponse;
 import com.nivas.testsupport.Containers;
@@ -104,6 +105,21 @@ class SearchPipelineIT {
         });
     }
 
+    /** API-10: a rental that states no tenant preference is open to anyone. */
+    @Test
+    void aRentalWithNoTenantPreferenceMatchesEveryPreference() {
+        UUID open = UUID.randomUUID();
+        UUID families = UUID.randomUUID();
+        String city = "Tenantville" + Math.abs(open.getLeastSignificantBits() % 100000);
+        publish(snapshot(open, 1, PropertyStatus.ACTIVE, city));
+        publish(withTenantPreference(snapshot(families, 1, PropertyStatus.ACTIVE, city), TenantPreference.FAMILY));
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(city)).hasSize(2));
+
+        assertThat(idsIn(city, "BACHELORS")).containsExactly(open.toString());
+        assertThat(idsIn(city, "FAMILY")).containsExactlyInAnyOrder(open.toString(), families.toString());
+        assertThat(idsIn(city, "ANY")).containsExactlyInAnyOrder(open.toString(), families.toString());
+    }
+
     private List<String> idsIn(String city) {
         return search(city).results().content().stream().map(s -> s.id()).toList();
     }
@@ -111,6 +127,24 @@ class SearchPipelineIT {
     private SearchResponse search(String city) {
         return http.get().uri(b -> b.path("/api/v1/search").queryParam("city", city).build())
                 .retrieve().body(SearchResponse.class);
+    }
+
+    private List<String> idsIn(String city, String tenantPreference) {
+        return http.get().uri(b -> b.path("/api/v1/search").queryParam("city", city)
+                        .queryParam("tenantPreference", tenantPreference).build())
+                .retrieve().body(SearchResponse.class).results().content().stream().map(s -> s.id()).toList();
+    }
+
+    private static ListingSnapshot withTenantPreference(ListingSnapshot s, TenantPreference preference) {
+        return new ListingSnapshot(s.id(), s.version(), s.ownerId(), s.status(), s.title(), s.description(),
+                s.listingType(), s.propertyType(), s.possessionStatus(), preference, s.facing(),
+                s.furnishing(), s.amenities(), s.bedrooms(), s.bathrooms(), s.balconies(), s.floorNumber(),
+                s.totalFloors(), s.ageYears(), s.carpetAreaSqft(), s.builtUpAreaSqft(), s.price(), s.pricePerSqft(),
+                s.priceDropPercent(), s.maintenanceMonthly(), s.securityDeposit(), s.priceNegotiable(),
+                s.localityId(), s.localitySlug(), s.localityName(), s.city(), s.state(), s.pincode(),
+                s.addressLine(), s.latitude(), s.longitude(), s.reraId(), s.verified(), s.viewCount(),
+                s.imageCount(), s.coverImageUrl(), s.qualityScore(), s.availableFrom(), s.publishedAt(),
+                s.expiresAt(), s.createdAt(), s.updatedAt());
     }
 
     private void publish(ListingSnapshot snapshot) {

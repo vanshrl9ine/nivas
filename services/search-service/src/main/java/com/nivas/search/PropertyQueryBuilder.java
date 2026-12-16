@@ -1,5 +1,7 @@
 package com.nivas.search;
 
+import com.nivas.contracts.listing.ListingType;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -190,10 +192,20 @@ public class PropertyQueryBuilder {
          * is a bachelor should see listings that say BACHELORS *and* those that
          * say ANY; a searcher expressing no preference should see everything,
          * not just the listings that also said "any".
+         *
+         * A rental that states no preference at all is open to anyone, so it
+         * matches too. A terms filter alone never matches a missing field, and
+         * most rentals leave it blank, so every preference used to return
+         * nothing. Sale listings carry no preference and stay out: asking who
+         * a landlord rents to is a rental search.
          */
         if (request.tenantPreference() != null) {
-            filters.add(termsQuery("tenantPreference",
-                    request.tenantPreference().matchable().stream().map(Enum::name).sorted().toList()));
+            Query stated = termsQuery("tenantPreference",
+                    request.tenantPreference().matchable().stream().map(Enum::name).sorted().toList());
+            Query unstatedRental = Query.of(q -> q.bool(b -> b
+                    .filter(termQuery("listingType", ListingType.RENT.name()))
+                    .mustNot(m -> m.exists(e -> e.field("tenantPreference")))));
+            filters.add(Query.of(q -> q.bool(b -> b.should(stated, unstatedRental).minimumShouldMatch("1"))));
         }
 
         // Strictly greater than zero: the projector writes zero for "no drop",
