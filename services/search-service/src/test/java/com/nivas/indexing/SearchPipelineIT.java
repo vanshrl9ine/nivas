@@ -50,6 +50,10 @@ import com.nivas.testsupport.RequiresDocker;
 @RequiresDocker
 class SearchPipelineIT {
 
+    /** Monetization is not running here; home-page tests say who holds the slots. */
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.nivas.placement.PlacementClient placements;
+
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
 
     @LocalServerPort
@@ -137,6 +141,32 @@ class SearchPipelineIT {
         String unscoped = http.get().uri(b -> b.path("/api/v1/search/suggest").queryParam("q", city).build())
                 .retrieve().body(String.class);
         assertThat(unscoped).contains(id.toString());
+    }
+
+    /** API-19: on a takeover page the advertiser is not repeated in the organic rail. */
+    @Test
+    void aTakeoverIsNotRepeatedInTheAlsoHereRail() {
+        UUID advertiser = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        String city = "Takeoverville" + Math.abs(advertiser.getLeastSignificantBits() % 100000);
+        org.mockito.Mockito.when(placements.live(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString())).thenAnswer(call -> new com.nivas.placement.PlacementClient
+                        .LivePlacements(call.getArgument(0), call.getArgument(1),
+                                com.nivas.placement.PlacementClient.CITY_HOME_HERO.equals(call.getArgument(0))
+                                        ? List.of(advertiser) : List.of(),
+                                com.nivas.placement.PlacementClient.CITY_HOME_HERO.equals(call.getArgument(0))));
+        publish(snapshot(other, 1, PropertyStatus.ACTIVE, city));
+        publish(snapshot(advertiser, 1, PropertyStatus.ACTIVE, city));
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(city)).hasSize(2));
+
+        tools.jackson.databind.JsonNode page = http.get().uri("/api/v1/home/{city}", city.toLowerCase())
+                .retrieve().body(tools.jackson.databind.JsonNode.class);
+        assertThat(page.get("sections").valueStream().map(section -> section.get("id").asString()))
+                .containsExactly("takeover", "also-here");
+        assertThat(page.get("sections").get(0).get("listings").valueStream().map(l -> l.get("id").asString()))
+                .containsExactly(advertiser.toString());
+        assertThat(page.get("sections").get(1).get("listings").valueStream().map(l -> l.get("id").asString()))
+                .containsExactly(other.toString());
     }
 
     /** API-12: bad geo boxes and pages past the result window are the caller's mistake. */
