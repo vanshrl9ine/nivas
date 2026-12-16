@@ -33,10 +33,18 @@ public class UserEvents {
         outbox.record(Topics.USER, type, user.getId().toString(), user.getVersion(), payload(user));
     }
 
+    /**
+     * A disabled account (deactivated by an admin, or deleted) goes out with its
+     * contact details scrubbed: no email, no phone, nothing verified. Replicas
+     * overwrite what they held, so no other service keeps a way to reach
+     * someone who can no longer use Nivas. A deleted account's name is already
+     * {@link User#DELETED_NAME}.
+     */
     static UserChanged payload(User user) {
+        boolean scrub = !user.isEnabled();
         // Agent profile fields stay null until identity stores them (BE3-16).
-        return new UserChanged(user.getId(), user.getEmail(), user.getFullName(), user.getPhone(),
-                user.isPhoneVerified(), user.getRole(), user.isEnabled(), user.isEmailVerified(),
-                null, null, null);
+        return new UserChanged(user.getId(), scrub ? null : user.getEmail(), user.getFullName(),
+                scrub ? null : user.getPhone(), !scrub && user.isPhoneVerified(), user.getRole(), user.isEnabled(),
+                !scrub && user.isEmailVerified(), null, null, null);
     }
 }

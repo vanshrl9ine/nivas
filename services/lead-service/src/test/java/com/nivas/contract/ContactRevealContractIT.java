@@ -18,7 +18,6 @@ import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -34,8 +33,10 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.boot.test.util.TestPropertyValues;
+import org.springframework.context.ApplicationContextInitializer;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.web.client.RestClient;
 
 import com.nivas.contracts.events.EventTypes;
@@ -74,6 +75,7 @@ import tools.jackson.databind.ObjectMapper;
         properties = "spring.config.import=classpath:nivas-test.yml")
 @Import({ Containers.Postgres.class, Containers.Kafka.class, Containers.Redis.class })
 @ExtendWith(ContactRevealContractIT.Pending.class)
+@ContextConfiguration(initializers = ContactRevealContractIT.StandIns.class)
 class ContactRevealContractIT {
 
     static final ObjectMapper JSON = new ObjectMapper();
@@ -81,15 +83,17 @@ class ContactRevealContractIT {
     static final String SELLER_PHONE = "+919800012345";
     static final ListingStub LISTING = ListingStub.start();
 
-    @DynamicPropertySource
-    static void downstream(DynamicPropertyRegistry r) {
-        r.add("nivas.services.listing", LISTING::url);
-        r.add("nivas.client.token-uri", () -> LISTING.url() + "/oauth2/token");
-    }
-
-    @AfterAll
-    static void stop() {
-        LISTING.server.stop(0);
+    /**
+     * Points lead-service at the listing stand-in. {@link LeadCountsContractIT} uses the same initializer and
+     * annotations, so both share one application context (and its containers); the stand-in therefore stays up
+     * for the whole JVM rather than being stopped after this class.
+     */
+    static final class StandIns implements ApplicationContextInitializer<ConfigurableApplicationContext> {
+        @Override
+        public void initialize(ConfigurableApplicationContext context) {
+            TestPropertyValues.of("nivas.services.listing=" + LISTING.url(),
+                    "nivas.client.token-uri=" + LISTING.url() + "/oauth2/token").applyTo(context);
+        }
     }
 
     @LocalServerPort
@@ -183,6 +187,26 @@ class ContactRevealContractIT {
         assertProblem(reveal(rented, seeker), 404, "listing_not_found");
     }
 
+    /**
+     * DEC-64 (final; review B3-W1-1, UAT-239): a seller whose phone was never OTP-verified is enquiries-only. The
+     * reveal is 403 seller_enquiries_only, with no number and no address, and no lead or quota is spent. Every
+     * successful reveal in this class is of {@code seller}, whose phone is verified.
+     */
+    @Test
+    void aSellerWithAnUnverifiedPhoneIsEnquiriesOnly() {
+        UUID typed = UUID.randomUUID();
+        user(typed, "Kiran Das", "+919833344455", false, Role.OWNER);
+        UUID theirs = UUID.randomUUID();
+        publishListing(theirs, typed, PropertyStatus.ACTIVE, AddressVisibility.PUBLIC);
+        awaitReplica(theirs, "ACTIVE");
+        ResponseEntity<String> r = await().atMost(TIMEOUT).until(() -> reveal(theirs, seeker),
+                x -> x.getStatusCode().value() != 404 && x.getStatusCode().value() != 503);
+        assertThat(r.getBody()).doesNotContain("98333").doesNotContain("44455").doesNotContain("5th Cross");
+        assertProblem(r, 403, "seller_enquiries_only");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE listing_id = ?", Long.class, theirs))
+                .as("no lead for a refused reveal").isZero();
+    }
+
     /** F-27 (BE3-15): a private address is shared only through the reveal. */
     @Test
     void privateAddressComesWithTheReveal() {
@@ -222,6 +246,24 @@ class ContactRevealContractIT {
 
     private static String bearer(UUID user, Role role) {
         return TestTokens.bearer(TestTokens.user(user, role));
+    }
+
+    /** DEC-64 (B3-W1-1): a seller number that was never OTP-verified is not shown; nothing is counted. */
+    @Test
+    void anUnverifiedSellerNumberIsNotShown() {
+        UUID unverifiedSeller = UUID.randomUUID();
+        user(unverifiedSeller, "Ravi Kumar", "+919833344455", false, Role.OWNER);
+        UUID theirs = UUID.randomUUID();
+        publishListing(theirs, unverifiedSeller, PropertyStatus.ACTIVE, AddressVisibility.PRIVATE);
+        awaitReplica(theirs, "ACTIVE");
+        LISTING.contacts.put(theirs, contact(theirs, "PRIVATE"));
+        // Until both users are replicated the answer is 503 or phone_verification_required.
+        ResponseEntity<String> r = await().atMost(TIMEOUT).until(() -> reveal(theirs, seeker),
+                x -> x.getStatusCode().value() == 403 && x.getBody().contains("seller_enquiries_only"));
+        assertProblem(r, 403, "seller_enquiries_only");
+        assertThat(r.getBody()).doesNotContain("9833344455").doesNotContain("5th Cross");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE listing_id = ?", Long.class, theirs))
+                .isZero();
     }
 
     static void assertProblem(ResponseEntity<String> r, int status, String code) {

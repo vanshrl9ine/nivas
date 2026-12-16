@@ -1,6 +1,8 @@
 package com.nivas.lead;
 
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.springframework.stereotype.Component;
@@ -24,8 +26,11 @@ import com.nivas.messaging.OutboxRecorder;
  * the lead's row version, which would not be monotonic per listing. Consumers
  * that need per-lead ordering have {@code leadId} and {@code status} in the payload.
  *
- * <p>Notifications carry ids and the listing title, never the buyer's contact
- * details: the owner opens the lead in the app to see those.
+ * <p>A seller's lead alerts ({@code lead.new}, {@code lead.contact_revealed})
+ * go out on IN_APP, EMAIL and SMS, one command per channel, and are the only
+ * notifications that carry the buyer's name and phone: they go to the seller
+ * the buyer contacted, who sees the same in the CRM. No event on
+ * {@code nivas.lead.v1} and no other notification carries contact details.
  */
 @Component
 public class LeadEvents {
@@ -34,6 +39,10 @@ public class LeadEvents {
     static final String TEMPLATE_FOLLOW_UP = "lead.follow-up";
     static final String TEMPLATE_CONTACT_REVEALED = "lead.contact_revealed";
     static final String CHANNEL_IN_APP = "IN_APP";
+    /** Every lead alert goes to the seller on each of these (WhatsApp joins as an opt-in in BE3-20). */
+    static final List<String> SELLER_ALERT_CHANNELS = List.of(CHANNEL_IN_APP, "EMAIL", "SMS");
+    /** Where the alert opens: the seller's CRM, a site path (never an absolute URL). */
+    static final String CRM_PATH = "/dashboard/leads";
 
     private final OutboxRecorder outbox;
 
@@ -44,33 +53,18 @@ public class LeadEvents {
     public void created(Lead lead) {
         outbox.record(Topics.LEAD, EventTypes.LEAD_CREATED, lead.getListing().getId().toString(), 0,
                 payload(lead));
-        ListingRef listing = lead.getListing();
-        outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, lead.getId().toString(), 0,
-                new NotificationRequested(
-                        "lead:" + lead.getId() + ":owner",
-                        TEMPLATE_NEW,
-                        listing.getOwnerId(),
-                        null,
-                        CHANNEL_IN_APP,
-                        params(lead)));
+        alertSeller(lead, TEMPLATE_NEW, "lead:" + lead.getId() + ":owner");
     }
 
     /**
      * A first reveal of the seller's number (BE3-03): the lead, carrying the
      * promotion token it arrived with, and {@code lead.contact_revealed} to the
-     * seller. The seeker's number is not in either.
+     * seller. The seeker's number is in the seller's alert only, never in the event.
      */
     public void revealed(Lead lead) {
         outbox.record(Topics.LEAD, EventTypes.LEAD_CREATED, lead.getListing().getId().toString(), 0,
                 payload(lead));
-        outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, lead.getId().toString(), 0,
-                new NotificationRequested(
-                        "lead:" + lead.getId() + ":revealed",
-                        TEMPLATE_CONTACT_REVEALED,
-                        lead.getListing().getOwnerId(),
-                        null,
-                        CHANNEL_IN_APP,
-                        params(lead)));
+        alertSeller(lead, TEMPLATE_CONTACT_REVEALED, "lead:" + lead.getId() + ":revealed");
     }
 
     public void updated(Lead lead) {
@@ -105,6 +99,36 @@ public class LeadEvents {
                 lead.getPromotionToken());
     }
 
+    /**
+     * One command per channel. IN_APP keeps the key it had before email and SMS
+     * were added, so a request replayed across that upgrade is not shown twice;
+     * the others add the channel, since a key is unique across all channels.
+     */
+    private void alertSeller(Lead lead, String template, String dedupeKey) {
+        Map<String, String> params = sellerAlertParams(lead);
+        for (String channel : SELLER_ALERT_CHANNELS) {
+            String key = CHANNEL_IN_APP.equals(channel) ? dedupeKey
+                    : dedupeKey + ":" + channel.toLowerCase(Locale.ROOT);
+            outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, lead.getId().toString(), 0,
+                    new NotificationRequested(key, template, lead.getListing().getOwnerId(), null, channel,
+                            params));
+        }
+    }
+
+    /** {@link #params} plus who the buyer is, for the seller's own alert only. */
+    static Map<String, String> sellerAlertParams(Lead lead) {
+        Map<String, String> params = params(lead);
+        String name = lead.getName() == null ? "" : lead.getName().strip();
+        params.put("leadName", name.isEmpty() ? "A buyer" : name);
+        if (lead.getPhone() != null && !lead.getPhone().isBlank()) {
+            params.put("leadPhone", lead.getPhone().strip());
+        }
+        if (lead.getMessage() != null && !lead.getMessage().isBlank()) {
+            params.put("message", lead.getMessage().strip());
+        }
+        return params;
+    }
+
     private static Map<String, String> params(Lead lead) {
         ListingRef listing = lead.getListing();
         Map<String, String> params = new LinkedHashMap<>();
@@ -116,7 +140,7 @@ public class LeadEvents {
         }
         // Where the notification opens: a site path, never an absolute URL, so
         // a notification can only ever send the seller somewhere on Nivas.
-        params.put("url", "/dashboard/leads");
+        params.put("url", CRM_PATH);
         return params;
     }
 }

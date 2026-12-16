@@ -325,5 +325,27 @@ class CoreTest(unittest.TestCase):
                 p.stdout.close()
 
 
+class BindAddress(unittest.TestCase):
+    """Review Q1-W1-5/6: loopback by default, $NIVAS_STUB_HOST for compose, a warning off loopback."""
+
+    def test_default_is_loopback_unless_set(self):
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"NIVAS_STUB_HOST": ""}):
+            self.assertEqual(core.default_host(), "127.0.0.1")
+        with mock.patch.dict(os.environ, {"NIVAS_STUB_HOST": "0.0.0.0"}):
+            self.assertEqual(core.default_host(), "0.0.0.0")
+
+    def test_warns_only_off_loopback(self):
+        import contextlib
+        import io
+        for host, warns in [("127.0.0.1", False), ("::1", False), ("localhost", False), ("0.0.0.0", True),
+                            ("172.17.0.1", True), ("host.docker.internal", True)]:
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                core.warn_if_exposed(host)
+            self.assertEqual("WARNING" in err.getvalue(), warns, host)
+
+
 if __name__ == "__main__":
     unittest.main()

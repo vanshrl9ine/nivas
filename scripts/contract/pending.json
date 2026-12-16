@@ -42,9 +42,10 @@
   "3.4.home-national": "BE2-02, BE2-01, BE1-09",
   "3.4.trending-cache": "BE2-02",
   "3.4.similar": "BE2-17, BE2-01, BE1-09",
-  "3.4.similar-size-cap": "BE2-17",
+  "3.4.similar-size-cap": "BE2-17 (DEC-60: cap above 12 instead of 400)",
   "3.4.sitemap-buckets": "BE2-03 (+BE1-07 route)",
 
+  "3.5.reveal-unverified-seller": "DEC-64 (be3 B3-W1-1 change: reveal only OTP-verified seller phones)",
   "3.5.reveal-anonymous": "BE3-03 (+BE1-07 route; platform 401 body lacks timestamp)",
   "3.5.reveal-unknown": "BE3-03 (+BE1-07 route)",
   "3.5.reveal-unverified-phone": "BE3-03",
@@ -54,6 +55,7 @@
   "3.6.crm-lead-fields": "BE3-09",
 
   "3.7.me-fields": "BE3-16",
+  "3.7.phone-request-taken": "B3-W1-3 (be3 73fd50a, not merged yet: 202 instead of 409 phone_in_use)",
   "3.7.password-reset-invalid": "BE3-02",
   "3.7.password-forgot": "BE3-02",
   "3.7.admin-users-seeker": "BE3-04 (+BE1-07 route)",
@@ -101,6 +103,8 @@
   "3.14.admin-billing-jobs-seeker": "BE2-19, BE2-22 (+BE1-07 route)",
   "3.14.billing-details-get": "BE2-21 (+BE1-07 route)",
   "3.14.billing-details-invalid-gstin": "BE2-21 (+BE1-07 route)",
+  "3.14.checkout-listing-mismatch": "BE2-19 (DEC-62: propertyId alias, both and different is 400)",
+  "3.14.checkout-city-ignored": "BE2-19 (DEC-61: scopeKey on the checkout response)",
 
   "3.15.saved-searches": "BE3-10",
   "3.15.unsubscribe-preview-invalid": "BE3-10",

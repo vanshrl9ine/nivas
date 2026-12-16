@@ -212,6 +212,8 @@
           "amount": 499,
           "currency": "INR",
           "expiresAt": "2026-12-16T15:30:00Z",
+          "scopeKey": "bengaluru",
+          "scopeName": "Bengaluru",
           "gateway": {
             "name": "razorpay",
             "keyId": "rzp_test_qa1fixture",
@@ -241,6 +243,8 @@
           "amount": 499,
           "currency": "INR",
           "expiresAt": "2026-12-16T15:30:00Z",
+          "scopeKey": "bengaluru",
+          "scopeName": "Bengaluru",
           "gateway": {
             "name": "mock",
             "keyId": "mock_key_local",
@@ -251,6 +255,69 @@
         }
       },
       "state": "MOCK_GATEWAY"
+    },
+    "checkout.listing-mismatch": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/checkout",
+        "body": {
+          "packageCode": "BOOST_SEARCH",
+          "listingId": "5f1e0000-0000-4000-8000-000000000002",
+          "propertyId": "19574e64-c30e-413e-8464-0b9e785fc5af"
+        },
+        "auth": "S"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "listingId and propertyId name different listings",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "checkout.city-ignored": {
+      "shape": "Checkout",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/checkout",
+        "body": {
+          "packageCode": "BOOST_SEARCH",
+          "listingId": "5f1e0000-0000-4000-8000-000000000002",
+          "city": "mumbai"
+        },
+        "auth": "S"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "orderId": "0bde0000-0000-4000-8000-000000000002",
+          "status": "PENDING",
+          "amount": 499,
+          "currency": "INR",
+          "expiresAt": "2026-12-16T15:30:00Z",
+          "scopeKey": "bengaluru",
+          "scopeName": "Bengaluru",
+          "gateway": {
+            "name": "razorpay",
+            "keyId": "rzp_test_qa1fixture",
+            "gatewayOrderId": "order_QA1Fixture0001",
+            "amountPaise": 49900,
+            "currency": "INR"
+          }
+        }
+      },
+      "notes": "DEC-61: city is ignored, never 400; scopeKey is the listing's (bengaluru)"
     },
     "checkout.listing_not_eligible": {
       "shape": "problem:listing_not_eligible:400",
@@ -446,6 +513,8 @@
           "amount": 499,
           "currency": "INR",
           "expiresAt": "2026-12-16T15:30:00Z",
+          "scopeKey": "bengaluru",
+          "scopeName": "Bengaluru",
           "gateway": {
             "name": "razorpay",
             "keyId": "rzp_test_qa1fixture",

@@ -7,7 +7,7 @@ import hmac
 import json
 
 from .. import gstin as gst
-from ..runner import LiveCheck
+from ..runner import LiveCheck, NotRun
 from ..schema import Any, Arr, Bool, Check, Const, Int, Nullable, Num, Obj, Str
 from .common import DATE, DATETIME, MONEY, NO_STORE, SURFACES_ALL, UUID, ZERO_ID, err, fx
 from .data import LISTINGS, ORDER_IDS, PLACEMENT_IDS
@@ -52,7 +52,9 @@ CHECKOUT = Check(Obj(required={
     "orderId": UUID, "status": Const("PENDING"), "amount": MONEY, "currency": Const("INR"), "expiresAt": DATETIME,
     "gateway": Obj(required={"name": Str(enum=("razorpay", "mock")), "keyId": Str(), "gatewayOrderId": Str(),
                              "amountPaise": Int(min=0), "currency": Const("INR")},
-                   forbid=("keySecret", "secret", "webhookSecret"))}), _paise, "amount")
+                   forbid=("keySecret", "secret", "webhookSecret"))},
+    # DEC-61: the booked scope, always from the listing replica (null for listing packs).
+    optional={"scopeKey": Nullable(Str()), "scopeName": Nullable(Str())}), _paise, "amount")
 CONFIRM_REQ = Obj(required={"gatewayOrderId": Str(), "gatewayPaymentId": Str(), "signature": Str(r"^[0-9a-f]{64}$")})
 ORDER_STATUS = Obj(required={"status": Str()})
 ORDER_PLACEMENT = Obj(required={"placementId": UUID, "surface": Str(enum=SURFACES_ALL), "scopeKey": Str(),
@@ -98,9 +100,9 @@ def _preview(surface, scope, name, cap, free, text):
     return {"surface": surface, "scopeKey": scope, "scopeName": name, "capacity": cap, "freeSlots": free, "text": text}
 
 
-def _checkout(order_key, amount=499, gateway="razorpay"):
+def _checkout(order_key, amount=499, gateway="razorpay", scope=("bengaluru", "Bengaluru")):
     return {"orderId": ORDER_IDS[order_key], "status": "PENDING", "amount": amount, "currency": "INR",
-            "expiresAt": "2026-12-16T15:30:00Z",
+            "expiresAt": "2026-12-16T15:30:00Z", "scopeKey": scope[0], "scopeName": scope[1],
             "gateway": {"name": gateway, "keyId": "rzp_test_qa1fixture" if gateway == "razorpay" else "mock_key_local",
                         "gatewayOrderId": "order_QA1Fixture0001", "amountPaise": int(amount * 100), "currency": "INR"}}
 
@@ -159,6 +161,16 @@ def _fixtures():
     F["checkout"]["requestShape"] = "CheckoutRequest"
     F["checkout.mock"] = fx("Checkout", 201, _checkout("PENDING", gateway="mock"), method="POST",
                             path="/api/v1/checkout", auth="S", state="MOCK_GATEWAY")
+    # DEC-62: listingId is canonical; propertyId is a deprecated alias; both sent and different is refused.
+    F["checkout.listing-mismatch"] = err("invalid_parameter", 400, "listingId and propertyId name different listings",
+                                         method="POST", path="/api/v1/checkout", auth="S",
+                                         req={"packageCode": "BOOST_SEARCH", "listingId": LISTINGS["RENT2"][0],
+                                              "propertyId": LISTINGS["LIVE"][0]})
+    # DEC-61: a client-sent city is ignored; the order is for the listing's own scope.
+    F["checkout.city-ignored"] = fx("Checkout", 201, _checkout("PENDING"), method="POST", path="/api/v1/checkout",
+                                    auth="S", req={"packageCode": "BOOST_SEARCH", "listingId": LISTINGS["RENT2"][0],
+                                                   "city": "mumbai"},
+                                    notes="DEC-61: city is ignored, never 400; scopeKey is the listing's (bengaluru)")
     F["checkout.listing_not_eligible"] = err("listing_not_eligible", 400, "This listing can't be promoted",
                                              method="POST", path="/api/v1/checkout", auth="S")
     for code, detail in [("package_unavailable", "This package is not on sale"), ("sold_out", "All spots are taken"),
@@ -297,6 +309,39 @@ def c_checkout_anon(ctx, a):
     a.status(ctx.request("POST", "/checkout", body={"packageCode": "BOOST_SEARCH"}), 401)
 
 
+def _own_active_listing(ctx) -> dict:
+    mine = ctx.get("/properties/mine", {"status": "ACTIVE", "size": 50}, auth="owner")
+    items = [i for i in ((mine.json or {}).get("content") or []) if i.get("status") == "ACTIVE"]
+    if len(items) < 2:
+        raise NotRun("the owner account needs two ACTIVE listings")
+    return items
+
+
+def c_checkout_listing_mismatch(ctx, a):
+    """DEC-62: listingId and propertyId both sent and different -> 400 invalid_parameter (nothing ordered)."""
+    first, second = _own_active_listing(ctx)[:2]
+    r = ctx.request("POST", "/checkout", auth="owner", body={"packageCode": "BOOST_CITY_HOME",
+                                                             "listingId": first["id"], "propertyId": second["id"]},
+                    headers={"Idempotency-Key": f"qa1-contract-mismatch-{first['id'][:8]}"})
+    a.problem(r, 400, "invalid_parameter")
+
+
+def c_checkout_city_ignored(ctx, a):
+    """DEC-61: a city that is not the listing's is ignored; the order's scope is the listing's."""
+    listing = _own_active_listing(ctx)[0]
+    other = "mumbai" if listing.get("citySlug") != "mumbai" else "pune"
+    r = ctx.request("POST", "/checkout", auth="owner", body={"packageCode": "BOOST_CITY_HOME",
+                                                             "listingId": listing["id"], "city": other},
+                    headers={"Idempotency-Key": f"qa1-contract-city-{listing['id'][:8]}"})
+    a.status(r, 201)
+    a.shape(r, CHECKOUT)
+    body = r.json or {}
+    a.that(body.get("scopeKey") == listing.get("citySlug"),
+           f"booked scope {body.get('scopeKey')!r}, listing is in {listing.get('citySlug')!r}")
+    if body.get("orderId"):
+        ctx.request("POST", f"/orders/{body['orderId']}/cancel", auth="owner")  # give the slot back
+
+
 def c_order_not_mine(ctx, a):
     a.status(ctx.get("/orders/00000000-0000-4000-8000-000000000000", auth="seeker"), 404)
 
@@ -337,6 +382,10 @@ CHECKS = [
     LiveCheck("3.14.packages", "GET /packages: shape, surfaces, preview, no 'verified' promise", c_packages),
     LiveCheck("3.14.packages-scope", "GET /packages?scope=bengaluru-koramangala previews that scope", c_packages_scope),
     LiveCheck("3.14.checkout-anonymous", "checkout anonymous -> 401", c_checkout_anon),
+    LiveCheck("3.14.checkout-listing-mismatch", "listingId and propertyId differ -> 400 (DEC-62)",
+              c_checkout_listing_mismatch, writes=True),
+    LiveCheck("3.14.checkout-city-ignored", "a sent city is ignored; scope is the listing's (DEC-61)",
+              c_checkout_city_ignored, writes=True),
     LiveCheck("3.14.order-not-mine", "someone else's order -> 404", c_order_not_mine),
     LiveCheck("3.14.delivery-not-mine", "someone else's delivery report -> 404", c_delivery_not_mine),
     LiveCheck("3.14.placements-mine-anonymous", "GET /placements/mine anonymous -> 401", c_placements_mine_anon),

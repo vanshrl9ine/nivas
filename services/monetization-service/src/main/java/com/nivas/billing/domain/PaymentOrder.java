@@ -78,10 +78,14 @@ public class PaymentOrder extends AuditableEntity {
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 16)
-    private OrderStatus status = OrderStatus.CREATED;
+    private OrderStatus status = OrderStatus.PENDING;
 
     @Column(name = "gateway", nullable = false, length = 24)
     private String gateway;
+
+    /** The buyer's Idempotency-Key for the checkout that created it (BE2-08). */
+    @Column(name = "idempotency_key", length = 80)
+    private String idempotencyKey;
 
     @Column(name = "gateway_order_id", length = 120)
     private String gatewayOrderId;
@@ -100,6 +104,14 @@ public class PaymentOrder extends AuditableEntity {
 
     @Column(name = "refunded_at")
     private Instant refundedAt;
+
+    /** Unpaid past this, the order expires (checkout time + NIVAS_ORDER_PENDING_TTL). */
+    @Column(name = "expires_at", nullable = false)
+    private Instant expiresAt;
+
+    /** The order this one retried, if any. */
+    @Column(name = "retry_of")
+    private UUID retryOf;
 
     protected PaymentOrder() {
         // for JPA
@@ -131,6 +143,47 @@ public class PaymentOrder extends AuditableEntity {
         this.couponCode = couponCode;
         this.discountPaise = discountPaise;
         this.amountPaise = listPricePaise - discountPaise;
+    }
+
+    public void expiresAt(Instant when) {
+        this.expiresAt = when;
+    }
+
+    public void retries(UUID earlierOrderId) {
+        this.retryOf = earlierOrderId;
+    }
+
+    /** Unpaid past its time. Only a PENDING order expires. */
+    public boolean expire() {
+        if (status != OrderStatus.PENDING) {
+            return false;
+        }
+        this.status = OrderStatus.EXPIRED;
+        this.failureReason = "expired";
+        return true;
+    }
+
+    /** The buyer gave up. Only a PENDING order can be cancelled. */
+    public boolean cancel() {
+        if (status != OrderStatus.PENDING) {
+            return false;
+        }
+        this.status = OrderStatus.CANCELLED;
+        this.failureReason = "cancelled";
+        return true;
+    }
+
+    /**
+     * Money arrived for an order that had already expired or been cancelled:
+     * it is owed back (tech-design §A5.3).
+     */
+    public void markLateCapture(String gatewayPaymentId) {
+        if (!status.canTransitionTo(OrderStatus.REFUND_DUE)) {
+            throw new IllegalStateException("A " + status + " order cannot owe a refund for a late capture");
+        }
+        this.status = OrderStatus.REFUND_DUE;
+        this.gatewayPaymentId = gatewayPaymentId;
+        this.failureReason = "late_capture";
     }
 
     public void attachGatewayOrder(String gatewayOrderId) {
@@ -187,6 +240,14 @@ public class PaymentOrder extends AuditableEntity {
         this.status = OrderStatus.REFUNDED;
         this.gatewayRefundId = gatewayRefundId;
         this.refundedAt = when;
+    }
+
+    public Instant getExpiresAt() {
+        return expiresAt;
+    }
+
+    public UUID getRetryOf() {
+        return retryOf;
     }
 
     public String getGatewayRefundId() {
@@ -255,6 +316,14 @@ public class PaymentOrder extends AuditableEntity {
 
     public String getGateway() {
         return gateway;
+    }
+
+    public void useIdempotencyKey(String key) {
+        this.idempotencyKey = key;
+    }
+
+    public String getIdempotencyKey() {
+        return idempotencyKey;
     }
 
     public String getGatewayOrderId() {

@@ -17,7 +17,8 @@ TITLE = "Promoted placements: serving and counting"
 FILE = "3.10-placements.json"
 
 PAYLOAD_KEYS = {"u", "p", "s", "l", "k", "n", "c", "iat", "exp"}
-TTL = {"WEB": 24 * 3600, "INAPP": 24 * 3600, "EMAIL": 30 * 24 * 3600}
+# DEC-59: INAPP lives as long as EMAIL; WEB stays 24 h. Attribution is still 24 h from the click (DEC-31).
+TTL = {"WEB": 24 * 3600, "INAPP": 30 * 24 * 3600, "EMAIL": 30 * 24 * 3600}
 
 
 def token_problems(item: dict, token_key: str = "impressionToken", channel: str = "WEB") -> list[str]:
@@ -139,7 +140,8 @@ def _token_examples():
                                     iat=FIXED_IAT),
         "email": promo_token(PLACEMENT_IDS["A1"], "ALERT_EMAIL", LISTINGS["R1"][0], "", 1, "EMAIL"),
         "inApp": promo_token(PLACEMENT_IDS["A1"], "ALERT_EMAIL", LISTINGS["R1"][0], "", 1, "INAPP"),
-        "note": "tokens use iat 2026-12-16T15:00:00Z, so WEB/INAPP ones have expired by the time anything runs; "
+        "note": "tokens use iat 2026-12-16T15:00:00Z, so WEB ones (24 h) have expired by the time anything runs "
+                "and INAPP/EMAIL ones (30 d, DEC-59) expire later; "
                 "use `python3 scripts/contract/run.py --mint-promo ...` for fresh ones",
     }
 

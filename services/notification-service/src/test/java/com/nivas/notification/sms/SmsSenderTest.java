@@ -51,6 +51,10 @@ class SmsSenderTest {
         }
         // A real provider is enabled wherever it is configured.
         assertThat(properties("production", "exotel", null).enabled()).isTrue();
+        // B3-W1-6: an unset NIVAS_ENV is told apart, so start-up can warn about it.
+        assertThat(properties(null, "logging", null).environmentSet()).isFalse();
+        assertThat(properties(" ", "logging", null).environmentSet()).isFalse();
+        assertThat(properties("local", "logging", null).environmentSet()).isTrue();
     }
 
     @Test

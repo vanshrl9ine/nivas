@@ -219,7 +219,7 @@ def _resolve(key, state="LIVE"):
 
 def _fixtures():
     F = {}
-    live = seo_detail("LIVE", visibility="PRIVATE", seller="OWNER")
+    live = seo_detail("LIVE", visibility="PRIVATE", seller="OWNER", phone_verified=True)  # revealed (DEC-64)
     F["seo.listing.live"] = fx("SeoListingDetail", 200, live, path="/api/v1/seo/listings/k7m2x9qa",
                                headers=_etag("k7m2x9qa"), state="LIVE")
     F["seo.listing.not-modified"] = fx("NoBody", 304, None, path="/api/v1/seo/listings/k7m2x9qa",

@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.nivas.config.EngagementProperties;
 import com.nivas.listingref.ListingRef;
 import com.nivas.savedsearch.domain.SavedSearch;
+import com.nivas.savedsearch.sponsor.AlertSponsor;
 import com.nivas.searchclient.SearchDtos.SearchRequest;
 
 /**
@@ -47,6 +48,12 @@ public class InstantAlertService {
     private final AlertNotifier notifier;
     private final EngagementProperties properties;
     private final Clock clock;
+    private AlertSponsor sponsors;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setSponsors(AlertSponsor sponsors) {
+        this.sponsors = sponsors;
+    }
 
     public InstantAlertService(SavedSearchRepository repository, SavedSearchService savedSearchService,
             AlertQuota quota, AlertNotifier notifier, EngagementProperties properties, Clock clock) {
@@ -109,8 +116,11 @@ public class InstantAlertService {
         }
 
         quota.releaseOnRollback(saved.getId(), saved.getUserId(), claimed);
-        notifier.notifyNewMatches(saved, List.of(new AlertMatch(listing.getId(), listing.getTitle(),
-                listing.getPrice(), listing.getLocalityName(), listing.getCity())),
+        // Inside the consumer's transaction: the sponsor lookup is one short,
+        // breaker-guarded call, and it fails open.
+        AlertSponsor.Sponsor sponsor = sponsors == null ? null
+                : sponsors.find(saved, criteria, List.of(listing.getId())).orElse(null);
+        notifier.notifyNewMatches(saved, criteria, List.of(AlertComposer.from(listing, null)), null, sponsor,
                 "saved-search:" + saved.getId() + ":listing:" + listing.getId());
         return true;
     }

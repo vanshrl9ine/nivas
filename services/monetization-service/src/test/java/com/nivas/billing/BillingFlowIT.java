@@ -225,11 +225,120 @@ class BillingFlowIT {
         assertThat(outboxCount(EventTypes.ENTITLEMENT_CHANGED, seller)).isZero();
         assertThat(outboxCount(EventTypes.ORDER_PAID, seller)).isEqualTo(1);
 
-        // The seller marks it sold: the slot stays booked but is not served.
+        // The seller marks it sold: the placement is released and not served (BE2-04).
         publishListing(listing, seller, 2, PropertyStatus.SOLD, city);
         await().atMost(Duration.ofSeconds(30)).until(() -> "SOLD".equals(listingStatus(listing)));
         assertThat(internalLive("CITY_HOME_FEATURED", city).path("listingIds").toString())
                 .doesNotContain(listing.toString());
+    }
+
+    /**
+     * BE2-04 (UAT-171): a listing that stops being live gives its slot back at
+     * once, and the order shows the release and a credit note for the days not
+     * delivered. A later snapshot does not credit it twice.
+     */
+    @Test
+    void aClosedListingGivesItsSlotBackWithACreditNote() {
+        UUID seller = UUID.randomUUID();
+        UUID listing = UUID.randomUUID();
+        String city = "Releasepur-" + UUID.randomUUID().toString().substring(0, 8);
+        String scope = com.nivas.common.Slugs.slugify(city);
+        publishListing(listing, seller, 1, PropertyStatus.ACTIVE, city);
+        await().atMost(Duration.ofSeconds(30)).until(() -> listingStatus(listing) != null);
+        int freeBefore = freeFeatured(scope);
+
+        JsonNode checkout = checkout(seller,
+                Map.of("packageCode", "BOOST_CITY_HOME", "propertyId", listing.toString()));
+        pay(checkout.path("gatewayOrderId").asString(), "evt_" + UUID.randomUUID());
+        String orderPath = "/api/v1/orders/" + checkout.path("orderId").asString();
+        assertThat(freeFeatured(scope)).isEqualTo(freeBefore - 1);
+        JsonNode paid = get(orderPath, seller).getBody();
+        assertThat(paid.path("placements")).hasSize(1);
+        assertThat(paid.path("placements").get(0).path("status").asString()).isEqualTo("LIVE");
+        assertThat(paid.path("placements").get(0).path("scopeKey").asString()).isEqualTo(scope);
+        assertThat(paid.path("placements").get(0).path("scopeName").asString()).isEqualTo(city);
+        assertThat(paid.path("creditNotes")).isEmpty();
+
+        publishListing(listing, seller, 2, PropertyStatus.ARCHIVED, city);
+        await().atMost(Duration.ofSeconds(2)).pollInterval(Duration.ofMillis(100))
+                .until(() -> freeFeatured(scope) == freeBefore);
+
+        JsonNode released = get(orderPath, seller).getBody();
+        JsonNode placement = released.path("placements").get(0);
+        String today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString();
+        assertThat(placement.path("status").asString()).isEqualTo("RELEASED");
+        assertThat(placement.path("releasedOn").asString()).isEqualTo(today);
+        assertThat(placement.path("releaseReason").asString()).isEqualTo("LISTING_CLOSED");
+        assertThat(released.path("creditNotes")).hasSize(1);
+        JsonNode note = released.path("creditNotes").get(0);
+        assertThat(note.path("number").asString()).startsWith("NIVCN/");
+        assertThat(note.path("placementId").asString()).isEqualTo(placement.path("placementId").asString());
+        assertThat(note.path("reason").asString()).isEqualTo("LISTING_CLOSED");
+        // It started today, so none of it was delivered: the whole amount comes back.
+        assertThat(note.path("daysUnused").asInt()).isEqualTo(note.path("daysBooked").asInt());
+        assertThat(note.path("totalPaise").asLong()).isEqualTo(released.path("amountPaise").asLong());
+        assertThat(note.path("taxablePaise").asLong() + note.path("cgstPaise").asLong()
+                + note.path("sgstPaise").asLong() + note.path("igstPaise").asLong())
+                .isEqualTo(note.path("totalPaise").asLong());
+        assertThat(note.path("invoiceNumber").asString()).isNotBlank();
+
+        // Sold after archiving, and a redelivery: still one release, one credit note.
+        publishListing(listing, seller, 3, PropertyStatus.SOLD, city);
+        await().atMost(Duration.ofSeconds(30)).until(() -> "SOLD".equals(listingStatus(listing)));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM credit_notes WHERE order_id = ?::uuid", Long.class,
+                checkout.path("orderId").asString())).isEqualTo(1);
+        assertThat(internalLive("CITY_HOME_FEATURED", scope).path("listingIds").toString())
+                .doesNotContain(listing.toString());
+    }
+
+    /** BE2-04 (UAT-238): an admin cancel releases one placement; only an admin may. */
+    @Test
+    void anAdminCancelGivesTheSlotBack() {
+        UUID seller = UUID.randomUUID();
+        UUID listing = UUID.randomUUID();
+        String city = "Cancelpur-" + UUID.randomUUID().toString().substring(0, 8);
+        String scope = com.nivas.common.Slugs.slugify(city);
+        publishListing(listing, seller, 1, PropertyStatus.ACTIVE, city);
+        await().atMost(Duration.ofSeconds(30)).until(() -> listingStatus(listing) != null);
+        int freeBefore = freeFeatured(scope);
+        JsonNode checkout = checkout(seller,
+                Map.of("packageCode", "BOOST_CITY_HOME", "propertyId", listing.toString()));
+        pay(checkout.path("gatewayOrderId").asString(), "evt_" + UUID.randomUUID());
+        String orderPath = "/api/v1/orders/" + checkout.path("orderId").asString();
+        String placementId = get(orderPath, seller).getBody().path("placements").get(0).path("placementId")
+                .asString();
+        String cancel = "/api/v1/admin/placements/" + placementId + "/cancel";
+
+        assertThat(post(cancel, seller, Role.OWNER, Map.of()).getStatusCode().value()).isEqualTo(403);
+        assertThat(freeFeatured(scope)).isEqualTo(freeBefore - 1);
+
+        UUID admin = UUID.randomUUID();
+        assertThat(post(cancel, admin, Role.ADMIN, Map.of()).getStatusCode().value()).isEqualTo(204);
+        assertThat(freeFeatured(scope)).isEqualTo(freeBefore);
+        JsonNode order = get(orderPath, seller).getBody();
+        assertThat(order.path("placements").get(0).path("status").asString()).isEqualTo("RELEASED");
+        assertThat(order.path("placements").get(0).path("releaseReason").asString()).isEqualTo("ADMIN_CANCELLED");
+        assertThat(order.path("creditNotes")).hasSize(1);
+        assertThat(order.path("creditNotes").get(0).path("reason").asString()).isEqualTo("ADMIN_CANCELLED");
+        assertThat(internalLive("CITY_HOME_FEATURED", scope).path("listingIds").toString())
+                .doesNotContain(listing.toString());
+
+        // Again: nothing more happens. Unknown: 404.
+        assertThat(post(cancel, admin, Role.ADMIN, Map.of()).getStatusCode().value()).isEqualTo(204);
+        assertThat(get(orderPath, seller).getBody().path("creditNotes")).hasSize(1);
+        assertThat(post("/api/v1/admin/placements/" + UUID.randomUUID() + "/cancel", admin, Role.ADMIN, Map.of())
+                .getStatusCode().value()).isEqualTo(404);
+    }
+
+    private int freeFeatured(String scope) {
+        var response = http.get().uri(b -> b.path("/api/v1/packages").queryParam("scope", scope).build())
+                .retrieve().toEntity(JsonNode.class);
+        for (JsonNode pkg : response.getBody()) {
+            if ("BOOST_CITY_HOME".equals(pkg.path("code").asString())) {
+                return pkg.path("freeSlots").path("CITY_HOME_FEATURED").asInt();
+            }
+        }
+        throw new AssertionError("BOOST_CITY_HOME is not on sale: " + response.getBody());
     }
 
     /**
@@ -271,7 +380,9 @@ class BillingFlowIT {
         assertThat(jdbc.queryForObject("SELECT gateway_refund_id FROM orders WHERE id = ?", String.class, orderId))
                 .startsWith("rfnd_");
         JsonNode notice = singleOutboxPayload(EventTypes.NOTIFICATION_REQUESTED, late);
-        assertThat(notice.path("template").asString()).isEqualTo("billing.refund");
+        // The catalogue's id (§3.17.4), sent once the refund is confirmed.
+        assertThat(notice.path("template").asString()).isEqualTo("billing.refund_issued");
+        assertThat(notice.path("params").path("reasonCode").asString()).isEqualTo("slot_unavailable");
         assertThat(notice.path("params").path("amount").asString()).isNotBlank();
 
         // Nothing delivered — not even the hero slot, which was free: all or nothing.
@@ -411,17 +522,25 @@ class BillingFlowIT {
         String body = capturedBody(event, checkout.path("gatewayOrderId").asString());
 
         var forged = rawWebhook(body, "0".repeat(64));
+        assertThat(forged.getStatusCode().value()).isEqualTo(401);
         assertThat(forged.getBody().path("fulfilled").asBoolean()).isFalse();
         var unsigned = rawWebhook(body, null);
+        assertThat(unsigned.getStatusCode().value()).isEqualTo(401);
         assertThat(unsigned.getBody().path("fulfilled").asBoolean()).isFalse();
 
         var genuine = rawWebhook(body, gateway.signForTesting(body));
         assertThat(genuine.getBody().path("fulfilled").asBoolean()).as("genuine: %s", genuine.getBody()).isTrue();
         assertThat(get("/api/v1/me/entitlements", seller).getBody().path("packageCode").asString())
                 .isEqualTo("LISTING_5");
-        // Every delivery is still on record for inspection, and the replay guard still holds.
+        // Every delivery is still on record for inspection, and the replay guard
+        // still holds. The two unverified ones are kept as hashes only (BE2-08),
+        // under the body's hash rather than the event id the body claims.
         assertThat(jdbc.queryForObject("SELECT count(*) FROM payment_events WHERE event_id = ?", Long.class, event))
-                .isEqualTo(3);
+                .isEqualTo(1);
+        List<String> rejected = jdbc.queryForList(
+                "SELECT payload->>'bodySha256' FROM payment_events WHERE event_id = ? AND NOT signature_valid",
+                String.class, "rejected:" + sha256(body));
+        assertThat(rejected).containsExactly(sha256(body), sha256(body));
         assertThat(rawWebhook(body, gateway.signForTesting(body)).getBody().path("fulfilled").asBoolean()).isFalse();
         assertThat(outboxCount(EventTypes.ORDER_PAID, seller)).isEqualTo(1);
     }
@@ -470,6 +589,11 @@ class BillingFlowIT {
      * Since BE2-14 the scope is taken from the listing replica and whatever the
      * client sends is ignored, so the order is for the listing's own city slug
      * however the client spells another city or its own.
+     *
+     * <p>DEC-61 (ruling on DEC-42): a client city is ignored, never refused, and
+     * the responses show the booked scope. DEC-62: {@code listingId} is
+     * canonical, {@code propertyId} a deprecated alias, and the two naming
+     * different listings is 400 {@code invalid_parameter}.
      */
     @Test
     void aCityPlacementMustBeForTheListingsOwnCity() {
@@ -485,6 +609,27 @@ class BillingFlowIT {
                 "propertyId", listing.toString(), "city", "Nowhere-" + UUID.randomUUID()));
         assertThat(elsewhere.getStatusCode().value()).as("%s", elsewhere.getBody()).isEqualTo(201);
         assertThat(orderScope(elsewhere.getBody())).isEqualTo(citySlug);
+        assertThat(elsewhere.getBody().path("scopeKey").asString()).isEqualTo(citySlug);
+        assertThat(elsewhere.getBody().path("scopeName").asString()).isEqualTo(city);
+        assertThat(elsewhere.getBody().path("listingId").asString()).isEqualTo(listing.toString());
+        JsonNode order = get("/api/v1/orders/" + elsewhere.getBody().path("orderId").asString(), seller).getBody();
+        assertThat(order.path("scopeKey").asString()).isEqualTo(citySlug);
+        assertThat(order.path("scopeName").asString()).isEqualTo(city);
+        assertThat(order.path("listingId").asString()).isEqualTo(listing.toString());
+
+        // listingId is the contract's name; the old name still works, and both
+        // naming different listings is refused rather than guessed at.
+        var canonical = post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "BOOST_CITY_HOME",
+                "listingId", listing.toString()));
+        assertThat(canonical.getStatusCode().value()).as("%s", canonical.getBody()).isEqualTo(201);
+        assertThat(orderScope(canonical.getBody())).isEqualTo(citySlug);
+        var same = post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "BOOST_CITY_HOME",
+                "listingId", listing.toString(), "propertyId", listing.toString()));
+        assertThat(same.getStatusCode().value()).isEqualTo(201);
+        var differ = post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "BOOST_CITY_HOME",
+                "listingId", listing.toString(), "propertyId", UUID.randomUUID().toString()));
+        assertThat(differ.getStatusCode().value()).isEqualTo(400);
+        assertThat(differ.getBody().path("code").asString()).isEqualTo("invalid_parameter");
 
         var own = post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "BOOST_CITY_HOME",
                 "propertyId", listing.toString(), "city", " " + city.toUpperCase() + " "));
@@ -648,6 +793,15 @@ class BillingFlowIT {
                 null, now, null, now, now);
         String message = codec.write(codec.envelope(EventTypes.LISTING_CHANGED, id.toString(), version, snapshot));
         kafka.send(Topics.LISTING, id.toString(), message).join();
+    }
+
+    private static String sha256(String text) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     private static <T> List<T> runTogether(List<Callable<T>> tasks) throws Exception {

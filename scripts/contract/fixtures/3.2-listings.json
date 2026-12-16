@@ -79,7 +79,7 @@
           "seller": {
             "displayName": "Priya S.",
             "type": "OWNER",
-            "phoneVerified": false,
+            "phoneVerified": true,
             "agencyName": null,
             "reraNumber": null,
             "reraState": null
@@ -831,7 +831,7 @@
           "seller": {
             "displayName": "Priya S.",
             "type": "OWNER",
-            "phoneVerified": false,
+            "phoneVerified": true,
             "agencyName": null,
             "reraNumber": null,
             "reraState": null

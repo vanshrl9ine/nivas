@@ -62,6 +62,9 @@ public class SavedSearchService {
         return toResponse(tx.execute(status -> {
             SavedSearch saved = requireOwned(id, userId);
             saved.update(request.name().trim(), serialise(request.criteria()), request.alertFrequency());
+            if (request.channels() != null) {
+                saved.setChannels(request.channels().email(), request.channels().inApp());
+            }
             return repository.save(saved);
         }), true);
     }
@@ -75,8 +78,12 @@ public class SavedSearchService {
             throw new ConflictException("You already have a saved search called \"" + request.name().trim() + "\"");
         }
 
-        SavedSearch saved = repository.save(new SavedSearch(
-                userId, request.name().trim(), serialise(request.criteria()), request.alertFrequency()));
+        SavedSearch created = new SavedSearch(
+                userId, request.name().trim(), serialise(request.criteria()), request.alertFrequency());
+        if (request.channels() != null) {
+            created.setChannels(request.channels().email(), request.channels().inApp());
+        }
+        SavedSearch saved = repository.save(created);
 
         log.info("Saved search {} created for user {}", saved.getId(), userId);
         return saved;
@@ -123,6 +130,7 @@ public class SavedSearchService {
                 saved.getName(),
                 criteria,
                 saved.getAlertFrequency(),
+                new com.nivas.savedsearch.dto.SavedSearchDtos.Channels(saved.isEmailAlerts(), saved.isInAppAlerts()),
                 saved.getLastAlertedAt(),
                 saved.getCreatedAt(),
                 newMatches);

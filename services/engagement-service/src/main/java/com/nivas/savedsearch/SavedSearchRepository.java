@@ -31,14 +31,27 @@ public interface SavedSearchRepository extends JpaRepository<SavedSearch, UUID> 
      * {@link AlertFrequency}, and duplicating it in a query is how the two drift
      * apart. This narrows to candidates; the entity makes the call.
      *
+     * <p>One frequency at a time: INSTANT on the sweep, DAILY and WEEKLY on the
+     * digest schedule. Searches with both channels off are not candidates.
+     *
      * <p>Backed by {@code ix_saved_searches_due}.
      */
     @Query("""
             SELECT s FROM SavedSearch s
-            WHERE s.alertFrequency <> com.nivas.savedsearch.domain.AlertFrequency.NONE
+            WHERE s.alertFrequency = :frequency AND (s.emailAlerts = true OR s.inAppAlerts = true)
             ORDER BY s.lastAlertedAt ASC NULLS FIRST
             """)
-    List<SavedSearch> findAlertCandidates(Pageable pageable);
+    List<SavedSearch> findAlertCandidates(@Param("frequency") AlertFrequency frequency, Pageable pageable);
+
+    List<SavedSearch> findByUserId(UUID userId);
+
+    /** Every alerting search of one frequency, for a digest run. */
+    @Query("""
+            SELECT s.id FROM SavedSearch s
+            WHERE s.alertFrequency = :frequency AND (s.emailAlerts = true OR s.inAppAlerts = true)
+            ORDER BY s.lastAlertedAt ASC NULLS FIRST
+            """)
+    List<UUID> findAlertCandidateIds(@Param("frequency") AlertFrequency frequency);
 
     long countByAlertFrequencyNot(AlertFrequency frequency);
 
@@ -56,7 +69,7 @@ public interface SavedSearchRepository extends JpaRepository<SavedSearch, UUID> 
      */
     @Query(value = """
             SELECT * FROM saved_searches
-            WHERE alert_frequency = 'INSTANT'
+            WHERE alert_frequency = 'INSTANT' AND (email_alerts OR in_app_alerts)
               AND (NULLIF(btrim(criteria ->> 'city'), '') IS NULL OR lower(btrim(criteria ->> 'city')) = :city)
             """, nativeQuery = true)
     List<SavedSearch> findInstantCandidates(@Param("city") String city);

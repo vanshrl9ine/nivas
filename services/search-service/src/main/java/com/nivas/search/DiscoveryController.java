@@ -95,9 +95,12 @@ public class DiscoveryController {
 
     /**
      * Live listings like this one, in the same city and of the same listing type
-     * (F-05). {@code size} above 12 is capped rather than refused (DEC-45); below
-     * 1 it is {@code invalid_parameter}. An unknown or no longer live listing
-     * answers {@code []}.
+     * (F-05). Below 1, {@code size} is {@code invalid_parameter}. An unknown or no
+     * longer live listing answers {@code []}.
+     *
+     * <p>Above 12, {@code size} is capped rather than refused; below 1 or not a
+     * number it is 400 {@code invalid_parameter} (DEC-60, the tech director's
+     * ruling on DEC-45).
      */
     @GetMapping("/properties/{propertyId}/similar")
     @Operation(summary = "Live listings comparable to this one in the same city, by text, distance and price")

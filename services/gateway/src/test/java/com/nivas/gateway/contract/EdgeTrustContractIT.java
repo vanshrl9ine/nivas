@@ -188,6 +188,25 @@ class EdgeTrustContractIT {
         assertThat(wrong).as("routes that miss their service").isEmpty();
     }
 
+    /**
+     * Review B1-W1-2: the edge key lifts read limits only. A POST with the key is not marked trusted downstream
+     * (the services' write buckets then key on the client address) and is held to the per-IP flood limit, so an
+     * anonymous enquiry sent through the web server, or with a leaked key, still gets 429.
+     */
+    @Test
+    @Order(97)
+    void trustedKeyDoesNotLiftWriteLimits() throws Exception {
+        String enquiry = "/api/v1/properties/11111111-1111-1111-1111-111111111111/leads";
+        HttpResponse<String> first = send("POST", enquiry, Map.of("X-Nivas-Edge-Key", EDGE_KEY));
+        assertThat(first.body()).startsWith("lead|").doesNotContain(EDGE_KEY);
+        assertThat(header(first.body(), "x-nivas-edge-trusted")).as("a write is never edge-trusted").isEmpty();
+        HttpResponse<String> last = first;
+        for (int i = 0; i < IP_PERMITS + 50 && last.statusCode() != 429; i++) {
+            last = send("POST", enquiry, Map.of("X-Nivas-Edge-Key", EDGE_KEY));
+        }
+        assertThat(last.statusCode()).as("edge-keyed POSTs after the per-IP limit").isEqualTo(429);
+    }
+
     /** BE1-07 acceptance: the trusted SSR key is not held to the per-IP flood limit. */
     @Test
     @Order(98)
