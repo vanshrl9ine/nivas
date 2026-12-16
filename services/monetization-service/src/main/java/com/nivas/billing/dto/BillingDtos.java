@@ -9,6 +9,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.nivas.analytics.MeasurementProtocolSender;
 import com.nivas.billing.InvalidParameterException;
 import com.nivas.billing.OrderPlacements;
 import com.nivas.billing.creditnote.CreditNoteService;
@@ -102,6 +103,10 @@ public final class BillingDtos {
      * scope or city field: the scope always comes from the listing replica
      * (DEC-61), and one sent anyway is ignored like any unknown field.
      */
+    /** {@code analytics} on a checkout: {@code {gaClientId}}. */
+    public record CheckoutAnalytics(String gaClientId) {
+    }
+
     public record CheckoutRequest(
             @NotBlank @Size(max = 48) String packageCode,
             /** Required for BOOST and AUDIENCE_MAXIMIZER; ignored otherwise. */
@@ -114,10 +119,21 @@ public final class BillingDtos {
              * The buyer's state, for GST place of supply. Omitted means the
              * seller's own state, which is CGST + SGST.
              */
-            @Size(max = 80) String buyerState) {
+            @Size(max = 80) String buyerState,
+            /**
+             * Optional: GA's client id, sent by the web only when the buyer
+             * consented to analytics (BE2-26). One not shaped like GA's is
+             * ignored, not refused.
+             */
+            CheckoutAnalytics analytics) {
 
         public static CheckoutRequest of(String packageCode, UUID listingId, String couponCode, String buyerState) {
-            return new CheckoutRequest(packageCode, listingId, null, couponCode, buyerState);
+            return new CheckoutRequest(packageCode, listingId, null, couponCode, buyerState, null);
+        }
+
+        /** The consented GA client id, if one of GA's shape was sent. */
+        public String gaClientId() {
+            return analytics == null ? null : MeasurementProtocolSender.acceptableClientId(analytics.gaClientId());
         }
 
         /** The listing to promote, from whichever field carried it. */

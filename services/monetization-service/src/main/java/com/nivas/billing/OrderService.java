@@ -20,11 +20,13 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.nivas.analytics.MeasurementProtocolSender;
 import com.nivas.billing.domain.OrderStatus;
 import com.nivas.billing.domain.PackageType;
 import com.nivas.billing.domain.PaymentEvent;
 import com.nivas.billing.domain.PaymentOrder;
 import com.nivas.billing.domain.SalesPackage;
+import com.nivas.billing.dto.BillingDtos.CheckoutAnalytics;
 import com.nivas.billing.dto.BillingDtos.CheckoutRequest;
 import com.nivas.billing.dto.BillingDtos.CheckoutResponse;
 import com.nivas.billing.dto.BillingDtos.OrderResponse;
@@ -95,6 +97,7 @@ public class OrderService {
     private final CouponService couponService;
     private final InvoiceService invoiceService;
     private final InvoiceRepository invoiceRepository;
+    private final MeasurementProtocolSender measurementProtocol;
     private final OutboxRecorder outbox;
     private final SaleGate saleGate;
     private final Clock clock;
@@ -109,8 +112,10 @@ public class OrderService {
             PlacementService placementService, CouponService couponService, InvoiceService invoiceService,
             InvoiceRepository invoiceRepository, OutboxRecorder outbox, SaleGate saleGate, Clock clock,
             MeterRegistry meterRegistry, OrderPlacements orderPlacements, CreditNoteService creditNotes,
-            RejectedWebhookLimiter rejectedWebhooks, JdbcClient jdbc, PaymentProperties payments) {
+            RejectedWebhookLimiter rejectedWebhooks, JdbcClient jdbc, PaymentProperties payments,
+            MeasurementProtocolSender measurementProtocol) {
         this.jdbc = jdbc;
+        this.measurementProtocol = measurementProtocol;
         this.payments = payments;
         this.orderPlacements = orderPlacements;
         this.creditNotes = creditNotes;
@@ -216,6 +221,7 @@ public class OrderService {
         newOrder.useIdempotencyKey(key);
         newOrder.expiresAt(clock.instant().plus(payments.orderTtl()));
         newOrder.retries(retryOf);
+        newOrder.useGaClientId(request.gaClientId());
         PaymentOrder order = orderRepository.saveAndFlush(newOrder);
 
         if (request.couponCode() != null && !request.couponCode().isBlank()) {
@@ -637,6 +643,9 @@ public class OrderService {
         outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, order.getUserId().toString(), 0,
                 new NotificationRequested("order:" + order.getId() + ":receipt", "billing.receipt",
                         order.getUserId(), null, null, params));
+        // GA4 purchase, server side (BE2-26): queued in this same transaction,
+        // so only a committed payment is ever reported, and only once.
+        measurementProtocol.queuePurchase(order);
     }
 
     // -- reads ---------------------------------------------------------------
@@ -796,8 +805,9 @@ public class OrderService {
                     "Only a failed, expired or cancelled order can be tried again; this one is "
                             + order.getStatus());
         }
-        CheckoutRequest again = CheckoutRequest.of(order.getSalesPackage().getCode(), order.getPropertyId(),
-                order.getCouponCode(), order.getBuyerState());
+        CheckoutRequest again = new CheckoutRequest(order.getSalesPackage().getCode(), order.getPropertyId(),
+                null, order.getCouponCode(), order.getBuyerState(),
+                new CheckoutAnalytics(order.getGaClientId()));
         return checkout(userId, again, null, order.getId());
     }
 

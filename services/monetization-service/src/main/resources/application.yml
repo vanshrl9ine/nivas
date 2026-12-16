@@ -117,6 +117,15 @@ nivas:
     gst-rate-percent: 18
     invoice-prefix: NIV
     subscription-expiry-interval: PT5M
+  analytics:
+    # Server-side GA4 purchase (BE2-26). Off unless enabled with a measurement
+    # id and API secret; only orders whose checkout carried a consented GA
+    # client id are sent. The secret is never logged.
+    ga-mp:
+      enabled: ${NIVAS_GA_MP_ENABLED:false}
+      measurement-id: ${NIVAS_GA_MEASUREMENT_ID:}
+      api-secret: ${NIVAS_GA_API_SECRET:}
+      base-url: ${NIVAS_GA_MP_BASE_URL:https://www.google-analytics.com}
 
 springdoc:
   swagger-ui:

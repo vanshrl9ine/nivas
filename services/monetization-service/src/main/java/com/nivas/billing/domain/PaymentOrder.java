@@ -73,6 +73,14 @@ public class PaymentOrder extends AuditableEntity {
     @Column(name = "buyer_state", length = 80)
     private String buyerState;
 
+    /**
+     * GA's client id from the buyer's browser, sent at checkout only with
+     * analytics consent (BE2-26); used for the server-side purchase and
+     * nothing else.
+     */
+    @Column(name = "ga_client_id", length = 64)
+    private String gaClientId;
+
     @Column(name = "currency", nullable = false, length = 3)
     private String currency = "INR";
 
@@ -151,6 +159,10 @@ public class PaymentOrder extends AuditableEntity {
 
     public void retries(UUID earlierOrderId) {
         this.retryOf = earlierOrderId;
+    }
+
+    public void useGaClientId(String clientId) {
+        this.gaClientId = clientId;
     }
 
     /** Unpaid past its time. Only a PENDING order expires. */
@@ -288,6 +300,10 @@ public class PaymentOrder extends AuditableEntity {
 
     public String getBuyerState() {
         return buyerState;
+    }
+
+    public String getGaClientId() {
+        return gaClientId;
     }
 
     public SalesPackage getSalesPackage() {
