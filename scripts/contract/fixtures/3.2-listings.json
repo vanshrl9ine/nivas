@@ -1,0 +1,1824 @@
+{
+  "formatVersion": 1,
+  "section": "3.2",
+  "title": "Listing identity, SEO detail and sitemap feed",
+  "ticket": "QA1-B",
+  "generatedBy": "python3 scripts/contract/run.py --build-fixtures",
+  "fixtures": {
+    "seo.listing.live": {
+      "shape": "SeoListingDetail",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/k7m2x9qa"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "ETag": "W/\"k7m2x9qa-v3\"",
+          "Last-Modified": "Wed, 16 Dec 2026 14:06:43 GMT",
+          "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=600"
+        },
+        "body": {
+          "id": "19574e64-c30e-413e-8464-0b9e785fc5af",
+          "ref": "k7m2x9qa",
+          "slug": "3-bhk-independent-house-for-sale-in-koramangala-bengaluru",
+          "status": "ACTIVE",
+          "listingType": "SALE",
+          "propertyType": "INDEPENDENT_HOUSE",
+          "title": "Sunlit 3 BHK near the metro in Koramangala",
+          "description": "A sunlit 3 bhk near the metro in koramangala with good light, close to shops, schools and public transport.",
+          "price": 15400000,
+          "pricePerSqft": 11719.94,
+          "maintenanceMonthly": null,
+          "securityDeposit": null,
+          "priceNegotiable": false,
+          "availableFrom": "2027-01-01",
+          "bedrooms": 3,
+          "bathrooms": 3,
+          "balconies": 1,
+          "furnishing": "SEMI_FURNISHED",
+          "carpetAreaSqft": 1314,
+          "builtUpAreaSqft": 1511,
+          "floorNumber": 1,
+          "totalFloors": 4,
+          "ageYears": 5,
+          "facing": "EAST",
+          "possessionStatus": "READY_TO_MOVE",
+          "tenantPreference": null,
+          "reraId": null,
+          "city": {
+            "slug": "bengaluru",
+            "name": "Bengaluru",
+            "state": "Karnataka"
+          },
+          "locality": {
+            "slug": "bengaluru-koramangala",
+            "urlSlug": "koramangala",
+            "name": "Koramangala"
+          },
+          "addressVisibility": "PRIVATE",
+          "addressLine": null,
+          "pincode": "560034",
+          "latitude": 12.94,
+          "longitude": 77.62,
+          "amenities": [
+            "LIFT",
+            "PARKING"
+          ],
+          "images": [
+            {
+              "url": "https://img.nivas.example/m/k7m2x9qa-0/1600.jpg",
+              "caption": null,
+              "width": 1200,
+              "height": 800,
+              "position": 0,
+              "og": "https://img.nivas.example/m/k7m2x9qa-0/og.jpg"
+            }
+          ],
+          "seller": {
+            "displayName": "Priya S.",
+            "type": "OWNER",
+            "phoneVerified": false,
+            "agencyName": null,
+            "reraNumber": null,
+            "reraState": null
+          },
+          "contactPreference": "PHONE_AND_ENQUIRY",
+          "publishedAt": "2026-12-10T09:00:00Z",
+          "updatedAt": "2026-12-16T14:06:43Z",
+          "expiresAt": "2027-03-10T09:00:00Z"
+        }
+      },
+      "state": "LIVE"
+    },
+    "seo.listing.not-modified": {
+      "shape": "NoBody",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/k7m2x9qa",
+        "headers": {
+          "If-None-Match": "W/\"k7m2x9qa-v3\""
+        }
+      },
+      "response": {
+        "status": 304,
+        "headers": {
+          "ETag": "W/\"k7m2x9qa-v3\"",
+          "Last-Modified": "Wed, 16 Dec 2026 14:06:43 GMT",
+          "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=600"
+        },
+        "body": null
+      }
+    },
+    "seo.listing.rent-owner": {
+      "shape": "SeoListingDetail",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/p2rnt7km"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "ETag": "W/\"p2rnt7km-v3\"",
+          "Last-Modified": "Wed, 16 Dec 2026 14:06:43 GMT",
+          "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=600"
+        },
+        "body": {
+          "id": "5f1e0000-0000-4000-8000-000000000002",
+          "ref": "p2rnt7km",
+          "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+          "status": "ACTIVE",
+          "listingType": "RENT",
+          "propertyType": "APARTMENT",
+          "title": "Bright 2 BHK with a balcony in Koramangala",
+          "description": "A bright 2 bhk with a balcony in koramangala with good light, close to shops, schools and public transport.",
+          "price": 63500,
+          "pricePerSqft": 70.56,
+          "maintenanceMonthly": 3000,
+          "securityDeposit": 190500,
+          "priceNegotiable": false,
+          "availableFrom": "2027-01-01",
+          "bedrooms": 2,
+          "bathrooms": 2,
+          "balconies": 1,
+          "furnishing": "SEMI_FURNISHED",
+          "carpetAreaSqft": 900,
+          "builtUpAreaSqft": 1035,
+          "floorNumber": 1,
+          "totalFloors": 4,
+          "ageYears": 5,
+          "facing": "EAST",
+          "possessionStatus": "READY_TO_MOVE",
+          "tenantPreference": "ANY",
+          "reraId": null,
+          "city": {
+            "slug": "bengaluru",
+            "name": "Bengaluru",
+            "state": "Karnataka"
+          },
+          "locality": {
+            "slug": "bengaluru-koramangala",
+            "urlSlug": "koramangala",
+            "name": "Koramangala"
+          },
+          "addressVisibility": "PRIVATE",
+          "addressLine": null,
+          "pincode": "560034",
+          "latitude": 12.94,
+          "longitude": 77.62,
+          "amenities": [
+            "LIFT",
+            "PARKING"
+          ],
+          "images": [
+            {
+              "url": "https://img.nivas.example/m/p2rnt7km-0/1600.jpg",
+              "caption": null,
+              "width": 1200,
+              "height": 800,
+              "position": 0,
+              "og": "https://img.nivas.example/m/p2rnt7km-0/og.jpg"
+            },
+            {
+              "url": "https://img.nivas.example/m/p2rnt7km-1/1600.jpg",
+              "caption": null,
+              "width": 1200,
+              "height": 800,
+              "position": 1,
+              "og": "https://img.nivas.example/m/p2rnt7km-1/og.jpg"
+            },
+            {
+              "url": "https://img.nivas.example/m/p2rnt7km-2/1600.jpg",
+              "caption": null,
+              "width": 1200,
+              "height": 800,
+              "position": 2,
+              "og": "https://img.nivas.example/m/p2rnt7km-2/og.jpg"
+            }
+          ],
+          "seller": {
+            "displayName": "Priya S.",
+            "type": "OWNER",
+            "phoneVerified": true,
+            "agencyName": null,
+            "reraNumber": null,
+            "reraState": null
+          },
+          "contactPreference": "PHONE_AND_ENQUIRY",
+          "publishedAt": "2026-12-10T09:00:00Z",
+          "updatedAt": "2026-12-16T14:06:43Z",
+          "expiresAt": "2027-03-10T09:00:00Z"
+        }
+      },
+      "state": "LIVE"
+    },
+    "seo.listing.agent-public": {
+      "shape": "SeoListingDetail",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/a9entp4b"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "ETag": "W/\"a9entp4b-v3\"",
+          "Last-Modified": "Wed, 16 Dec 2026 14:06:43 GMT",
+          "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=600"
+        },
+        "body": {
+          "id": "5f1e0000-0000-4000-8000-000000000003",
+          "ref": "a9entp4b",
+          "slug": "2-bhk-apartment-for-rent-in-hsr-layout-bengaluru",
+          "status": "ACTIVE",
+          "listingType": "RENT",
+          "propertyType": "APARTMENT",
+          "title": "Corner 2 BHK close to HSR BDA complex",
+          "description": "A corner 2 bhk close to hsr bda complex with good light, close to shops, schools and public transport.",
+          "price": 48000,
+          "pricePerSqft": 48.98,
+          "maintenanceMonthly": 3000,
+          "securityDeposit": 144000,
+          "priceNegotiable": false,
+          "availableFrom": "2027-01-01",
+          "bedrooms": 2,
+          "bathrooms": 2,
+          "balconies": 1,
+          "furnishing": "SEMI_FURNISHED",
+          "carpetAreaSqft": 980,
+          "builtUpAreaSqft": 1127,
+          "floorNumber": 1,
+          "totalFloors": 4,
+          "ageYears": 5,
+          "facing": "EAST",
+          "possessionStatus": "READY_TO_MOVE",
+          "tenantPreference": "ANY",
+          "reraId": null,
+          "city": {
+            "slug": "bengaluru",
+            "name": "Bengaluru",
+            "state": "Karnataka"
+          },
+          "locality": {
+            "slug": "bengaluru-hsr-layout",
+            "urlSlug": "hsr-layout",
+            "name": "HSR Layout"
+          },
+          "addressVisibility": "PUBLIC",
+          "addressLine": "188, 5th Cross, 6th Block",
+          "pincode": "560034",
+          "latitude": 12.935,
+          "longitude": 77.624,
+          "amenities": [
+            "LIFT",
+            "PARKING"
+          ],
+          "images": [
+            {
+              "url": "https://img.nivas.example/m/a9entp4b-0/1600.jpg",
+              "caption": null,
+              "width": 1200,
+              "height": 800,
+              "position": 0,
+              "og": "https://img.nivas.example/m/a9entp4b-0/og.jpg"
+            }
+          ],
+          "seller": {
+            "displayName": "Ravi K.",
+            "type": "AGENT",
+            "phoneVerified": true,
+            "agencyName": "Southside Homes",
+            "reraNumber": "PRM/KA/RERA/1251/309/AG/180223/001234",
+            "reraState": "Karnataka"
+          },
+          "contactPreference": "PHONE_AND_ENQUIRY",
+          "publishedAt": "2026-12-10T09:00:00Z",
+          "updatedAt": "2026-12-16T14:06:43Z",
+          "expiresAt": "2027-03-10T09:00:00Z"
+        }
+      },
+      "state": "AGENT_PUBLIC_ADDRESS"
+    },
+    "seo.listing.script-title": {
+      "shape": "SeoListingDetail",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/x5scr1pt"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "ETag": "W/\"x5scr1pt-v3\"",
+          "Last-Modified": "Wed, 16 Dec 2026 14:06:43 GMT",
+          "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=600"
+        },
+        "body": {
+          "id": "5f1e0000-0000-4000-8000-000000000004",
+          "ref": "x5scr1pt",
+          "slug": "1-bhk-apartment-for-rent-in-hebbal-bengaluru",
+          "status": "ACTIVE",
+          "listingType": "RENT",
+          "propertyType": "APARTMENT",
+          "title": "Cosy 1 BHK </script><script>alert(1)</script> in Hebbal",
+          "description": "Line one </script><script>alert(2)</script> & more",
+          "price": 26000,
+          "pricePerSqft": 50.0,
+          "maintenanceMonthly": 3000,
+          "securityDeposit": 78000,
+          "priceNegotiable": false,
+          "availableFrom": "2027-01-01",
+          "bedrooms": 1,
+          "bathrooms": 1,
+          "balconies": 1,
+          "furnishing": "SEMI_FURNISHED",
+          "carpetAreaSqft": 520,
+          "builtUpAreaSqft": 598,
+          "floorNumber": 1,
+          "totalFloors": 4,
+          "ageYears": 5,
+          "facing": "EAST",
+          "possessionStatus": "READY_TO_MOVE",
+          "tenantPreference": "ANY",
+          "reraId": null,
+          "city": {
+            "slug": "bengaluru",
+            "name": "Bengaluru",
+            "state": "Karnataka"
+          },
+          "locality": {
+            "slug": "bengaluru-hebbal",
+            "urlSlug": "hebbal",
+            "name": "Hebbal"
+          },
+          "addressVisibility": "PRIVATE",
+          "addressLine": null,
+          "pincode": "560034",
+          "latitude": 12.94,
+          "longitude": 77.62,
+          "amenities": [
+            "LIFT",
+            "PARKING"
+          ],
+          "images": [
+            {
+              "url": "https://img.nivas.example/m/x5scr1pt-0/1600.jpg",
+              "caption": null,
+              "width": 1200,
+              "height": 800,
+              "position": 0,
+              "og": "https://img.nivas.example/m/x5scr1pt-0/og.jpg"
+            }
+          ],
+          "seller": {
+            "displayName": "Priya S.",
+            "type": "OWNER",
+            "phoneVerified": false,
+            "agencyName": null,
+            "reraNumber": null,
+            "reraState": null
+          },
+          "contactPreference": "PHONE_AND_ENQUIRY",
+          "publishedAt": "2026-12-10T09:00:00Z",
+          "updatedAt": "2026-12-16T14:06:43Z",
+          "expiresAt": "2027-03-10T09:00:00Z"
+        }
+      },
+      "state": "SCRIPT_TITLE",
+      "notes": "title/description contain </script>: JSON-LD must escape"
+    },
+    "seo.listing.office": {
+      "shape": "SeoListingDetail",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/0ff1cesp"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "ETag": "W/\"0ff1cesp-v3\"",
+          "Last-Modified": "Wed, 16 Dec 2026 14:06:43 GMT",
+          "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=600"
+        },
+        "body": {
+          "id": "5f1e0000-0000-4000-8000-000000000005",
+          "ref": "0ff1cesp",
+          "slug": "office-space-for-rent-in-koramangala-bengaluru",
+          "status": "ACTIVE",
+          "listingType": "RENT",
+          "propertyType": "OFFICE",
+          "title": "Furnished office floor on 80 Feet Road",
+          "description": "A furnished office floor on 80 feet road with good light, close to shops, schools and public transport.",
+          "price": 180000,
+          "pricePerSqft": 75.0,
+          "maintenanceMonthly": 3000,
+          "securityDeposit": 540000,
+          "priceNegotiable": false,
+          "availableFrom": "2027-01-01",
+          "bedrooms": null,
+          "bathrooms": null,
+          "balconies": null,
+          "furnishing": null,
+          "carpetAreaSqft": 2400,
+          "builtUpAreaSqft": 2760,
+          "floorNumber": 1,
+          "totalFloors": 4,
+          "ageYears": 5,
+          "facing": "EAST",
+          "possessionStatus": "READY_TO_MOVE",
+          "tenantPreference": null,
+          "reraId": null,
+          "city": {
+            "slug": "bengaluru",
+            "name": "Bengaluru",
+            "state": "Karnataka"
+          },
+          "locality": {
+            "slug": "bengaluru-koramangala",
+            "urlSlug": "koramangala",
+            "name": "Koramangala"
+          },
+          "addressVisibility": "PUBLIC",
+          "addressLine": "188, 5th Cross, 6th Block",
+          "pincode": "560034",
+          "latitude": 12.935,
+          "longitude": 77.624,
+          "amenities": [
+            "LIFT",
+            "PARKING"
+          ],
+          "images": [
+            {
+              "url": "https://img.nivas.example/m/0ff1cesp-0/1600.jpg",
+              "caption": null,
+              "width": 1200,
+              "height": 800,
+              "position": 0,
+              "og": "https://img.nivas.example/m/0ff1cesp-0/og.jpg"
+            }
+          ],
+          "seller": {
+            "displayName": "Ravi K.",
+            "type": "AGENT",
+            "phoneVerified": false,
+            "agencyName": "Southside Homes",
+            "reraNumber": "PRM/KA/RERA/1251/309/AG/180223/001234",
+            "reraState": "Karnataka"
+          },
+          "contactPreference": "PHONE_AND_ENQUIRY",
+          "publishedAt": "2026-12-10T09:00:00Z",
+          "updatedAt": "2026-12-16T14:06:43Z",
+          "expiresAt": "2027-03-10T09:00:00Z"
+        }
+      },
+      "state": "OFFICE",
+      "notes": "commercial detail pages are noindex (PD-D7)"
+    },
+    "seo.listing.enquiries-only": {
+      "shape": "SeoListingDetail",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/h3bba12x"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "ETag": "W/\"h3bba12x-v3\"",
+          "Last-Modified": "Wed, 16 Dec 2026 14:06:43 GMT",
+          "Cache-Control": "public, max-age=60, s-maxage=300, stale-while-revalidate=600"
+        },
+        "body": {
+          "id": "5f1e0000-0000-4000-8000-000000000011",
+          "ref": "h3bba12x",
+          "slug": "2-bhk-villa-for-rent-in-hebbal-bengaluru",
+          "status": "ACTIVE",
+          "listingType": "RENT",
+          "propertyType": "VILLA",
+          "title": "Lake-view 2 BHK villa in Hebbal",
+          "description": "A lake-view 2 bhk villa in hebbal with good light, close to shops, schools and public transport.",
+          "price": 91500,
+          "pricePerSqft": 85.51,
+          "maintenanceMonthly": 3000,
+          "securityDeposit": 274500,
+          "priceNegotiable": false,
+          "availableFrom": "2027-01-01",
+          "bedrooms": 2,
+          "bathrooms": 2,
+          "balconies": 1,
+          "furnishing": "SEMI_FURNISHED",
+          "carpetAreaSqft": 1070,
+          "builtUpAreaSqft": 1230,
+          "floorNumber": 1,
+          "totalFloors": 4,
+          "ageYears": 5,
+          "facing": "EAST",
+          "possessionStatus": "READY_TO_MOVE",
+          "tenantPreference": "ANY",
+          "reraId": null,
+          "city": {
+            "slug": "bengaluru",
+            "name": "Bengaluru",
+            "state": "Karnataka"
+          },
+          "locality": {
+            "slug": "bengaluru-hebbal",
+            "urlSlug": "hebbal",
+            "name": "Hebbal"
+          },
+          "addressVisibility": "PRIVATE",
+          "addressLine": null,
+          "pincode": "560034",
+          "latitude": 12.94,
+          "longitude": 77.62,
+          "amenities": [
+            "LIFT",
+            "PARKING"
+          ],
+          "images": [
+            {
+              "url": "https://img.nivas.example/m/h3bba12x-0/1600.jpg",
+              "caption": null,
+              "width": 1200,
+              "height": 800,
+              "position": 0,
+              "og": "https://img.nivas.example/m/h3bba12x-0/og.jpg"
+            }
+          ],
+          "seller": {
+            "displayName": "Priya S.",
+            "type": "OWNER",
+            "phoneVerified": false,
+            "agencyName": null,
+            "reraNumber": null,
+            "reraState": null
+          },
+          "contactPreference": "ENQUIRY_ONLY",
+          "publishedAt": "2026-12-10T09:00:00Z",
+          "updatedAt": "2026-12-16T14:06:43Z",
+          "expiresAt": "2027-03-10T09:00:00Z"
+        }
+      },
+      "state": "ENQUIRY_ONLY"
+    },
+    "seo.listing.gone": {
+      "shape": "GoneInfo",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/g0nerntd"
+      },
+      "response": {
+        "status": 410,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=300"
+        },
+        "body": {
+          "code": "listing_gone",
+          "ref": "g0nerntd",
+          "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+          "status": "RENTED",
+          "closedAt": "2026-12-14T10:00:00Z",
+          "citySlug": "bengaluru",
+          "localityUrlSlug": "koramangala",
+          "listingType": "RENT",
+          "propertyType": "APARTMENT",
+          "bedrooms": 2
+        }
+      },
+      "state": "GONE"
+    },
+    "seo.listing.unknown": {
+      "shape": "problem:listing_not_found:404",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/zzzzzzzz"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "detail": "No listing with ref zzzzzzzz",
+          "code": "listing_not_found",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "state": "NOT_FOUND"
+    },
+    "seo.listing.malformed": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/NOT-A-REF"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "Not a listing ref",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "seo.resolve.live": {
+      "shape": "ListingResolveLive",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/resolve",
+        "query": {
+          "ref": "k7m2x9qa"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "state": "LIVE",
+          "id": "19574e64-c30e-413e-8464-0b9e785fc5af",
+          "ref": "k7m2x9qa",
+          "slug": "3-bhk-independent-house-for-sale-in-koramangala-bengaluru",
+          "citySlug": "bengaluru",
+          "localityUrlSlug": "koramangala",
+          "listingType": "SALE",
+          "propertyType": "INDEPENDENT_HOUSE",
+          "bedrooms": 3
+        }
+      }
+    },
+    "seo.resolve.by-id": {
+      "shape": "ListingResolveLive",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/resolve",
+        "query": {
+          "id": "19574e64-c30e-413e-8464-0b9e785fc5af"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "state": "LIVE",
+          "id": "19574e64-c30e-413e-8464-0b9e785fc5af",
+          "ref": "k7m2x9qa",
+          "slug": "3-bhk-independent-house-for-sale-in-koramangala-bengaluru",
+          "citySlug": "bengaluru",
+          "localityUrlSlug": "koramangala",
+          "listingType": "SALE",
+          "propertyType": "INDEPENDENT_HOUSE",
+          "bedrooms": 3
+        }
+      }
+    },
+    "seo.resolve.gone": {
+      "shape": "ListingResolveGone",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/resolve",
+        "query": {
+          "ref": "g0nerntd"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "state": "GONE",
+          "id": "5f1e0000-0000-4000-8000-000000000006",
+          "ref": "g0nerntd",
+          "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+          "citySlug": "bengaluru",
+          "localityUrlSlug": "koramangala",
+          "listingType": "RENT",
+          "propertyType": "APARTMENT",
+          "bedrooms": 2,
+          "status": "RENTED",
+          "closedAt": "2026-12-14T10:00:00Z"
+        }
+      },
+      "state": "GONE"
+    },
+    "seo.resolve.unknown": {
+      "shape": "problem:listing_not_found:404",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/resolve",
+        "query": {
+          "ref": "zzzzzzzz"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "detail": "No listing with ref zzzzzzzz",
+          "code": "listing_not_found",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "seo.resolve.malformed": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/resolve",
+        "query": {
+          "ref": "NOT-A-REF"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "ref or id is required",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "properties.detail": {
+      "shape": "PublicListingDetail",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/properties/19574e64-c30e-413e-8464-0b9e785fc5af"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "id": "19574e64-c30e-413e-8464-0b9e785fc5af",
+          "ref": "k7m2x9qa",
+          "slug": "3-bhk-independent-house-for-sale-in-koramangala-bengaluru",
+          "status": "ACTIVE",
+          "listingType": "SALE",
+          "propertyType": "INDEPENDENT_HOUSE",
+          "title": "Sunlit 3 BHK near the metro in Koramangala",
+          "description": "A sunlit 3 bhk near the metro in koramangala with good light, close to shops, schools and public transport.",
+          "price": 15400000,
+          "pricePerSqft": 11719.94,
+          "maintenanceMonthly": null,
+          "securityDeposit": null,
+          "priceNegotiable": false,
+          "availableFrom": "2027-01-01",
+          "bedrooms": 3,
+          "bathrooms": 3,
+          "balconies": 1,
+          "furnishing": "SEMI_FURNISHED",
+          "carpetAreaSqft": 1314,
+          "builtUpAreaSqft": 1511,
+          "floorNumber": 1,
+          "totalFloors": 4,
+          "ageYears": 5,
+          "facing": "EAST",
+          "possessionStatus": "READY_TO_MOVE",
+          "tenantPreference": null,
+          "reraId": null,
+          "addressVisibility": "PRIVATE",
+          "addressLine": null,
+          "pincode": "560034",
+          "latitude": 12.94,
+          "longitude": 77.62,
+          "amenities": [
+            "LIFT",
+            "PARKING"
+          ],
+          "images": [
+            {
+              "url": "https://img.nivas.example/m/k7m2x9qa-0/1600.jpg",
+              "caption": null,
+              "width": 1200,
+              "height": 800,
+              "position": 0,
+              "og": "https://img.nivas.example/m/k7m2x9qa-0/og.jpg"
+            }
+          ],
+          "seller": {
+            "displayName": "Priya S.",
+            "type": "OWNER",
+            "phoneVerified": false,
+            "agencyName": null,
+            "reraNumber": null,
+            "reraState": null
+          },
+          "contactPreference": "PHONE_AND_ENQUIRY",
+          "publishedAt": "2026-12-10T09:00:00Z",
+          "updatedAt": "2026-12-16T14:06:43Z",
+          "expiresAt": "2027-03-10T09:00:00Z",
+          "city": "Bengaluru",
+          "citySlug": "bengaluru",
+          "localityUrlSlug": "koramangala",
+          "locality": {
+            "slug": "bengaluru-koramangala",
+            "name": "Koramangala"
+          }
+        }
+      }
+    },
+    "properties.detail.not-active": {
+      "shape": "problem:not_found:404",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/properties/5f1e0000-0000-4000-8000-000000000006"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "detail": "Listing was not found",
+          "code": "not_found",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "notes": "existing code; non-ACTIVE is 404 on this endpoint"
+    },
+    "properties.views": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/19574e64-c30e-413e-8464-0b9e785fc5af/views",
+        "headers": {
+          "X-Viewer-Id": "3f0c6a2e-8d1b-4a51-9f7e-1c2d3e4f5a6b"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      }
+    },
+    "properties.views.unknown": {
+      "shape": "problem:listing_not_found:404",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/00000000-0000-4000-8000-000000000000/views"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "detail": "Listing was not found",
+          "code": "listing_not_found",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "properties.views.rate-limited": {
+      "shape": "problem:rate_limited:429",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/19574e64-c30e-413e-8464-0b9e785fc5af/views"
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "Content-Type": "application/problem+json",
+          "Retry-After": "30"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Too Many Requests",
+          "status": 429,
+          "detail": "Too many requests. Try again in 30 seconds.",
+          "code": "rate_limited",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "properties.viewer": {
+      "shape": "ListingViewer",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/properties/19574e64-c30e-413e-8464-0b9e785fc5af/viewer",
+        "auth": "U"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "own": false
+        }
+      }
+    },
+    "properties.viewer.anonymous": {
+      "shape": "problem:unauthenticated:401",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/properties/19574e64-c30e-413e-8464-0b9e785fc5af/viewer"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Unauthorized",
+          "status": 401,
+          "detail": "Sign in to continue",
+          "code": "unauthenticated",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "properties.mine": {
+      "shape": "MineListingPage",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/properties/mine",
+        "auth": "S"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "content": [
+            {
+              "id": "5f1e0000-0000-4000-8000-000000000002",
+              "ref": "p2rnt7km",
+              "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+              "citySlug": "bengaluru",
+              "title": "Bright 2 BHK with a balcony in Koramangala",
+              "status": "ACTIVE",
+              "updatedAt": "2026-12-16T14:00:00Z",
+              "city": "Bengaluru"
+            },
+            {
+              "id": "19574e64-c30e-413e-8464-0b9e785fc5af",
+              "ref": "k7m2x9qa",
+              "slug": "3-bhk-independent-house-for-sale-in-koramangala-bengaluru",
+              "citySlug": "bengaluru",
+              "title": "Sunlit 3 BHK near the metro in Koramangala",
+              "status": "ACTIVE",
+              "updatedAt": "2026-12-16T13:00:00Z",
+              "city": "Bengaluru"
+            }
+          ],
+          "page": 0,
+          "size": 20,
+          "totalElements": 2,
+          "totalPages": 1,
+          "hasNext": false
+        }
+      }
+    },
+    "properties.mine.size-too-big": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/properties/mine",
+        "query": {
+          "size": 101
+        },
+        "auth": "S"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "size must be at most 100",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "listing.create.unknown_city": {
+      "shape": "validation:city=unknown_city",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties",
+        "auth": "S"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "Some fields need attention",
+          "code": "validation_failed",
+          "timestamp": "2026-12-16T15:00:00Z",
+          "errors": [
+            {
+              "field": "city",
+              "code": "unknown_city",
+              "message": "unknown city"
+            }
+          ]
+        }
+      },
+      "notes": "field name is qa1's reading; the code is the contract"
+    },
+    "listing.create.pincode_city_mismatch": {
+      "shape": "validation:pincode=pincode_city_mismatch",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties",
+        "auth": "S"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "Some fields need attention",
+          "code": "validation_failed",
+          "timestamp": "2026-12-16T15:00:00Z",
+          "errors": [
+            {
+              "field": "pincode",
+              "code": "pincode_city_mismatch",
+              "message": "pincode city mismatch"
+            }
+          ]
+        }
+      },
+      "notes": "field name is qa1's reading; the code is the contract",
+      "scenario": "listing.create.pincode_city_mismatch"
+    },
+    "listing.create.media_not_ready": {
+      "shape": "validation:images[0].mediaId=media_not_ready",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties",
+        "auth": "S"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "Some fields need attention",
+          "code": "validation_failed",
+          "timestamp": "2026-12-16T15:00:00Z",
+          "errors": [
+            {
+              "field": "images[0].mediaId",
+              "code": "media_not_ready",
+              "message": "media not ready"
+            }
+          ]
+        }
+      },
+      "notes": "field name is qa1's reading; the code is the contract",
+      "scenario": "listing.create.media_not_ready"
+    },
+    "listing.create.media_not_owned": {
+      "shape": "validation:images[0].mediaId=media_not_owned",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties",
+        "auth": "S"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "Some fields need attention",
+          "code": "validation_failed",
+          "timestamp": "2026-12-16T15:00:00Z",
+          "errors": [
+            {
+              "field": "images[0].mediaId",
+              "code": "media_not_owned",
+              "message": "media not owned"
+            }
+          ]
+        }
+      },
+      "notes": "field name is qa1's reading; the code is the contract",
+      "scenario": "listing.create.media_not_owned"
+    },
+    "listing.create.too_many_images": {
+      "shape": "validation:images=too_many_images",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties",
+        "auth": "S"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "Some fields need attention",
+          "code": "validation_failed",
+          "timestamp": "2026-12-16T15:00:00Z",
+          "errors": [
+            {
+              "field": "images",
+              "code": "too_many_images",
+              "message": "too many images"
+            }
+          ]
+        }
+      },
+      "notes": "field name is qa1's reading; the code is the contract",
+      "scenario": "listing.create.too_many_images"
+    },
+    "listing.create.image_host_not_allowed": {
+      "shape": "validation:images[0].url=image_host_not_allowed",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties",
+        "auth": "S"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "Some fields need attention",
+          "code": "validation_failed",
+          "timestamp": "2026-12-16T15:00:00Z",
+          "errors": [
+            {
+              "field": "images[0].url",
+              "code": "image_host_not_allowed",
+              "message": "image host not allowed"
+            }
+          ]
+        }
+      },
+      "notes": "field name is qa1's reading; the code is the contract",
+      "scenario": "listing.create.image_host_not_allowed"
+    },
+    "listing.create.project_rera_required": {
+      "shape": "validation:reraId=project_rera_required",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties",
+        "auth": "S"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "Some fields need attention",
+          "code": "validation_failed",
+          "timestamp": "2026-12-16T15:00:00Z",
+          "errors": [
+            {
+              "field": "reraId",
+              "code": "project_rera_required",
+              "message": "project rera required"
+            }
+          ]
+        }
+      },
+      "notes": "field name is qa1's reading; the code is the contract",
+      "scenario": "listing.create.project_rera_required"
+    },
+    "listing.create.contact_details_in_text": {
+      "shape": "validation:description=contact_details_in_text",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties",
+        "auth": "S"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "Some fields need attention",
+          "code": "validation_failed",
+          "timestamp": "2026-12-16T15:00:00Z",
+          "errors": [
+            {
+              "field": "description",
+              "code": "contact_details_in_text",
+              "message": "contact details in text"
+            }
+          ]
+        }
+      },
+      "notes": "field name is qa1's reading; the code is the contract",
+      "scenario": "listing.create.contact_details_in_text"
+    },
+    "listing.create.duplicate_own_listing": {
+      "shape": "validation:title=duplicate_own_listing",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties",
+        "auth": "S"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "Some fields need attention",
+          "code": "validation_failed",
+          "timestamp": "2026-12-16T15:00:00Z",
+          "errors": [
+            {
+              "field": "title",
+              "code": "duplicate_own_listing",
+              "message": "duplicate own listing"
+            }
+          ]
+        }
+      },
+      "notes": "field name is qa1's reading; the code is the contract",
+      "scenario": "listing.create.duplicate_own_listing"
+    },
+    "listing.create.publish-warning": {
+      "shape": "PublishWarning",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties",
+        "auth": "S"
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Unprocessable Content",
+          "status": 422,
+          "detail": "The price is far from similar homes",
+          "code": "publish_warning",
+          "timestamp": "2026-12-16T15:00:00Z",
+          "warnings": [
+            {
+              "code": "PRICE_OUTLIER",
+              "median": 52000
+            }
+          ]
+        }
+      },
+      "scenario": "listing.create.publish-warning"
+    },
+    "sitemap.listings.index": {
+      "shape": "SitemapListingIndex",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/sitemap/listings"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=900"
+        },
+        "body": {
+          "shardSize": 10000,
+          "shards": [
+            {
+              "shard": 0,
+              "count": 11,
+              "lastModified": "2026-12-16T14:06:43Z"
+            }
+          ]
+        }
+      }
+    },
+    "sitemap.listings.shard0": {
+      "shape": "SitemapListingShard",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/sitemap/listings/0"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=900"
+        },
+        "body": {
+          "shard": 0,
+          "items": [
+            {
+              "ref": "k7m2x9qa",
+              "slug": "3-bhk-independent-house-for-sale-in-koramangala-bengaluru",
+              "propertyType": "INDEPENDENT_HOUSE",
+              "listingType": "SALE",
+              "sellerType": "OWNER",
+              "lastModified": "2026-12-16T14:06:43Z",
+              "images": [
+                "https://img.nivas.example/m/k7m2x9qa-0/1600.jpg"
+              ]
+            },
+            {
+              "ref": "p2rnt7km",
+              "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+              "propertyType": "APARTMENT",
+              "listingType": "RENT",
+              "sellerType": "OWNER",
+              "lastModified": "2026-12-16T14:06:43Z",
+              "images": [
+                "https://img.nivas.example/m/p2rnt7km-0/1600.jpg"
+              ]
+            },
+            {
+              "ref": "a9entp4b",
+              "slug": "2-bhk-apartment-for-rent-in-hsr-layout-bengaluru",
+              "propertyType": "APARTMENT",
+              "listingType": "RENT",
+              "sellerType": "AGENT",
+              "lastModified": "2026-12-16T14:06:43Z",
+              "images": [
+                "https://img.nivas.example/m/a9entp4b-0/1600.jpg"
+              ]
+            },
+            {
+              "ref": "x5scr1pt",
+              "slug": "1-bhk-apartment-for-rent-in-hebbal-bengaluru",
+              "propertyType": "APARTMENT",
+              "listingType": "RENT",
+              "sellerType": "OWNER",
+              "lastModified": "2026-12-16T14:06:43Z",
+              "images": [
+                "https://img.nivas.example/m/x5scr1pt-0/1600.jpg"
+              ]
+            },
+            {
+              "ref": "0ff1cesp",
+              "slug": "office-space-for-rent-in-koramangala-bengaluru",
+              "propertyType": "OFFICE",
+              "listingType": "RENT",
+              "sellerType": "AGENT",
+              "lastModified": "2026-12-16T14:06:43Z",
+              "images": [
+                "https://img.nivas.example/m/0ff1cesp-0/1600.jpg"
+              ]
+            },
+            {
+              "ref": "mb3hkt0v",
+              "slug": "3-bhk-apartment-for-rent-in-bandra-west-mumbai",
+              "propertyType": "APARTMENT",
+              "listingType": "RENT",
+              "sellerType": "OWNER",
+              "lastModified": "2026-12-16T14:06:43Z",
+              "images": [
+                "https://img.nivas.example/m/mb3hkt0v-0/1600.jpg"
+              ]
+            },
+            {
+              "ref": "q7rnt2kb",
+              "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+              "propertyType": "APARTMENT",
+              "listingType": "RENT",
+              "sellerType": "OWNER",
+              "lastModified": "2026-12-16T14:06:43Z",
+              "images": [
+                "https://img.nivas.example/m/q7rnt2kb-0/1600.jpg"
+              ]
+            },
+            {
+              "ref": "w4rnt9hs",
+              "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+              "propertyType": "APARTMENT",
+              "listingType": "RENT",
+              "sellerType": "OWNER",
+              "lastModified": "2026-12-16T14:06:43Z",
+              "images": [
+                "https://img.nivas.example/m/w4rnt9hs-0/1600.jpg"
+              ]
+            },
+            {
+              "ref": "z8rntsdb",
+              "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+              "propertyType": "APARTMENT",
+              "listingType": "RENT",
+              "sellerType": "OWNER",
+              "lastModified": "2026-12-16T14:06:43Z",
+              "images": [
+                "https://img.nivas.example/m/z8rntsdb-0/1600.jpg"
+              ]
+            },
+            {
+              "ref": "h3bba12x",
+              "slug": "2-bhk-villa-for-rent-in-hebbal-bengaluru",
+              "propertyType": "VILLA",
+              "listingType": "RENT",
+              "sellerType": "OWNER",
+              "lastModified": "2026-12-16T14:06:43Z",
+              "images": [
+                "https://img.nivas.example/m/h3bba12x-0/1600.jpg"
+              ]
+            },
+            {
+              "ref": "r1mrntkv",
+              "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+              "propertyType": "APARTMENT",
+              "listingType": "RENT",
+              "sellerType": "OWNER",
+              "lastModified": "2026-12-16T14:06:43Z",
+              "images": [
+                "https://img.nivas.example/m/r1mrntkv-0/1600.jpg"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "sitemap.listings.missing-shard": {
+      "shape": "problem:shard_not_found:404",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/sitemap/listings/9999"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "detail": "No such shard",
+          "code": "shard_not_found",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "seo.resolve.live.p2rnt7km": {
+      "shape": "ListingResolveLive",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/resolve",
+        "query": {
+          "ref": "p2rnt7km"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "state": "LIVE",
+          "id": "5f1e0000-0000-4000-8000-000000000002",
+          "ref": "p2rnt7km",
+          "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+          "citySlug": "bengaluru",
+          "localityUrlSlug": "koramangala",
+          "listingType": "RENT",
+          "propertyType": "APARTMENT",
+          "bedrooms": 2
+        }
+      },
+      "notes": "every sitemap item resolves LIVE"
+    },
+    "seo.resolve.live.a9entp4b": {
+      "shape": "ListingResolveLive",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/resolve",
+        "query": {
+          "ref": "a9entp4b"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "state": "LIVE",
+          "id": "5f1e0000-0000-4000-8000-000000000003",
+          "ref": "a9entp4b",
+          "slug": "2-bhk-apartment-for-rent-in-hsr-layout-bengaluru",
+          "citySlug": "bengaluru",
+          "localityUrlSlug": "hsr-layout",
+          "listingType": "RENT",
+          "propertyType": "APARTMENT",
+          "bedrooms": 2
+        }
+      },
+      "notes": "every sitemap item resolves LIVE"
+    },
+    "seo.resolve.live.x5scr1pt": {
+      "shape": "ListingResolveLive",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/resolve",
+        "query": {
+          "ref": "x5scr1pt"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "state": "LIVE",
+          "id": "5f1e0000-0000-4000-8000-000000000004",
+          "ref": "x5scr1pt",
+          "slug": "1-bhk-apartment-for-rent-in-hebbal-bengaluru",
+          "citySlug": "bengaluru",
+          "localityUrlSlug": "hebbal",
+          "listingType": "RENT",
+          "propertyType": "APARTMENT",
+          "bedrooms": 1
+        }
+      },
+      "notes": "every sitemap item resolves LIVE"
+    },
+    "seo.resolve.live.0ff1cesp": {
+      "shape": "ListingResolveLive",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/resolve",
+        "query": {
+          "ref": "0ff1cesp"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "state": "LIVE",
+          "id": "5f1e0000-0000-4000-8000-000000000005",
+          "ref": "0ff1cesp",
+          "slug": "office-space-for-rent-in-koramangala-bengaluru",
+          "citySlug": "bengaluru",
+          "localityUrlSlug": "koramangala",
+          "listingType": "RENT",
+          "propertyType": "OFFICE",
+          "bedrooms": null
+        }
+      },
+      "notes": "every sitemap item resolves LIVE"
+    },
+    "seo.resolve.live.mb3hkt0v": {
+      "shape": "ListingResolveLive",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/resolve",
+        "query": {
+          "ref": "mb3hkt0v"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "state": "LIVE",
+          "id": "5f1e0000-0000-4000-8000-000000000007",
+          "ref": "mb3hkt0v",
+          "slug": "3-bhk-apartment-for-rent-in-bandra-west-mumbai",
+          "citySlug": "mumbai",
+          "localityUrlSlug": "bandra-west",
+          "listingType": "RENT",
+          "propertyType": "APARTMENT",
+          "bedrooms": 3
+        }
+      },
+      "notes": "every sitemap item resolves LIVE"
+    },
+    "seo.resolve.live.q7rnt2kb": {
+      "shape": "ListingResolveLive",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/resolve",
+        "query": {
+          "ref": "q7rnt2kb"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "state": "LIVE",
+          "id": "5f1e0000-0000-4000-8000-000000000008",
+          "ref": "q7rnt2kb",
+          "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+          "citySlug": "bengaluru",
+          "localityUrlSlug": "koramangala",
+          "listingType": "RENT",
+          "propertyType": "APARTMENT",
+          "bedrooms": 2
+        }
+      },
+      "notes": "every sitemap item resolves LIVE"
+    },
+    "seo.resolve.live.w4rnt9hs": {
+      "shape": "ListingResolveLive",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/resolve",
+        "query": {
+          "ref": "w4rnt9hs"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "state": "LIVE",
+          "id": "5f1e0000-0000-4000-8000-000000000009",
+          "ref": "w4rnt9hs",
+          "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+          "citySlug": "bengaluru",
+          "localityUrlSlug": "koramangala",
+          "listingType": "RENT",
+          "propertyType": "APARTMENT",
+          "bedrooms": 2
+        }
+      },
+      "notes": "every sitemap item resolves LIVE"
+    },
+    "seo.resolve.live.z8rntsdb": {
+      "shape": "ListingResolveLive",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/resolve",
+        "query": {
+          "ref": "z8rntsdb"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "state": "LIVE",
+          "id": "5f1e0000-0000-4000-8000-000000000010",
+          "ref": "z8rntsdb",
+          "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+          "citySlug": "bengaluru",
+          "localityUrlSlug": "koramangala",
+          "listingType": "RENT",
+          "propertyType": "APARTMENT",
+          "bedrooms": 2
+        }
+      },
+      "notes": "every sitemap item resolves LIVE"
+    },
+    "seo.resolve.live.h3bba12x": {
+      "shape": "ListingResolveLive",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/resolve",
+        "query": {
+          "ref": "h3bba12x"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "state": "LIVE",
+          "id": "5f1e0000-0000-4000-8000-000000000011",
+          "ref": "h3bba12x",
+          "slug": "2-bhk-villa-for-rent-in-hebbal-bengaluru",
+          "citySlug": "bengaluru",
+          "localityUrlSlug": "hebbal",
+          "listingType": "RENT",
+          "propertyType": "VILLA",
+          "bedrooms": 2
+        }
+      },
+      "notes": "every sitemap item resolves LIVE"
+    },
+    "seo.resolve.live.r1mrntkv": {
+      "shape": "ListingResolveLive",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/listings/resolve",
+        "query": {
+          "ref": "r1mrntkv"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "state": "LIVE",
+          "id": "5f1e0000-0000-4000-8000-000000000012",
+          "ref": "r1mrntkv",
+          "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+          "citySlug": "bengaluru",
+          "localityUrlSlug": "koramangala",
+          "listingType": "RENT",
+          "propertyType": "APARTMENT",
+          "bedrooms": 2
+        }
+      },
+      "notes": "every sitemap item resolves LIVE"
+    }
+  }
+}
