@@ -118,6 +118,17 @@ public final class AuthDtos {
     }
 
     /**
+     * {@code confirm} must be exactly "DELETE" (the typed confirmation).
+     * {@code currentPassword} is the re-authentication for accounts with a
+     * password; phone-only accounts leave it out and must have verified a code
+     * in the last 10 minutes.
+     */
+    public record DeleteAccountRequest(
+            @NotBlank @Pattern(regexp = "^DELETE$", message = "Type DELETE to confirm") String confirm,
+            @Size(max = 200) String currentPassword) {
+    }
+
+    /**
      * The same body whether or not the number has an account, so the endpoint
      * cannot be used to find out who is registered.
      */

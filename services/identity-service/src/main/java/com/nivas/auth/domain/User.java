@@ -3,6 +3,7 @@ package com.nivas.auth.domain;
 import com.nivas.contracts.identity.Role;
 
 import java.util.Objects;
+import java.time.Instant;
 import java.util.UUID;
 
 import com.nivas.common.AuditableEntity;
@@ -65,6 +66,13 @@ public class User extends AuditableEntity {
      */
     @Column(name = "phone_verified", nullable = false)
     private boolean phoneVerified = false;
+
+    /** Set once, when the owner deletes the account; the row is anonymised at the same moment. */
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
+
+    /** Shown wherever a deleted account's name is still referenced. */
+    public static final String DELETED_NAME = "Deleted user";
 
     protected User() {
         // for JPA
@@ -153,6 +161,30 @@ public class User extends AuditableEntity {
         User user = new User(null, null, fullName, phone, role);
         user.phoneVerified = true;
         return user;
+    }
+
+    /**
+     * Deletes the account the way F-31 means it: everything that identifies the
+     * person is cleared, the account is disabled for good, and the id stays so
+     * leads, listings and the audit that refer to it still resolve.
+     */
+    public void anonymise(Instant now) {
+        this.email = null;
+        this.passwordHash = null;
+        this.fullName = DELETED_NAME;
+        this.phone = null;
+        this.phoneVerified = false;
+        this.emailVerified = false;
+        this.enabled = false;
+        this.deletedAt = now;
+    }
+
+    public boolean isDeleted() {
+        return deletedAt != null;
+    }
+
+    public Instant getDeletedAt() {
+        return deletedAt;
     }
 
     public boolean isEmailVerified() {

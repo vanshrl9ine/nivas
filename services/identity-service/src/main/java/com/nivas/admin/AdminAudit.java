@@ -18,6 +18,13 @@ public class AdminAudit {
     public static final String ADMIN_GRANTED = "ADMIN_GRANTED";
     public static final String ADMIN_REVOKED = "ADMIN_REVOKED";
 
+    /** An admin disabled the account (BE3-04). Values: ENABLED → DISABLED. */
+    public static final String ACCOUNT_DEACTIVATED = "ACCOUNT_DEACTIVATED";
+    /** The owner deleted the account (BE3-04, F-31), recorded as SYSTEM. Values: ENABLED → DELETED. */
+    public static final String ACCOUNT_DELETED = "ACCOUNT_DELETED";
+    /** The {@code reason} on a self-service deletion row. */
+    public static final String OWNER_REQUEST = "OWNER_REQUEST";
+
     /** The {@code reason} on every bootstrap row: where the decision came from. */
     public static final String BOOTSTRAP_REASON = "NIVAS_ADMIN_EMAILS";
 
@@ -38,6 +45,16 @@ public class AdminAudit {
                 INSERT INTO admin_audit (actor_type, action, target_user_id, previous_value, new_value, reason)
                 VALUES ('SYSTEM', ?, ?, ?, ?, ?)
                 """, action, targetUserId, previousValue, newValue, reason);
+    }
+
+    /** A change a signed-in admin made to another account. */
+    public void recordAdmin(UUID actorUserId, String action, UUID targetUserId, String previousValue,
+            String newValue, String reason) {
+        jdbc.update("""
+                INSERT INTO admin_audit (actor_type, actor_user_id, action, target_user_id, previous_value, new_value,
+                                         reason)
+                VALUES ('ADMIN', ?, ?, ?, ?, ?, ?)
+                """, actorUserId, action, targetUserId, previousValue, newValue, reason);
     }
 
     /** The newest bootstrap grant or revocation for the account, if there ever was one. */
