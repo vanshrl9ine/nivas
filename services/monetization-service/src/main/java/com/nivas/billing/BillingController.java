@@ -48,14 +48,16 @@ public class BillingController {
     private final BillingService billingService;
     private final OrderService orderService;
     private final PlacementService placementService;
+    private final SaleGate saleGate;
 
     private final Clock clock;
 
     public BillingController(BillingService billingService, OrderService orderService,
-            PlacementService placementService, Clock clock) {
+            PlacementService placementService, SaleGate saleGate, Clock clock) {
         this.billingService = billingService;
         this.orderService = orderService;
         this.placementService = placementService;
+        this.saleGate = saleGate;
         this.clock = clock;
     }
 
@@ -65,6 +67,9 @@ public class BillingController {
      * <p>Passing a city turns this into a live inventory view: placement
      * packages report how many slots are actually free, so a sold-out audience
      * maximizer can be shown as sold out rather than discovered at checkout.
+     *
+     * <p>Only what is on sale is listed: a package whose surface has not been
+     * delivered yet is left out (PL-10, {@link SaleGate}).
      */
     @GetMapping("/packages")
     @Operation(summary = "Everything available to buy, with live slot availability")
@@ -82,7 +87,7 @@ public class BillingController {
         String effectiveScope = scope != null && !scope.isBlank() ? scope : city;
         LocalDate from = LocalDate.ofInstant(clock.instant(), ZoneId.of("Asia/Kolkata"));
 
-        return billingService.catalogue().stream()
+        return saleGate.onSale(billingService.catalogue()).stream()
                 .map(salesPackage -> PackageResponse.from(salesPackage,
                         freeSlots(salesPackage, effectiveScope, from)))
                 .toList();

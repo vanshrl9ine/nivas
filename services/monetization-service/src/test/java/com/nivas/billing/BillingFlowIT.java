@@ -1,6 +1,7 @@
 package com.nivas.billing;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.awaitility.Awaitility.await;
 
 import java.math.BigDecimal;
@@ -24,6 +25,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -118,7 +120,9 @@ class BillingFlowIT {
         JsonNode entitlement = singleOutboxPayload(EventTypes.ENTITLEMENT_CHANGED, seller);
         assertThat(entitlement.path("packageCode").asString()).isEqualTo("LISTING_5");
         assertThat(entitlement.path("listingLimit").asInt()).isEqualTo(5);
-        assertThat(entitlement.path("autoVerify").asBoolean()).isTrue();
+        // DEC-05: a paid plan no longer buys a "verified" badge.
+        assertThat(entitlement.path("autoVerify").isBoolean()).isTrue();
+        assertThat(entitlement.path("autoVerify").asBoolean()).isFalse();
         assertThat(entitlement.path("validUntil").isNull()).isFalse();
 
         JsonNode receipt = singleOutboxPayload(EventTypes.NOTIFICATION_REQUESTED, seller);
@@ -153,6 +157,38 @@ class BillingFlowIT {
                 SELECT count(*) FROM outbox_events
                 WHERE aggregate_id = ? AND event_type = ? AND status = 'PUBLISHED'
                 """, Long.class, seller.toString(), EventTypes.ORDER_PAID)).isEqualTo(1));
+    }
+
+    // -- the launch catalogue (BE2-07, DEC-05, DEC-12) -------------------------
+
+    @Test
+    void theLaunchCatalogueSellsNoVerifiedBadgeAndDeactivatesNothing() {
+        // Every package, on sale or gated: none grants a badge, none promises one.
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM packages WHERE auto_verify", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM packages WHERE description ~* 'verif'", Long.class))
+                .isZero();
+        // Sale is controlled by the delivery gate, never by deactivating a package.
+        assertThat(jdbc.queryForList("SELECT code FROM packages WHERE NOT active", String.class)).isEmpty();
+        assertThat(jdbc.queryForList("SELECT code FROM packages", String.class)).contains(
+                "FREE_LISTING", "LISTING_5", "LISTING_25", "BOOST_SEARCH", "BOOST_CITY_HOME",
+                "AUDIENCE_MAXIMIZER", "BOOST_LOCALITY", "CONQUEST", "SEARCH_SPOTLIGHT", "ALERT_SPONSOR");
+
+        JsonNode packages = http.get().uri("/api/v1/packages").retrieve().toEntity(JsonNode.class).getBody();
+        assertThat(packages.isArray()).isTrue();
+        assertThat(packages.size()).isPositive();
+        packages.forEach(p -> {
+            assertThat(p.path("autoVerify").asBoolean()).as("%s autoVerify", p.path("code")).isFalse();
+            assertThat(p.path("description").asString().toLowerCase()).as("%s copy", p.path("code"))
+                    .doesNotContain("verif");
+        });
+
+        // And the database refuses to bring the badge back.
+        assertThat(catchThrowable(() -> jdbc.update(
+                "UPDATE packages SET auto_verify = true WHERE code = 'LISTING_5'")))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(catchThrowable(() -> jdbc.update(
+                "UPDATE packages SET description = 'Comes with a Verified badge' WHERE code = 'LISTING_5'")))
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test
@@ -262,8 +298,10 @@ class BillingFlowIT {
         publishListing(listing, owner, 1, PropertyStatus.ACTIVE, "Ownerville");
         await().atMost(Duration.ofSeconds(30)).until(() -> listingStatus(listing) != null);
 
+        // A boost that is on sale under the default delivery gate, so the
+        // refusal is about ownership and not about the package (PlacementGateIT).
         var response = post("/api/v1/checkout", UUID.randomUUID(), Role.OWNER,
-                Map.of("packageCode", "BOOST_SEARCH", "propertyId", listing.toString()));
+                Map.of("packageCode", "BOOST_CITY_HOME", "propertyId", listing.toString()));
         assertThat(response.getStatusCode().value()).isEqualTo(403);
     }
 

@@ -6,3 +6,8 @@ nivas:
     poll-interval: 200
   billing:
     subscription-expiry-interval: PT1H
+  # The ITs exercise checkout with the mock gateway, as the demo stack does.
+  # The delivery gate is left at its production default; PlacementGateIT
+  # varies it.
+  payments:
+    paid-plans-enabled: true

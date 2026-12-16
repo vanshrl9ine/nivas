@@ -197,8 +197,9 @@ public class BillingService {
 
         LocalDate from = LocalDate.ofInstant(clock.instant(), INDIA);
         LocalDate to = from.plusDays(salesPackage.getDurationDays());
-        // An audience maximizer carries auto-verify, but no listing quota: it is
-        // a placement, and the user's plan is unchanged. Nothing to publish.
+        // A placement carries no listing quota (and, since the launch
+        // catalogue, no package carries auto-verify): the user's plan is
+        // unchanged, so there is no entitlement to publish.
         return placementService.tryBook(salesPackage, order.getPropertyId(), order.getId(),
                 order.getCity(), from, to).isPresent();
     }
