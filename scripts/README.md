@@ -13,6 +13,7 @@ Python 3 standard library only unless noted. Run from the repository root.
 | `uat/placements.py` | placement API UAT rows UAT-139…171, 238 (QA1-J) | buys placements, tears them down (UAT-238); `--read-only` |
 | `uat/vendors.py` | vendor UAT rows: Mailpit, SMS/Razorpay/GA stubs, uploads, production guard (QA1-K) | tagged accounts and `UAT qa1-<run>` listings, archived at the end |
 | `uat/trust.py` | trust, account and seeker API UAT rows UAT-199…230, and P2-in rows UAT-239…245 (QA1-L) | tagged accounts and `UAT qa1-<run>` listings, archived at the end; `--read-only` |
+| `ssr-load.mjs` | SSR crawl at 600 renders/min: edge key lifts the limit, no key shows 429; serve p95 (Node, QA1-F) | no (GET only) |
 | `load-test.js` | k6 load profile (k6 is not installed here) | no |
 | `env.sh` | `source` it to put JDK 21 on the path (be1 owns it) | — |
 
@@ -119,6 +120,25 @@ python3 scripts/uat/vendors.py --service-jar services/monetization-service/targe
 - Accounts `e2e+qa1uat-<run>-<role>@nivas.test` with fake phones `+91 90000 001xx`; listings `UAT qa1-<run> …`
   archived by the teardown row; leftovers go to the manifest. `--artifacts` keeps the Mailpit messages read and
   the stubs' request logs. Waiting rows are in `uat/vendors-pending.json`.
+
+## SSR load and rate-limit check (`ssr-load.mjs`, QA1-F)
+
+```sh
+node scripts/ssr-load.mjs --web http://localhost:3110 --api http://localhost:8080 --expect no-limit   # gate
+node scripts/ssr-load.mjs --web http://localhost:3111 --expect limited     # a web build without NIVAS_EDGE_KEY
+node scripts/ssr-load.mjs --api-direct --edge-key "$NIVAS_EDGE_TRUSTED_KEY" --rate 900 --duration 60
+node scripts/ssr-load.mjs --plan                                           # print the URL manifest
+node scripts/ssr-load.mjs --self-test                                      # no stack needed
+```
+
+- Node 20+, no installs. Crawls the sitemap URLs (rewritten onto `--web`), the city, locality and by-owner
+  landings (they fetch promoted placements) and listing details (the similar rail), paced at `--rate` renders a
+  minute (600) for `--duration` seconds, while timing `GET /api/v1/search/promoted` on `--api`.
+- Gate (exit criterion 6): with the edge key in the web build, 0 × 429 and 0 × 503, page p95 < 1 s, serve p95
+  < 100 ms; without it, 429 (or the page's 503) appear. `--json` keeps the figures; exit 1 when the gate is missed.
+- Run the gate on your own `next start` port and stack, not on the shared demo stack (light looks only there,
+  `--rate 60` or less), and not while the host is short of memory. GET only; production and remote hosts refused
+  (`--allow-remote` for staging).
 
 ## Trust, account and seeker UAT (`uat/trust.py`, QA1-L)
 
