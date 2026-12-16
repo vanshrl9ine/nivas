@@ -35,6 +35,9 @@ public class TemplateRegistry {
     /** The parameter that, when present, becomes the message's link. */
     static final String LINK_PARAM = "url";
 
+    /** Templates that never link, whatever {@code url} they are sent. */
+    static final java.util.Set<String> NO_LINK = java.util.Set.of("moderation.report_outcome");
+
     record Template(String title, String body, NotificationCategory category) {
 
         Template(String title, String body) {
@@ -153,16 +156,21 @@ public class TemplateRegistry {
                     "Your listing \"{{listingTitle}}\" in {{city}} is now shown in search. "
                             + "Reply to enquiries quickly; it is the best way to find the right person.",
                     LISTING_UPDATES)),
+            // Copy for listing-service's notices (be1 request, BE1-11/BE1-15).
             Map.entry("moderation.takedown", new Template(
                     "\"{{listingTitle}}\" was taken down",
-                    "Your listing \"{{listingTitle}}\" was removed from Nivas: {{reason}}. "
-                            + "If you think this is a mistake, reply through the grievance page.")),
+                    "We removed your listing \"{{listingTitle}}\" because {{reason}}. "
+                            + "Our listing policy explains what is allowed. If you think this is a mistake, "
+                            + "you can appeal through the grievance page.")),
+            // To each signed-in reporter: the outcome only, never the reason (be1 request).
             Map.entry("moderation.report_outcome", new Template(
                     "Update on your report",
-                    "Thank you for reporting \"{{listingTitle}}\". We reviewed it: {{outcome}}.")),
+                    "Thank you for reporting \"{{listingTitle}}\". We reviewed it. Outcome: {{outcomeText}}.")),
+            // To the seller, when reports hide the listing for review.
             Map.entry("moderation.report_received", new Template(
-                    "We received your report",
-                    "Thank you for reporting \"{{listingTitle}}\". We will review it within {{slaHours}} hours.")),
+                    "\"{{listingTitle}}\" is hidden while we review it",
+                    "Several people reported your listing \"{{listingTitle}}\", so it is hidden from search "
+                            + "while we review it. We will tell you the outcome.")),
             Map.entry("billing.plan_expiring", new Template(
                     "{{packageName}} ends on {{expiresOn}}",
                     "Your {{packageName}} plan ends on {{expiresOn}}. Renew it to keep its benefits.",
@@ -223,7 +231,9 @@ public class TemplateRegistry {
         // extra headers.
         String title = substitute(template.title(), values, false).replaceAll("[\\r\\n]+", " ").strip();
         String body = substitute(template.body(), values, channel == NotificationChannel.EMAIL).strip();
-        String link = values.get(LINK_PARAM);
+        // A reporter is not the seller: the url listing-service sends is the
+        // seller's dashboard, so the outcome links nowhere (be1 request).
+        String link = templateId != null && NO_LINK.contains(templateId) ? null : values.get(LINK_PARAM);
         return new RenderedMessage(title, body, link, fallback);
     }
 

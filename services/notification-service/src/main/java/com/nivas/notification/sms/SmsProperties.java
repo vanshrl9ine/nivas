@@ -65,6 +65,11 @@ public record SmsProperties(
         return env.isEmpty() || env.equals("local") || env.equals("ci") || env.equals("test");
     }
 
+    /** Whether NIVAS_ENV (nivas.env) was given at all. */
+    public boolean environmentSet() {
+        return environment != null && !environment.isBlank();
+    }
+
     /** {@link #dltTemplateIds} as a map; blank entries and malformed pairs are skipped. */
     public Map<String, String> dltTemplateIdMap() {
         Map<String, String> ids = new LinkedHashMap<>();

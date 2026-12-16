@@ -154,6 +154,29 @@ class TemplateRegistryTest {
     }
 
     @Test
+    void moderationNoticesSayWhatListingServiceAskedAndReportersNeverSeeTheReason() {
+        Map<String, String> takedown = Map.of("listingTitle", "2 BHK in Baner", "url", "/dashboard/listings/1",
+                "reasonCode", "MISLEADING", "reason", "the photos are of a different flat",
+                "policyUrl", "/listing-policy", "appealUrl", "/grievances");
+        RenderedMessage seller = registry.render("moderation.takedown", takedown, NotificationChannel.IN_APP);
+        assertThat(seller.body()).contains("We removed your listing \"2 BHK in Baner\" because the photos are of a "
+                + "different flat.", "listing policy", "appeal");
+        assertThat(seller.link()).isEqualTo("/dashboard/listings/1");
+
+        RenderedMessage reporter = registry.render("moderation.report_outcome", Map.of("listingTitle",
+                "2 BHK in Baner", "url", "/dashboard/listings/1", "outcome", "ACTION_TAKEN", "outcomeText",
+                "Action taken", "reason", "the photos are of a different flat"), NotificationChannel.IN_APP);
+        assertThat(reporter.body()).contains("Outcome: Action taken.").doesNotContain("photos")
+                .doesNotContain("ACTION_TAKEN");
+        assertThat(reporter.link()).as("the seller's dashboard is not the reporter's").isNull();
+
+        RenderedMessage hidden = registry.render("moderation.report_received", Map.of("listingTitle",
+                "2 BHK in Baner", "url", "/dashboard/listings/1"), NotificationChannel.IN_APP);
+        assertThat(hidden.title()).isEqualTo("\"2 BHK in Baner\" is hidden while we review it");
+        assertThat(hidden.link()).isEqualTo("/dashboard/listings/1");
+    }
+
+    @Test
     void otpTemplatesAreSensitive() {
         assertThat(TemplateRegistry.isSensitive("otp.login")).isTrue();
         assertThat(TemplateRegistry.isSensitive("lead.new")).isFalse();
