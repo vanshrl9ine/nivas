@@ -83,9 +83,9 @@ public class ListingSnapshots {
                 ListingQuality.assess(p).score(),
                 p.getAvailableFrom(), p.getPublishedAt(), p.getExpiresAt(), p.getCreatedAt(), p.getUpdatedAt(),
                 identity.ref(), identity.slug(), identity.citySlug(), identity.localityUrlSlug(), sellerType,
-                // Address visibility, contact preference and the conquest opt-out
-                // arrive with BE1-16/BE1-18; until then the contract defaults.
-                null, null, false);
+                // With PRIVATE the snapshot constructor drops the address line and
+                // rounds the coordinates: search and every consumer get the public projection.
+                p.getAddressVisibility(), p.getContactPreference(), p.isConquestOptOut());
     }
 
     /**

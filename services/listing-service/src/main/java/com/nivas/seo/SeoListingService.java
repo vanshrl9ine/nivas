@@ -16,7 +16,6 @@ import com.nivas.catalog.PropertyRepository;
 import com.nivas.catalog.PublicLocation;
 import com.nivas.catalog.domain.Property;
 import com.nivas.catalog.domain.PropertyImage;
-import com.nivas.contracts.listing.ContactPreference;
 import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.place.PlaceDirectory;
 import com.nivas.place.PlaceProblems.InvalidParameter;
@@ -139,8 +138,7 @@ public class SeoListingService {
                 p.getAmenities().stream().sorted().toList(),
                 images,
                 SellerSummary.of(sellers.findById(p.getOwnerId()).orElse(null)),
-                // Stored from BE1-22; until then every listing takes phone calls and enquiries.
-                ContactPreference.PHONE_AND_ENQUIRY,
+                p.getContactPreference(),
                 p.getPublishedAt(), p.getUpdatedAt(), p.getExpiresAt());
     }
 

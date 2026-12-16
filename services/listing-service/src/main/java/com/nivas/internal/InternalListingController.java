@@ -113,9 +113,8 @@ public class InternalListingController {
             AddressVisibility addressVisibility, String addressLine, String pincode) {
 
         static ListingContact of(com.nivas.catalog.domain.Property property) {
-            var location = com.nivas.catalog.PublicLocation.of(property);
             return new ListingContact(property.getOwnerId(), property.getStatus(),
-                    ContactPreference.PHONE_AND_ENQUIRY, location.addressVisibility(),
+                    property.getContactPreference(), property.getAddressVisibility(),
                     blankToNull(property.getAddressLine()), blankToNull(property.getPincode()));
         }
 

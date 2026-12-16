@@ -45,7 +45,9 @@ import tools.jackson.databind.JsonNode;
  * <li>the internal snapshot walk needs a service token, not a user one.</li>
  * </ul>
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        // BE1-16: as UAT-223 sets it; the other tests here are rentals or in Karnataka.
+        properties = "nivas.listing.rera-required-states=MH")
 @Import({ Containers.Postgres.class, Containers.Kafka.class, Containers.Redis.class })
 @ActiveProfiles("test")
 @RequiresDocker
@@ -771,6 +773,112 @@ class ListingFlowIT {
         assertThat(seller.get("type").asString()).isEqualTo("AGENT");
         assertThat(seller.get("displayName").asString()).isEqualTo("Ravi K.");
         assertThat(seller.get("agencyName").asString()).isEqualTo("Southside Homes");
+    }
+
+    /** BE1-16 (F-27, UAT-219 API): a private address stays out of every public payload. */
+    @Test
+    void addressesArePrivateUnlessTheSellerChooses() {
+        Map<String, Object> where = Map.of("addressLine", "12, 80 Feet Road", "latitude", 12.9352,
+                "longitude", 77.6245);
+        var created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), where)).retrieve().body(JsonNode.class);
+        UUID id = UUID.fromString(created.get("id").asString());
+        assertThat(created.get("addressVisibility").asString()).isEqualTo("PRIVATE");
+        assertThat(goLive(id).getStatusCode()).isEqualTo(HttpStatus.OK);
+        String ref = jdbc.queryForObject("SELECT public_ref FROM properties WHERE id = ?", String.class, id);
+
+        // The owner sees it all.
+        JsonNode manage = http.get().uri("/api/v1/properties/{id}/manage", id).header("Authorization", ownerToken)
+                .retrieve().body(JsonNode.class);
+        assertThat(manage.get("addressLine").asString()).isEqualTo("12, 80 Feet Road");
+        assertThat(manage.get("latitude").asDouble()).isEqualTo(12.9352);
+
+        // Public detail, SEO detail and the snapshot search indexes: no address, 2 decimals.
+        String detail = http.get().uri("/api/v1/properties/{id}", id).retrieve().body(String.class);
+        JsonNode seo = http.get().uri("/api/v1/seo/listings/{ref}", ref).retrieve().body(JsonNode.class);
+        JsonNode snapshot = latestSnapshot(id);
+        assertThat(detail).doesNotContain("80 Feet Road");
+        assertThat(seo.toString()).doesNotContain("80 Feet Road");
+        assertThat(snapshot.toString()).doesNotContain("80 Feet Road");
+        for (JsonNode payload : List.of(codec.objectMapper().readTree(detail), seo, snapshot)) {
+            assertThat(payload.get("addressVisibility").asString()).isEqualTo("PRIVATE");
+            assertThat(payload.get("addressLine").isNull()).as(payload.toString()).isTrue();
+            assertThat(payload.get("latitude").asDouble()).isEqualTo(12.94);
+            assertThat(payload.get("longitude").asDouble()).isEqualTo(77.62);
+        }
+
+        // Lead-service still gets the address, for the buyer who reveals it.
+        JsonNode contact = http.get().uri("/internal/listings/{id}/contact", id)
+                .header("Authorization", TestTokens.bearer(TestTokens.service("lead-service")))
+                .retrieve().body(JsonNode.class);
+        assertThat(contact.get("addressLine").asString()).isEqualTo("12, 80 Feet Road");
+        assertThat(contact.get("addressVisibility").asString()).isEqualTo("PRIVATE");
+
+        // Made public: the address and 3 decimals; leaving the field out later keeps the choice.
+        Map<String, Object> visible = new java.util.HashMap<>(where);
+        visible.put("addressVisibility", "PUBLIC");
+        assertThat(put(id, visible).get("addressVisibility").asString()).isEqualTo("PUBLIC");
+        assertThat(put(id, where).get("addressVisibility").asString()).isEqualTo("PUBLIC");
+        JsonNode shown = http.get().uri("/api/v1/seo/listings/{ref}", ref).retrieve().body(JsonNode.class);
+        assertThat(shown.get("addressLine").asString()).isEqualTo("12, 80 Feet Road");
+        assertThat(shown.get("latitude").asDouble()).isEqualTo(12.935);
+        JsonNode publicDetail = http.get().uri("/api/v1/properties/{id}", id).retrieve().body(JsonNode.class);
+        assertThat(publicDetail.get("addressLine").asString()).isEqualTo("12, 80 Feet Road");
+        assertThat(latestSnapshot(id).get("addressLine").asString()).isEqualTo("12, 80 Feet Road");
+        assertThat(latestSnapshot(id).get("addressVisibility").asString()).isEqualTo("PUBLIC");
+
+        // An agent's address is public unless they say otherwise.
+        UUID agent = UUID.randomUUID();
+        String agentToken = TestTokens.bearer(TestTokens.user(agent, Role.AGENT));
+        JsonNode agents = http.post().uri("/api/v1/properties").header("Authorization", agentToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), where)).retrieve().body(JsonNode.class);
+        assertThat(agents.get("addressVisibility").asString()).isEqualTo("PUBLIC");
+        Map<String, Object> hidden = new java.util.HashMap<>(where);
+        hidden.put("addressVisibility", "PRIVATE");
+        JsonNode agentsPrivate = http.post().uri("/api/v1/properties").header("Authorization", agentToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), hidden)).retrieve().body(JsonNode.class);
+        assertThat(agentsPrivate.get("addressVisibility").asString()).isEqualTo("PRIVATE");
+    }
+
+    /** BE1-16 (F-30, UAT-223 API): an under-construction sale in a listed state needs the project's RERA id. */
+    @Test
+    void anUnderConstructionSaleInARequiredStateNeedsItsReraId() {
+        Map<String, Object> project = new java.util.HashMap<>(Map.of("listingType", "SALE", "price", 15400000,
+                "possessionStatus", "UNDER_CONSTRUCTION", "city", "Mumbai", "state", "Maharashtra",
+                "latitude", 19.08, "longitude", 72.88));
+        var refused = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), project)).retrieve().toEntity(JsonNode.class);
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(refused.getBody().get("errors").get(0).get("field").asString()).isEqualTo("reraId");
+        assertThat(refused.getBody().get("errors").get(0).get("code").asString()).isEqualTo("project_rera_required");
+
+        // Ready homes, rentals and other states are not asked.
+        Map<String, Object> ready = new java.util.HashMap<>(project);
+        ready.put("possessionStatus", "READY_TO_MOVE");
+        assertThat(http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), ready)).retrieve().toBodilessEntity()
+                .getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        Map<String, Object> elsewhere = new java.util.HashMap<>(project);
+        elsewhere.putAll(Map.of("city", "Bengaluru", "state", "Karnataka", "latitude", 12.97, "longitude", 77.59));
+        assertThat(http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), elsewhere)).retrieve().toBodilessEntity()
+                .getStatusCode()).isEqualTo(HttpStatus.CREATED);
+
+        project.put("reraId", "P51800012345");
+        JsonNode created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), project)).retrieve().body(JsonNode.class);
+        UUID id = UUID.fromString(created.get("id").asString());
+        assertThat(goLive(id).getStatusCode()).isEqualTo(HttpStatus.OK);
+        String ref = jdbc.queryForObject("SELECT public_ref FROM properties WHERE id = ?", String.class, id);
+        assertThat(http.get().uri("/api/v1/seo/listings/{ref}", ref).retrieve().body(JsonNode.class)
+                .get("reraId").asString()).isEqualTo("P51800012345");
+
+        // Taking the id off a live project is refused like a new one.
+        project.put("reraId", "");
+        var cleared = http.put().uri("/api/v1/properties/{id}", id).header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), project)).retrieve().toEntity(JsonNode.class);
+        assertThat(cleared.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(cleared.getBody().get("errors").get(0).get("code").asString()).isEqualTo("project_rera_required");
     }
 
     private org.springframework.http.ResponseEntity<Void> beacon(UUID id, String viewerId, String userAgent,

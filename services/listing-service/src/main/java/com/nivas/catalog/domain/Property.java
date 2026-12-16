@@ -220,6 +220,20 @@ public class Property extends AuditableEntity {
     @Column(name = "public_ref", length = 8)
     private String publicRef;
 
+    /** Whether the street address may be shown publicly (F-27, BE1-16). */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "address_visibility", nullable = false, length = 8)
+    private AddressVisibility addressVisibility = AddressVisibility.PRIVATE;
+
+    /** How the seller wants to be contacted (F-46, BE1-22). */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "contact_preference", nullable = false, length = 20)
+    private ContactPreference contactPreference = ContactPreference.PHONE_AND_ENQUIRY;
+
+    /** The seller opted out of competitors' promoted homes on this listing's page (F-46, BE1-22). */
+    @Column(name = "conquest_opt_out", nullable = false)
+    private boolean conquestOptOut;
+
     /*
      * Both collections are batch-fetched rather than joined into the same query
      * as each other. Two collection joins in one select produce a Cartesian
@@ -832,6 +846,33 @@ public class Property extends AuditableEntity {
 
     public void setReraId(String reraId) {
         this.reraId = reraId;
+    }
+
+    public AddressVisibility getAddressVisibility() {
+        return addressVisibility;
+    }
+
+    /** Snapshot consumers hold the public projection, so a change here is one they must see. */
+    public void setAddressVisibility(AddressVisibility addressVisibility) {
+        AddressVisibility next = Objects.requireNonNull(addressVisibility, "addressVisibility");
+        this.searchRelevantVersion |= this.addressVisibility != next;
+        this.addressVisibility = next;
+    }
+
+    public ContactPreference getContactPreference() {
+        return contactPreference;
+    }
+
+    public boolean isConquestOptOut() {
+        return conquestOptOut;
+    }
+
+    /** Both travel in the snapshot (search serves the rails from it), so a change is one consumers must see. */
+    public void setContactSettings(ContactPreference contactPreference, boolean conquestOptOut) {
+        ContactPreference next = Objects.requireNonNull(contactPreference, "contactPreference");
+        this.searchRelevantVersion |= this.contactPreference != next || this.conquestOptOut != conquestOptOut;
+        this.contactPreference = next;
+        this.conquestOptOut = conquestOptOut;
     }
 
     public boolean isVerified() {

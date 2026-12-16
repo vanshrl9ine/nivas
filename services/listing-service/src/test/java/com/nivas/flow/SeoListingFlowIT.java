@@ -297,7 +297,12 @@ class SeoListingFlowIT {
         Seller agent = seller(Role.AGENT, "Ravi Kumar");
         Listing listing = live(agent, Map.of());
 
-        JsonNode seller = getJson("/api/v1/seo/listings/" + listing.ref()).getBody().get("seller");
+        JsonNode detail = getJson("/api/v1/seo/listings/" + listing.ref()).getBody();
+        // BE1-16: an agent's address is public by default, to 3 decimals.
+        assertThat(detail.get("addressVisibility").asString()).isEqualTo("PUBLIC");
+        assertThat(detail.get("addressLine").asString()).isEqualTo("12, 80 Feet Road");
+        assertThat(detail.get("latitude").asDouble()).isEqualTo(12.935);
+        JsonNode seller = detail.get("seller");
         assertThat(seller.get("type").asString()).isEqualTo("AGENT");
         assertThat(seller.get("displayName").asString()).isEqualTo("Ravi K.");
         assertThat(seller.get("agencyName").asString()).isEqualTo("Southside Homes");
