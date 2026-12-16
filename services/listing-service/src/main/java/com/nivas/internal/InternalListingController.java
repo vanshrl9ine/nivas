@@ -93,6 +93,44 @@ public class InternalListingController {
     }
 
     /**
+     * What a contact reveal may show about where the listing is (§3.13, BE1-16;
+     * review B1-W2-2): its owner, status, contact preference, address
+     * visibility and the full address line and PIN code. lead-service calls it
+     * at the moment a verified buyer reveals, decides what to show (the private
+     * address only to that buyer, DEC-64) and never caches it. No phone number:
+     * lead-service gets that from identity under its own rules. Service tokens
+     * only, like every {@code /internal/**} route.
+     */
+    @GetMapping("/listings/{id}/contact")
+    @Transactional(readOnly = true)
+    public ListingContact contact(@PathVariable UUID id) {
+        return properties.findById(id).map(ListingContact::of)
+                .orElseThrow(() -> NotFoundException.of("Listing", id));
+    }
+
+    /** The §3.13 body. */
+    public record ListingContact(UUID ownerId, PropertyStatus status, ContactPreference contactPreference,
+            AddressVisibility addressVisibility, String addressLine, String pincode) {
+
+        static ListingContact of(com.nivas.catalog.domain.Property property) {
+            var location = com.nivas.catalog.PublicLocation.of(property);
+            return new ListingContact(property.getOwnerId(), property.getStatus(),
+                    ContactPreference.PHONE_AND_ENQUIRY, location.addressVisibility(),
+                    blankToNull(property.getAddressLine()), blankToNull(property.getPincode()));
+        }
+
+        private static String blankToNull(String value) {
+            return value == null || value.isBlank() ? null : value;
+        }
+
+        /** The address never reaches a log line through this record. */
+        @Override
+        public String toString() {
+            return "ListingContact[status=" + status + ", addressVisibility=" + addressVisibility + "]";
+        }
+    }
+
+    /**
      * The whole locality vocabulary, for search-service's query parser. A few
      * hundred rows that change on release cadence; callers cache it.
      */
