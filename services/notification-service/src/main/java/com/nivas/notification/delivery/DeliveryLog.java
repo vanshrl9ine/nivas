@@ -144,7 +144,8 @@ public class DeliveryLog {
                   AND attempts < :maxAttempts
                   AND next_attempt_at IS NOT NULL
                   AND next_attempt_at <= now()
-                RETURNING id, dedupe_key, template, channel, recipient_id, address, params::text AS params, attempts
+                RETURNING id, dedupe_key, template, channel, recipient_id, address, params::text AS params, attempts,
+                          created_at
                 """)
                 .param("id", id)
                 .param("maxAttempts", maxAttempts)
@@ -157,7 +158,8 @@ public class DeliveryLog {
                         rs.getObject("recipient_id", UUID.class),
                         rs.getString("address"),
                         readParams(rs.getString("params")),
-                        rs.getInt("attempts")))
+                        rs.getInt("attempts"),
+                        rs.getTimestamp("created_at").toInstant()))
                 .optional();
     }
 
