@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -16,6 +17,8 @@ import com.nivas.billing.domain.PackageType;
 import com.nivas.billing.domain.PaymentOrder;
 import com.nivas.billing.domain.SalesPackage;
 import com.nivas.billing.domain.Subscription;
+import com.nivas.billing.invoice.GstBreakdown;
+import com.nivas.billing.invoice.GstStates;
 import com.nivas.billing.invoice.Invoice;
 
 import jakarta.validation.constraints.NotBlank;
@@ -227,14 +230,22 @@ public final class BillingDtos {
             /** Only on the single-order read (§3.14): what the order booked, and how each ended. */
             @JsonInclude(JsonInclude.Include.NON_NULL) List<OrderPlacement> placements,
             /** Only on the single-order read: credit notes for days not delivered (BE2-04). */
-            @JsonInclude(JsonInclude.Include.NON_NULL) List<CreditNoteService.CreditNote> creditNotes) {
+            @JsonInclude(JsonInclude.Include.NON_NULL) List<CreditNoteService.CreditNote> creditNotes,
+            /*
+             * Only on the single-order read (BE2-21): the invoice, or null
+             * before payment. Optional so that the history list can leave the
+             * field out (null) while the single read says "invoice": null
+             * (empty) for an unpaid order, as the contract has it.
+             */
+            @JsonInclude(JsonInclude.Include.NON_NULL) Optional<OrderInvoice> invoice) {
 
         public static OrderResponse from(PaymentOrder order, OrderPlacements.BookedScope scope) {
-            return from(order, scope, null, null);
+            return from(order, scope, null, null, null);
         }
 
         public static OrderResponse from(PaymentOrder order, OrderPlacements.BookedScope scope,
-                List<OrderPlacement> placements, List<CreditNoteService.CreditNote> creditNotes) {
+                List<OrderPlacement> placements, List<CreditNoteService.CreditNote> creditNotes,
+                Optional<OrderInvoice> invoice) {
             return new OrderResponse(
                     order.getId(),
                     order.getSalesPackage().getCode(),
@@ -258,7 +269,8 @@ public final class BillingDtos {
                     order.getExpiresAt(),
                     order.getRetryOf(),
                     placements,
-                    creditNotes);
+                    creditNotes,
+                    invoice);
         }
     }
 
@@ -303,7 +315,18 @@ public final class BillingDtos {
             int gstRatePercent,
             String supplyType,
             String sellerState,
-            String placeOfSupply) {
+            String placeOfSupply,
+            /* BE2-21: GST state codes, and both parties as at issue. Null on invoices issued before V11. */
+            String sellerStateCode,
+            String placeOfSupplyCode,
+            /** Null until NIVAS_GSTIN is configured; the PDF then says "GSTIN pending". */
+            String sellerGstin,
+            String sellerLegalName,
+            String sellerAddress,
+            /** Null when the buyer had saved no billing details. */
+            String buyerLegalName,
+            String buyerGstin,
+            String buyerAddress) {
 
         public static InvoiceResponse from(Invoice invoice) {
             return new InvoiceResponse(
@@ -326,7 +349,46 @@ public final class BillingDtos {
                     invoice.getGstRatePercent(),
                     invoice.getSupplyType().name(),
                     invoice.getSellerState(),
-                    invoice.getPlaceOfSupply());
+                    invoice.getPlaceOfSupply(),
+                    invoice.getSellerStateCode(),
+                    invoice.getPlaceOfSupplyCode(),
+                    invoice.getSellerGstin(),
+                    invoice.getSellerLegalName(),
+                    invoice.getSellerAddress(),
+                    invoice.getBuyerLegalName(),
+                    invoice.getBuyerGstin(),
+                    invoice.getBuyerAddress());
+        }
+    }
+
+    /**
+     * The invoice block of the single-order read (§3.14, BE2-21): its number,
+     * the buyer's GSTIN, the place of supply ("29-Karnataka") and one line per
+     * tax charged, CGST and SGST or IGST. Read from the issued invoice, so it
+     * never changes.
+     */
+    public record OrderInvoice(String number, String gstin, String placeOfSupply, List<TaxLine> taxLines,
+            String pdfUrl) {
+
+        public static OrderInvoice from(Invoice invoice) {
+            String code = invoice.getPlaceOfSupplyCode() != null ? invoice.getPlaceOfSupplyCode()
+                    : GstStates.codeOf(invoice.getPlaceOfSupply()).orElse(null);
+            String placeOfSupply = code == null ? invoice.getPlaceOfSupply() : code + "-" + GstStates.name(code);
+            BigDecimal rate = BigDecimal.valueOf(invoice.getGstRatePercent());
+            List<TaxLine> lines = invoice.getSupplyType() == GstBreakdown.SupplyType.INTRA
+                    ? List.of(TaxLine.of("CGST", rate.divide(BigDecimal.TWO), invoice.getCgstPaise()),
+                            TaxLine.of("SGST", rate.divide(BigDecimal.TWO), invoice.getSgstPaise()))
+                    : List.of(TaxLine.of("IGST", rate, invoice.getIgstPaise()));
+            return new OrderInvoice(invoice.getInvoiceNumber(), invoice.getBuyerGstin(), placeOfSupply, lines,
+                    "/api/v1/orders/" + invoice.getOrderId() + "/invoice.pdf");
+        }
+    }
+
+    /** One tax on an invoice: {@code rate} in percent, {@code amount} in rupees. */
+    public record TaxLine(String name, BigDecimal rate, BigDecimal amount, long amountPaise) {
+
+        static TaxLine of(String name, BigDecimal rate, long paise) {
+            return new TaxLine(name, rate, BigDecimal.valueOf(paise).movePointLeft(2), paise);
         }
     }
 

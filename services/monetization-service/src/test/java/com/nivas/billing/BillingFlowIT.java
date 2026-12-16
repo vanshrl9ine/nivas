@@ -142,6 +142,11 @@ class BillingFlowIT {
                 .isEqualTo(99_900);
         assertThat(receipt.path("params").path("invoiceNumber").asString())
                 .isEqualTo(invoice.path("invoiceNumber").asString());
+        // BE2-21: the checkout's state is the place of supply, as a GST state code; the receipt links the PDF.
+        assertThat(invoice.path("placeOfSupplyCode").asString()).isEqualTo("27");
+        assertThat(invoice.path("sellerStateCode").asString()).isEqualTo("29");
+        assertThat(receipt.path("params").path("invoicePdfUrl").asString())
+                .isEqualTo("/api/v1/orders/" + orderId + "/invoice.pdf");
 
         JsonNode entitlements = get("/api/v1/me/entitlements", seller).getBody();
         assertThat(entitlements.path("packageCode").asString()).isEqualTo("LISTING_5");

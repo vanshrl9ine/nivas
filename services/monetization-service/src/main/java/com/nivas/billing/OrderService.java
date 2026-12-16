@@ -30,10 +30,12 @@ import com.nivas.billing.dto.BillingDtos.CheckoutResponse;
 import com.nivas.billing.dto.BillingDtos.OrderResponse;
 import com.nivas.billing.coupon.CouponService;
 import com.nivas.billing.dto.BillingDtos.InvoiceResponse;
+import com.nivas.billing.dto.BillingDtos.OrderInvoice;
 import com.nivas.billing.gateway.PaymentGateway;
 import com.nivas.billing.dto.BillingDtos.ConfirmRequest;
 import com.nivas.billing.dto.BillingDtos.OrderStatusResponse;
 import com.nivas.config.PaymentProperties;
+import com.nivas.billing.invoice.GstStates;
 import com.nivas.billing.invoice.Invoice;
 import com.nivas.billing.creditnote.CreditNoteService;
 import com.nivas.billing.webhook.RejectedWebhookLimiter;
@@ -201,6 +203,11 @@ public class OrderService {
 
         String buyerState = request.buyerState() == null || request.buyerState().isBlank()
                 ? null : request.buyerState().trim();
+        // The place of supply is a GST state code on the invoice (BE2-21), so a
+        // state that is not one would only fail later, at payment.
+        if (buyerState != null && GstStates.codeOf(buyerState).isEmpty()) {
+            throw new InvalidParameterException("buyerState must be an Indian state or its GST state code");
+        }
 
         // Flushed at once: a coupon redemption row references the order by
         // foreign key, and is written with plain SQL that Hibernate's deferred
@@ -561,6 +568,7 @@ public class OrderService {
         params.put("reasonCode", order.getFailureReason());
         params.put("reason", refundReason(order.getFailureReason()));
         params.put("url", "/dashboard/orders/" + order.getId());
+        params.put("invoicePdfUrl", "/api/v1/orders/" + order.getId() + "/invoice.pdf");
         outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, order.getUserId().toString(), 0,
                 new NotificationRequested("order:" + order.getId() + ":refund_issued", "billing.refund_issued",
                         order.getUserId(), null, null, params));
@@ -618,6 +626,7 @@ public class OrderService {
         params.put("currency", order.getCurrency());
         params.put("paidAt", order.getPaidAt().toString());
         params.put("url", "/dashboard/orders/" + order.getId());
+        params.put("invoicePdfUrl", "/api/v1/orders/" + order.getId() + "/invoice.pdf");
         if (order.getCouponCode() != null) {
             params.put("couponCode", order.getCouponCode());
             params.put("discount", BigDecimal.valueOf(order.getDiscountPaise()).movePointLeft(2).toPlainString());
@@ -645,7 +654,8 @@ public class OrderService {
                 : orderRepository.findByIdAndUserId(orderId, userId))
                 .orElseThrow(() -> NotFoundException.of("Order", orderId));
         return OrderResponse.from(order, orderPlacements.scopeOf(order), orderPlacements.of(order),
-                creditNotes.forOrder(order.getId()));
+                creditNotes.forOrder(order.getId()),
+                invoiceRepository.findByOrderId(order.getId()).map(OrderInvoice::from));
     }
 
     @Transactional(readOnly = true)
@@ -656,6 +666,19 @@ public class OrderService {
                 .map(InvoiceResponse::from)
                 .orElseThrow(() -> new NotFoundException("Order " + orderId + " has no invoice; it is "
                         + order.getStatus() + ", and only a paid order is invoiced"));
+    }
+
+    /**
+     * The issued invoice of an order, for its PDF: the buyer's or, for an
+     * admin, any. 404 for anyone else and for an order not yet invoiced.
+     */
+    @Transactional(readOnly = true)
+    public Invoice issuedInvoice(UUID orderId, UUID userId, boolean admin) {
+        PaymentOrder order = (admin ? orderRepository.findById(orderId)
+                : orderRepository.findByIdAndUserId(orderId, userId))
+                .orElseThrow(() -> NotFoundException.of("Order", orderId));
+        return invoiceRepository.findByOrderId(order.getId())
+                .orElseThrow(() -> new NotFoundException("Order " + orderId + " has no invoice yet"));
     }
 
     // -- lifecycle (BE2-19) ---------------------------------------------------

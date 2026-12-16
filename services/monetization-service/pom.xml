@@ -39,6 +39,12 @@
 			<groupId>com.nivas</groupId>
 			<artifactId>nivas-messaging</artifactId>
 		</dependency>
+		<!-- Invoice PDFs (BE2-21). OpenPDF is MPL 2.0 / LGPL 2.1; used unmodified. -->
+		<dependency>
+			<groupId>com.github.librepdf</groupId>
+			<artifactId>openpdf</artifactId>
+			<version>2.0.3</version>
+		</dependency>
 		<dependency>
 			<groupId>com.nivas</groupId>
 			<artifactId>nivas-test-support</artifactId>
