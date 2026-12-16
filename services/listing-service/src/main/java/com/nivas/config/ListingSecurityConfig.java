@@ -19,6 +19,7 @@ public class ListingSecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/api/v1/properties/mine", "/api/v1/properties/*/manage",
                         "/api/v1/properties/*/quality")
                 .authenticated()
-                .requestMatchers(HttpMethod.GET, "/api/v1/properties/**", "/api/v1/localities/**").permitAll();
+                .requestMatchers(HttpMethod.GET, "/api/v1/properties/**", "/api/v1/localities/**", "/api/v1/places/**")
+                .permitAll();
     }
 }

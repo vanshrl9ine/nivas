@@ -45,6 +45,17 @@ public class Locality {
     @Column(name = "city", nullable = false, length = 80)
     private String city;
 
+    /**
+     * The short form used in URLs ({@code koramangala}), unique within the city.
+     * Written by the database (V6 trigger) when a row is inserted without one.
+     */
+    @Column(name = "url_slug", length = 120, insertable = false, updatable = false)
+    private String urlSlug;
+
+    /** The registry city; filled by the database from {@link #city} on insert. */
+    @Column(name = "city_id", insertable = false, updatable = false)
+    private UUID cityId;
+
     @Column(name = "state", nullable = false, length = 80)
     private String state;
 
@@ -93,6 +104,14 @@ public class Locality {
 
     public String getCity() {
         return city;
+    }
+
+    public String getUrlSlug() {
+        return urlSlug;
+    }
+
+    public UUID getCityId() {
+        return cityId;
     }
 
     public String getState() {

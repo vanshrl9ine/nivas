@@ -124,12 +124,18 @@ public final class PropertyDtos {
             String city,
             String state,
             Double latitude,
-            Double longitude) {
+            Double longitude,
+            String urlSlug) {
 
         public static LocalityResponse from(Locality locality) {
             return new LocalityResponse(locality.getId(), locality.getSlug(), locality.getName(),
                     locality.getCity(), locality.getState(),
-                    locality.getLatitude(), locality.getLongitude());
+                    locality.getLatitude(), locality.getLongitude(), locality.getUrlSlug());
+        }
+
+        public static LocalityResponse from(com.nivas.place.PlaceDirectory.Locality locality) {
+            return new LocalityResponse(locality.id(), locality.slug(), locality.name(), locality.cityName(),
+                    locality.state(), locality.latitude(), locality.longitude(), locality.urlSlug());
         }
     }
 

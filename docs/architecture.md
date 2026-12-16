@@ -248,6 +248,30 @@ Accumulating in Redis and folding down in batches makes the counter approximate
 between the two calls. The snapshot is only discarded once the counts are
 durably in Postgres, and folded back on failure.
 
+## Places
+
+listing-service owns the places registry (`V6__cities_and_place_slugs.sql`,
+package `com.nivas.place`):
+
+- `cities`: slug (lowercase, unique), name (unique in any case), state, centre,
+  `active`. Seeded from the cities the localities already named.
+- `localities` keeps its global `slug` (`bengaluru-koramangala`, the API and
+  search key) and gains `city_id` and `url_slug` (`koramangala`, unique within
+  the city). A locality inserted without them is attached to its city by name
+  by a trigger, which registers the city if it is new.
+- `place_slug_redirects`: old or alternative names. City aliases
+  (`bangalore`, `gurgaon`, `bombay`, `madras`, `new-delhi`) are seeded; renames
+  add rows. The resolver answers `MOVED` for them and the web redirects.
+- `place_reference.version`: bumped by triggers on any change to the three
+  tables.
+
+`PlaceDirectory` holds the whole registry in memory and checks the version every
+`nivas.places.refresh-interval` (30 s), reloading only when it moved. The version
+is the ETag (`W/"places-v{n}"`) of `/api/v1/places/*` and `/api/v1/localities*`,
+which are `public, max-age=3600`, and the `version` of `/internal/places`
+(service token; read by search-service, with an additive `aliases` array).
+Listing writes validate `city` through the same directory.
+
 ## Where each store earns its place
 
 | Store | Holds | Why not elsewhere |
