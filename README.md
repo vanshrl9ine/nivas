@@ -205,8 +205,12 @@ It talks to the public API rather than writing to Postgres directly — a direct
 machine, so no outbox event is written and nothing reaches the index. Going
 through the API means it doubles as an end-to-end smoke test: it polls search
 until the index catches up, and tells you which hop is stuck if it does not.
+The free plan allows one live listing, so it first buys a 25-listing pack for
+the owner and an agent account (checkout plus a signed mock webhook) and
+splits the listings between them.
 
-It prints demo credentials when it finishes.
+It prints demo credentials when it finishes. `python3 scripts/demo-billing.py`
+then walks the paid flows: quota, upgrade, a city takeover and webhook replay.
 
 ## Testing
 

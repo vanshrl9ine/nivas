@@ -126,9 +126,8 @@ def register_fresh_seller(api: Api) -> dict:
     """
     A brand-new owner for the quota walkthrough.
 
-    Deliberately not the demo account. That one has 36 live listings, which is
-    more than any pack grants, so "buying a bigger plan lets me publish" could
-    never be true for it — the quota would still, correctly, refuse. Testing an
+    Deliberately not the demo account. The seeder has already put that one on a
+    paid pack, so the free plan's limit could not be shown with it. Testing an
     entitlement rule against pre-existing state proves nothing about the rule.
     """
     email = f"seller-{uuid.uuid4().hex[:10]}@nivas.demo"
