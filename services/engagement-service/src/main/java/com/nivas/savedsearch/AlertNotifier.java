@@ -3,6 +3,7 @@ package com.nivas.savedsearch;
 import java.util.List;
 
 import com.nivas.savedsearch.domain.SavedSearch;
+import com.nivas.savedsearch.sponsor.AlertSponsor;
 import com.nivas.searchclient.SearchDtos.SearchRequest;
 
 /**
@@ -22,9 +23,10 @@ public interface AlertNotifier {
      *
      * @param criteria   the saved criteria, for the "See all" link (null if unreadable)
      * @param totalCount how many listings match in all, when known
+     * @param sponsor    the F-07 sponsored home to show after the matches, or null
      * @param dedupeKey  stable for this exact alert, so a retried request is
      *                   delivered once
      */
     void notifyNewMatches(SavedSearch savedSearch, SearchRequest criteria, List<AlertMatch> matches,
-            Long totalCount, String dedupeKey);
+            Long totalCount, AlertSponsor.Sponsor sponsor, String dedupeKey);
 }

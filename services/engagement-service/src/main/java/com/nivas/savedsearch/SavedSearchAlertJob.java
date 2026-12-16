@@ -25,6 +25,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.nivas.savedsearch.domain.AlertFrequency;
 import com.nivas.savedsearch.domain.SavedSearch;
+import com.nivas.savedsearch.sponsor.AlertSponsor;
 import com.nivas.searchclient.SearchClient;
 import com.nivas.searchclient.SearchDtos.PropertySummary;
 import com.nivas.searchclient.SearchDtos.SearchRequest;
@@ -92,6 +93,13 @@ public class SavedSearchAlertJob {
         this.quota = quota;
         this.tx = new TransactionTemplate(transactionManager);
         this.clock = clock;
+    }
+
+    private AlertSponsor sponsors;
+
+    @Autowired
+    void setSponsors(AlertSponsor sponsors) {
+        this.sponsors = sponsors;
     }
 
     @Autowired
@@ -202,9 +210,12 @@ public class SavedSearchAlertJob {
 
         List<AlertMatch> alert = fresh.stream().map(byId::get).map(SavedSearchAlertJob::toMatch).toList();
         long total = response.get().results().totalElements();
+        // Before the transaction: an HTTP call, and it fails open.
+        AlertSponsor.Sponsor sponsor = sponsors == null ? null
+                : sponsors.find(saved, criteria, byId.keySet()).orElse(null);
         String dedupeKey = "saved-search:" + saved.getId() + ":upto:" + ranAt.toEpochMilli();
         if (advance(saved, ranAt, fresh,
-                () -> notifier.notifyNewMatches(saved, criteria, alert, total, dedupeKey))) {
+                () -> notifier.notifyNewMatches(saved, criteria, alert, total, sponsor, dedupeKey))) {
             return Outcome.SENT;
         }
         return Outcome.DEFERRED;

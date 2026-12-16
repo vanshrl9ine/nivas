@@ -199,6 +199,34 @@ class EmailRendererTest {
         }
     }
 
+    @Test
+    void anAlertSponsorFollowsTheMatchesLabelledPromotedAndLinksThroughTheClickRedirect() {
+        Map<String, String> params = new HashMap<>(Map.of("savedSearchName", "2 BHK rent Bengaluru",
+                "matchCount", "1", "url", "/saved-searches", "unsubscribeToken", "v1.tok.sig",
+                "homes.0.ref", "NVMATCH01", "homes.0.title", "Matched home", "homes.0.price", "₹42,000/month"));
+        params.putAll(Map.of("promotion.surface", "ALERT_EMAIL", "promotion.placementId", UUID.randomUUID().toString(),
+                "promotion.listingId", UUID.randomUUID().toString(), "promotion.emailToken", "v1.p1email.sig",
+                "promotion.inAppToken", "v1.p1inapp.sig", "promotion.title", "Sponsored 2 BHK in Koramangala",
+                "promotion.priceText", "₹44,000/month", "promotion.bedrooms", "2", "promotion.localityName",
+                "Koramangala", "promotion.city", "Bengaluru"));
+        params.put("promotion.coverImageUrl", COVER);
+
+        EmailContent email = renderer.render(UUID.randomUUID(), "saved_search.alert", UUID.randomUUID(), params);
+
+        assertThat(email.html()).contains("Promoted", "Sponsored 2 BHK in Koramangala", "₹44,000/month",
+                "2 BHK", "Koramangala, Bengaluru", "href=\"" + SITE + "/r/v1.p1email.sig\"")
+                .doesNotContain("v1.p1inapp.sig");
+        assertThat(email.html().indexOf("Promoted")).as("after the matched homes")
+                .isGreaterThan(email.html().indexOf("Matched home"));
+        assertThat(email.text()).contains("[Promoted] Sponsored 2 BHK in Koramangala", SITE + "/r/v1.p1email.sig");
+        assertThat(email.text().indexOf("[Promoted]")).isGreaterThan(email.text().indexOf("Matched home"));
+
+        params.keySet().removeIf(key -> key.startsWith("promotion."));
+        EmailContent plain = renderer.render(UUID.randomUUID(), "saved_search.alert", UUID.randomUUID(), params);
+        assertThat(plain.html()).doesNotContain("Promoted").doesNotContain("/r/");
+        assertThat(plain.text()).doesNotContain("Promoted");
+    }
+
     static Map<String, String> sample() {
         Map<String, String> params = new HashMap<>();
         for (String key : List.of("listingTitle", "city", "code", "expiresInMinutes", "matchCount", "savedSearchName",

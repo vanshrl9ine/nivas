@@ -19,6 +19,7 @@ import com.nivas.listingref.ListingRefRepository;
 import com.nivas.listingref.TestListings;
 import com.nivas.savedsearch.domain.AlertFrequency;
 import com.nivas.savedsearch.domain.SavedSearch;
+import com.nivas.savedsearch.sponsor.AlertSponsor;
 
 /** BE3-10: what a saved-search alert asks notification-service to show. */
 class AlertComposerTest {
@@ -69,6 +70,46 @@ class AlertComposerTest {
         assertThat(params).containsEntry("homes.0.ref", "NVK2Q9XA").containsEntry("homes.0.price", "₹30,000/month")
                 // A signed or per-request image URL is not a listing photo we can embed (T-06).
                 .doesNotContainKeys("homes.0.imageUrl", "totalCount", "searchUrl");
+    }
+
+    @Test
+    void theSponsorBecomesPromotionParamsWithBothTokensAndNoPersonalData() {
+        UUID placement = UUID.randomUUID();
+        UUID listing = UUID.randomUUID();
+        AlertSponsor.Sponsor sponsor = new AlertSponsor.Sponsor(placement, listing, "NVP1AAAAA", "2-bhk-koramangala",
+                "P1 home", "RENT", BigDecimal.valueOf(44_000), (short) 2, "Koramangala", "Bengaluru",
+                "https://media.nivas.test/l/p1/cover.jpg?sig=1", "alert_email_1", "v1.e.sig", "v1.i.sig");
+
+        Map<String, String> params = AlertComposer.promotion(sponsor);
+
+        assertThat(params).containsEntry("promotion.surface", "ALERT_EMAIL")
+                .containsEntry("promotion.placementId", placement.toString())
+                .containsEntry("promotion.listingId", listing.toString())
+                .containsEntry("promotion.emailToken", "v1.e.sig").containsEntry("promotion.inAppToken", "v1.i.sig")
+                .containsEntry("promotion.ref", "NVP1AAAAA").containsEntry("promotion.slug", "2-bhk-koramangala")
+                .containsEntry("promotion.price", "44000").containsEntry("promotion.priceText", "₹44,000/month")
+                .containsEntry("promotion.bedrooms", "2").containsEntry("promotion.creativeSlot", "alert_email_1")
+                // A signed image URL is not a listing photo we can embed (T-06).
+                .doesNotContainKey("promotion.coverImageUrl");
+        assertThat(params.values()).noneMatch(v -> v.contains(user.toString()));
+    }
+
+    @Test
+    void aMalformedPromotedItemIsNoSponsor() {
+        var listing = new com.nivas.searchclient.PromotedDtos.PromotedListing(UUID.randomUUID().toString(), null,
+                null, "P1", "RENT", BigDecimal.TEN, (short) 1, "A", "B", null);
+        var good = new com.nivas.searchclient.PromotedDtos.PromotedItem("ALERT_EMAIL", 1, "alert_email_1",
+                UUID.randomUUID().toString(), "v1.e", "v1.i", listing);
+        assertThat(AlertSponsor.toSponsor(good)).isPresent();
+        assertThat(AlertSponsor.toSponsor(
+                new com.nivas.searchclient.PromotedDtos.PromotedItem("ALERT_EMAIL", 1, "s", "not-a-uuid", "v1.e",
+                        "v1.i", listing))).isEmpty();
+        assertThat(AlertSponsor.toSponsor(
+                new com.nivas.searchclient.PromotedDtos.PromotedItem("ALERT_EMAIL", 1, "s",
+                        UUID.randomUUID().toString(), "", "v1.i", listing))).isEmpty();
+        assertThat(AlertSponsor.toSponsor(
+                new com.nivas.searchclient.PromotedDtos.PromotedItem("ALERT_EMAIL", 1, "s",
+                        UUID.randomUUID().toString(), "v1.e", "v1.i", null))).isEmpty();
     }
 
     @Test

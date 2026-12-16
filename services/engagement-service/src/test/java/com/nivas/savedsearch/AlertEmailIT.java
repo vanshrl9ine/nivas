@@ -77,6 +77,12 @@ class AlertEmailIT {
 
     /** city (lower case) → summaries the stub returns for it. */
     private static final Map<String, List<Map<String, Object>>> SEARCH_RESULTS = new ConcurrentHashMap<>();
+    /** city (lower case) → the ALERT_EMAIL item the promoted stub returns, whatever is excluded. */
+    private static final Map<String, Map<String, Object>> PROMOTED = new ConcurrentHashMap<>();
+    /** Cities for which the promoted endpoint answers 503. */
+    private static final java.util.Set<String> PROMOTED_DOWN = ConcurrentHashMap.newKeySet();
+    /** city (lower case) → every promoted request engagement made for it. */
+    private static final Map<String, List<JsonNode>> PROMOTED_REQUESTS = new ConcurrentHashMap<>();
     private static final HttpServer STUB = stub();
 
     @DynamicPropertySource
@@ -286,7 +292,132 @@ class AlertEmailIT {
                 .andExpect(jsonPath("$.frequency").value("DAILY"));
     }
 
+    @Test
+    void aSponsoredHomeFollowsTheMatchesOnceAndNotAgainWithin24Hours() throws Exception {
+        UUID user = UUID.randomUUID();
+        String city = city();
+        save(user, "2 BHK rent " + city, "DAILY", null, """
+                {"city":"%s","listingType":"RENT","bedrooms":[2],"maxPrice":45000}""".formatted(city));
+        UUID match = UUID.randomUUID();
+        UUID sponsored = UUID.randomUUID();
+        golive(match, city, "NVSPM001", 42000);
+        golive(sponsored, city, "NVSPP001", 44000);
+        searchFinds(city, match);
+        UUID placement = promote(city, sponsored);
+
+        runAlerts("DAILY");
+        List<JsonNode> first = awaitAlerts(user, 2);
+        assertThat(first).extracting(a -> a.get("channel").asString()).containsExactlyInAnyOrder("IN_APP", "EMAIL");
+        for (JsonNode alert : first) {
+            JsonNode params = alert.get("params");
+            assertThat(params.get("homes.0.ref").asString()).isEqualTo("NVSPM001");
+            assertThat(params.get("promotion.surface").asString()).isEqualTo("ALERT_EMAIL");
+            assertThat(params.get("promotion.placementId").asString()).isEqualTo(placement.toString());
+            assertThat(params.get("promotion.listingId").asString()).isEqualTo(sponsored.toString());
+            // search's summary has no ref; the replica supplies it.
+            assertThat(params.get("promotion.ref").asString()).isEqualTo("NVSPP001");
+            assertThat(params.get("promotion.emailToken").asString()).isEqualTo("v1.email-" + placement);
+            assertThat(params.get("promotion.inAppToken").asString()).isEqualTo("v1.inapp-" + placement);
+            assertThat(params.get("promotion.priceText").asString()).isEqualTo("₹44,000/month");
+            assertThat(params.get("promotion.price").asString()).isEqualTo("44000");
+            assertThat(params.get("promotion.creativeSlot").asString()).isEqualTo("alert_email_1");
+            assertNothingPersonal(params, user);
+        }
+        JsonNode asked = PROMOTED_REQUESTS.get(city.toLowerCase(Locale.ROOT)).getFirst();
+        assertThat(asked.get("surfaces").get(0).asString()).isEqualTo("ALERT_EMAIL");
+        assertThat(asked.get("excludeOwnerId").asString()).isEqualTo(user.toString());
+        assertThat(asked.get("excludeListingIds")).extracting(JsonNode::asString).containsExactly(match.toString());
+        assertThat(asked.get("criteria").get("city").asString()).isEqualTo(city);
+        assertThat(asked.get("criteria").get("maxPrice").asInt()).isEqualTo(45000);
+        assertThat(exposures(user)).isEqualTo(1);
+
+        // A new match the next day, within 24 h: the alert goes, without P1.
+        UUID next = UUID.randomUUID();
+        golive(next, city, "NVSPM002", 41000);
+        searchFinds(city, match, next);
+        runAlerts("DAILY");
+        List<JsonNode> second = awaitAlerts(user, 4).subList(2, 4);
+        for (JsonNode alert : second) {
+            assertThat(alert.get("params").get("homes.0.ref").asString()).isEqualTo("NVSPM002");
+            assertThat(alert.get("params").has("promotion.placementId")).isFalse();
+        }
+        assertThat(exposures(user)).isEqualTo(1);
+    }
+
+    @Test
+    void aSponsorThatIsAlreadyAMatchOrThatSearchDoesNotOfferIsNotShown() throws Exception {
+        UUID user = UUID.randomUUID();
+        String city = city();
+        save(user, "Homes in " + city, "DAILY", null, "{\"city\":\"%s\"}".formatted(city));
+        UUID both = UUID.randomUUID();
+        golive(both, city, "NVSPB001", 30000);
+        searchFinds(city, both);
+        // This stub offers it even though it was excluded; engagement still never repeats a match.
+        promote(city, both);
+
+        UUID elsewhere = UUID.randomUUID();
+        String otherCity = city();
+        save(elsewhere, "Buy in " + otherCity, "DAILY", null, """
+                {"city":"%s","listingType":"SALE"}""".formatted(otherCity));
+        UUID home = UUID.randomUUID();
+        golive(home, otherCity, "NVSPN001", 9000000);
+        searchFinds(otherCity, home);
+
+        runAlerts("DAILY");
+        for (JsonNode alert : awaitAlerts(user, 2)) {
+            assertThat(alert.get("params").get("homes.0.ref").asString()).isEqualTo("NVSPB001");
+            assertThat(alert.get("params").has("promotion.placementId")).isFalse();
+        }
+        assertThat(PROMOTED_REQUESTS.get(city.toLowerCase(Locale.ROOT)).getFirst().get("excludeListingIds"))
+                .extracting(JsonNode::asString).containsExactly(both.toString());
+        for (JsonNode alert : awaitAlerts(elsewhere, 2)) {
+            assertThat(alert.get("params").has("promotion.placementId")).isFalse();
+        }
+        assertThat(exposures(user) + exposures(elsewhere)).isZero();
+    }
+
+    @Test
+    void withThePromotedEndpointDownAlertsStillGoOutWithoutASponsor() throws Exception {
+        UUID daily = UUID.randomUUID();
+        UUID instant = UUID.randomUUID();
+        String city = city();
+        PROMOTED_DOWN.add(city.toLowerCase(Locale.ROOT));
+        save(daily, "Daily " + city, "DAILY", null, "{\"city\":\"%s\"}".formatted(city));
+        save(instant, "Instant " + city, "INSTANT", null, "{\"city\":\"%s\"}".formatted(city));
+        UUID listing = UUID.randomUUID();
+        golive(listing, city, "NVDOWN01", 22000);
+        searchFinds(city, listing);
+
+        assertThat(awaitAlerts(instant, 2)).allSatisfy(a -> {
+            assertThat(a.get("params").get("homes.0.ref").asString()).isEqualTo("NVDOWN01");
+            assertThat(a.get("params").has("promotion.placementId")).isFalse();
+        });
+        runAlerts("DAILY");
+        assertThat(awaitAlerts(daily, 2)).allSatisfy(a -> {
+            assertThat(a.get("params").get("homes.0.ref").asString()).isEqualTo("NVDOWN01");
+            assertThat(a.get("params").has("promotion.placementId")).isFalse();
+        });
+        assertThat(PROMOTED_REQUESTS.get(city.toLowerCase(Locale.ROOT))).as("search was asked").isNotEmpty();
+    }
+
     // ---- helpers -----------------------------------------------------------------------------
+
+    /** Makes the promoted stub offer {@code listing} for {@code city}; returns its placement id. */
+    private static UUID promote(String city, UUID listing) {
+        UUID placement = UUID.randomUUID();
+        Map<String, Object> summary = Map.of("id", listing.toString(), "title", "Sponsored 2 BHK in " + city,
+                "listingType", "RENT", "price", 44000, "bedrooms", 2, "localityName", "Koramangala", "city", city,
+                "coverImageUrl", "https://media.nivas.test/l/" + listing + "/cover.jpg");
+        PROMOTED.put(city.toLowerCase(Locale.ROOT), Map.of("surface", "ALERT_EMAIL", "position", 1,
+                "creativeSlot", "alert_email_1", "placementId", placement.toString(),
+                "emailToken", "v1.email-" + placement, "inAppToken", "v1.inapp-" + placement, "listing", summary));
+        return placement;
+    }
+
+    private long exposures(UUID user) {
+        return jdbc.sql("SELECT count(*) FROM alert_sponsor_exposures WHERE user_id = :u").param("u", user)
+                .query(Long.class).single();
+    }
 
     private String save(UUID user, String name, String frequency, String channels, String criteria)
             throws Exception {
@@ -375,6 +506,7 @@ class AlertEmailIT {
             server.createContext("/oauth2/token", exchange -> respond(exchange,
                     "{\"access_token\":\"" + SERVICE_TOKEN + "\",\"expires_in\":300}"));
             server.createContext("/internal/search", AlertEmailIT::search);
+            server.createContext("/internal/search/promoted", AlertEmailIT::promoted);
             server.start();
             return server;
         } catch (IOException ex) {
@@ -389,6 +521,19 @@ class AlertEmailIT {
         respond(exchange, JSON.writeValueAsString(Map.of("results", Map.of("content", content, "page", 0,
                 "size", 6, "totalElements", content.size(), "totalPages", 1, "hasNext", false),
                 "facets", Map.of(), "tookMillis", 1)));
+    }
+
+    private static void promoted(HttpExchange exchange) throws IOException {
+        JsonNode request = JSON.readTree(exchange.getRequestBody().readAllBytes());
+        String city = request.path("criteria").path("city").asString("").toLowerCase(Locale.ROOT);
+        PROMOTED_REQUESTS.computeIfAbsent(city, c -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(request);
+        if (PROMOTED_DOWN.contains(city)) {
+            exchange.sendResponseHeaders(503, -1);
+            exchange.close();
+            return;
+        }
+        Map<String, Object> item = PROMOTED.get(city);
+        respond(exchange, JSON.writeValueAsString(Map.of("alert", item == null ? List.of() : List.of(item))));
     }
 
     private static void respond(HttpExchange exchange, String body) throws IOException {

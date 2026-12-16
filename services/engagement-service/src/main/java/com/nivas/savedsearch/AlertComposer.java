@@ -21,6 +21,7 @@ import com.nivas.common.SignedTokens;
 import com.nivas.listingref.ListingRef;
 import com.nivas.listingref.ListingRefRepository;
 import com.nivas.savedsearch.domain.SavedSearch;
+import com.nivas.savedsearch.sponsor.AlertSponsor;
 import com.nivas.searchclient.SearchDtos.SearchRequest;
 
 /**
@@ -87,6 +88,32 @@ public class AlertComposer {
             params.put(prefix + "badge", home.priceReduced() ? "Price reduced" : "New");
         }
         params.put("unsubscribeToken", unsubscribeToken(saved));
+        return params;
+    }
+
+    /**
+     * {@code promotion.*} (§3.15): the sponsored card for the email (shown after
+     * the matched homes, labelled "Promoted", linking to {@code /r/{emailToken}})
+     * and the raw fields notification-service returns in the in-app item's
+     * {@code promotion} block with {@code inAppToken} (§3.16).
+     */
+    static Map<String, String> promotion(AlertSponsor.Sponsor s) {
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("promotion.surface", "ALERT_EMAIL");
+        params.put("promotion.placementId", s.placementId().toString());
+        params.put("promotion.listingId", s.listingId().toString());
+        put(params, "promotion.creativeSlot", s.creativeSlot());
+        params.put("promotion.emailToken", s.emailToken());
+        params.put("promotion.inAppToken", s.inAppToken());
+        put(params, "promotion.ref", s.ref());
+        put(params, "promotion.slug", s.slug());
+        put(params, "promotion.title", s.title());
+        put(params, "promotion.price", s.price() == null ? null : s.price().toPlainString());
+        put(params, "promotion.priceText", price(s.price(), s.listingType()));
+        put(params, "promotion.bedrooms", s.bedrooms() == null ? null : s.bedrooms().toString());
+        put(params, "promotion.localityName", s.localityName());
+        put(params, "promotion.city", s.city());
+        put(params, "promotion.coverImageUrl", image(s.coverImageUrl()));
         return params;
     }
 

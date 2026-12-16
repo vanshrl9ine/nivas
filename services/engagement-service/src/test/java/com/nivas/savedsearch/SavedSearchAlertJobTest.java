@@ -95,7 +95,7 @@ class SavedSearchAlertJobTest {
 
         assertThat(job.dispatch(saved)).isEqualTo(SavedSearchAlertJob.Outcome.SENT);
 
-        verify(notifier).notifyNewMatches(any(), any(), any(), any(), anyString());
+        verify(notifier).notifyNewMatches(any(), any(), any(), any(), any(), anyString());
         assertThat(saved.getLastAlertedAt()).isEqualTo(NOW);
     }
 
@@ -117,7 +117,7 @@ class SavedSearchAlertJobTest {
 
         assertThat(job.run(AlertFrequency.DAILY, true)).isEqualTo(1);
         verify(notifier).notifyNewMatches(org.mockito.ArgumentMatchers.eq(saved), any(), any(),
-                org.mockito.ArgumentMatchers.eq(1L), anyString());
+                org.mockito.ArgumentMatchers.eq(1L), any(), anyString());
     }
 
     @Test

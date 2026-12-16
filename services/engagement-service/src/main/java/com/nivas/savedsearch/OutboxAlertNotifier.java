@@ -12,6 +12,7 @@ import com.nivas.contracts.events.NotificationRequested;
 import com.nivas.contracts.events.Topics;
 import com.nivas.messaging.OutboxRecorder;
 import com.nivas.savedsearch.domain.SavedSearch;
+import com.nivas.savedsearch.sponsor.AlertSponsor;
 import com.nivas.searchclient.SearchDtos.SearchRequest;
 
 import io.micrometer.core.instrument.MeterRegistry;
@@ -34,19 +35,27 @@ public class OutboxAlertNotifier implements AlertNotifier {
 
     private final OutboxRecorder outbox;
     private final AlertComposer composer;
+    private final AlertSponsor sponsors;
     private final MeterRegistry meters;
 
-    public OutboxAlertNotifier(OutboxRecorder outbox, AlertComposer composer, MeterRegistry meters) {
+    public OutboxAlertNotifier(OutboxRecorder outbox, AlertComposer composer, AlertSponsor sponsors,
+            MeterRegistry meters) {
         this.outbox = outbox;
         this.composer = composer;
+        this.sponsors = sponsors;
         this.meters = meters;
     }
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void notifyNewMatches(SavedSearch saved, SearchRequest criteria, List<AlertMatch> matches,
-            Long totalCount, String dedupeKey) {
+            Long totalCount, AlertSponsor.Sponsor sponsor, String dedupeKey) {
         Map<String, String> params = composer.compose(saved, criteria, matches, totalCount);
+        if (sponsor != null) {
+            params.putAll(AlertComposer.promotion(sponsor));
+            // Same transaction as the requests: an alert that rolls back showed nothing.
+            sponsors.recordExposure(saved.getUserId(), sponsor);
+        }
         if (saved.isInAppAlerts()) {
             request(saved, dedupeKey, "IN_APP", params);
         }

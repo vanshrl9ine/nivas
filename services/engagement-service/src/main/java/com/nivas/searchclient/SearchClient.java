@@ -32,6 +32,7 @@ import com.nivas.searchclient.SearchDtos.SearchResponse;
 public class SearchClient {
 
     static final String SERVICE = "search";
+    static final String PROMOTED_BREAKER = "search-promoted";
 
     private final ServiceClients clients;
 
@@ -55,6 +56,19 @@ public class SearchClient {
     /** Empty when search failed or the breaker is open; the caller decides what that means. */
     public Optional<SearchResponse> trySearch(Object request) {
         return Optional.ofNullable(clients.callOrFallback(SERVICE, () -> post(request), () -> null));
+    }
+
+    /**
+     * The sponsored home for an alert, or empty when there is none or search
+     * could not say (fail open: the alert goes without it). Its own breaker, so
+     * a failing promoted endpoint never holds up organic alerts.
+     */
+    public Optional<PromotedDtos.PromotedResponse> tryPromoted(PromotedDtos.PromotedRequest request) {
+        return Optional.ofNullable(clients.callOrFallback(PROMOTED_BREAKER, () -> clients.forService(SERVICE).post()
+                .uri("/internal/search/promoted")
+                .body(request)
+                .retrieve()
+                .body(PromotedDtos.PromotedResponse.class), () -> null));
     }
 
     private SearchResponse post(Object request) {

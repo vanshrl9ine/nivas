@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -61,8 +62,10 @@ import jakarta.mail.internet.MimeMessage;
         "nivas.notification.max-attempts=3",
         // The test drives every attempt itself.
         "nivas.notification.retry-interval=PT1H",
-        // No broker in this test: nothing here arrives by Kafka.
-        "spring.kafka.listener.auto-startup=false" })
+        // No broker in this test: nothing here arrives by Kafka, and the outbox
+        // rows it records are checked in the table, not published.
+        "spring.kafka.listener.auto-startup=false",
+        "nivas.outbox.relay-enabled=false" })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @ExtendWith(OutputCaptureExtension.class)
@@ -195,6 +198,79 @@ class SmtpEmailIT {
     }
 
     @Test
+    void aSponsoredAlertCountsOneEmailImpressionOnlyWhenTheSendSucceeds() throws Exception {
+        UUID placement = UUID.randomUUID();
+        UUID listing = UUID.randomUUID();
+        Map<String, String> params = sponsoredAlert(placement, listing);
+
+        UUID sent = send("saved_search.alert", "seeker2@example.test", params);
+        assertThat(smtp.waitForIncomingEmail(10_000, 1)).isTrue();
+        assertThat(statusOf(sent)).isEqualTo("SENT");
+        Parts parts = parts(smtp.getReceivedMessages()[0]);
+        assertThat(parts.html).contains("Promoted", "P1 2 BHK in Koramangala", "href=\"" + SITE + "/r/v1.p1email.sig\"");
+        assertThat(parts.html.indexOf("Promoted")).isGreaterThan(parts.html.indexOf("Matched 2 BHK"));
+        assertThat(impressions(sent)).singleElement().satisfies(event -> {
+            assertThat(event.get("placementId")).isEqualTo(placement.toString());
+            assertThat(event.get("listingId")).isEqualTo(listing.toString());
+            assertThat(event.get("surface")).isEqualTo("ALERT_EMAIL");
+            assertThat(event.get("type")).isEqualTo("IMPRESSION");
+            assertThat(event.get("channel")).isEqualTo("EMAIL");
+            assertThat(event.get("scopeKey")).isEqualTo("");
+            assertThat(event.get("aggregateId")).isEqualTo(placement.toString());
+        });
+        // A second attempt at a SENT delivery does nothing, so it counts nothing more.
+        dispatcher.attempt(sent);
+        assertThat(impressions(sent)).hasSize(1);
+
+        smtp.stop();
+        UUID failed = send("saved_search.alert", "seeker3@example.test", sponsoredAlert(placement, listing));
+        assertThat(statusOf(failed)).isEqualTo("FAILED");
+        assertThat(impressions(failed)).isEmpty();
+        // An unsponsored alert counts nothing either.
+        smtp = start();
+        UUID plain = send("saved_search.alert", "seeker4@example.test", Map.of("matchCount", "1",
+                "savedSearchName", "Plain", "homes.0.ref", "NVPLAIN01", "homes.0.title", "Plain home",
+                "unsubscribeToken", "v1.alert.sig"));
+        assertThat(statusOf(plain)).isEqualTo("SENT");
+        assertThat(impressions(plain)).isEmpty();
+    }
+
+    @Test
+    void theAlertsInAppItemCarriesTheSponsorWithItsInAppToken() throws Exception {
+        UUID seeker = UUID.randomUUID();
+        UUID placement = UUID.randomUUID();
+        UUID listing = UUID.randomUUID();
+        UUID sponsored = deliveries.enqueue("it:" + UUID.randomUUID(), "saved_search.alert", NotificationChannel.IN_APP,
+                seeker, null, sponsoredAlert(placement, listing), null).orElseThrow();
+        dispatcher.attempt(sponsored);
+        UUID other = deliveries.enqueue("it:" + UUID.randomUUID(), "lead.new", NotificationChannel.IN_APP, seeker,
+                null, Map.of("listingTitle", "Villa", "city", "Goa", "url", "/dashboard/leads"), null).orElseThrow();
+        dispatcher.attempt(other);
+        assertThat(impressions(sponsored)).as("in-app impressions come from the web").isEmpty();
+
+        mvc.perform(get("/api/v1/notifications").header("Authorization",
+                        TestTokens.bearer(TestTokens.user(seeker, Role.SEEKER))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(2))
+                .andExpect(jsonPath("$.content[?(@.template == 'saved_search.alert')].promotion.surface")
+                        .value("ALERT_EMAIL"))
+                .andExpect(jsonPath("$.content[?(@.template == 'saved_search.alert')].promotion.creativeSlot")
+                        .value("alert_inapp_1"))
+                .andExpect(jsonPath("$.content[?(@.template == 'saved_search.alert')].promotion.impressionToken")
+                        .value("v1.p1inapp.sig"))
+                .andExpect(jsonPath("$.content[?(@.template == 'saved_search.alert')].promotion.listing.id")
+                        .value(listing.toString()))
+                .andExpect(jsonPath("$.content[?(@.template == 'saved_search.alert')].promotion.listing.ref")
+                        .value("NVP1AAAAA"))
+                .andExpect(jsonPath("$.content[?(@.template == 'saved_search.alert')].promotion.listing.price")
+                        .value(44000))
+                .andExpect(jsonPath("$.content[?(@.template == 'saved_search.alert')].promotion.listing.bedrooms")
+                        .value(2))
+                .andExpect(jsonPath("$.content[?(@.template == 'lead.new')].promotion").isEmpty())
+                .andExpect(jsonPath("$.content[*].promotion.emailToken").isEmpty());
+    }
+
+    @Test
     void readinessSaysEmailIsOnAndTheEnvironmentIsNotExposed() throws Exception {
         mvc.perform(get("/actuator/health/readiness"))
                 .andExpect(status().isOk())
@@ -215,6 +291,44 @@ class SmtpEmailIT {
                 params, null).orElseThrow();
         dispatcher.attempt(id);
         return id;
+    }
+
+    private static Map<String, String> sponsoredAlert(UUID placement, UUID listing) {
+        Map<String, String> params = new HashMap<>(Map.of("matchCount", "1", "savedSearchName", "2 BHK rent Bengaluru",
+                "url", "/saved-searches", "unsubscribeToken", "v1.alert.sig", "homes.0.ref", "NVMATCH01",
+                "homes.0.title", "Matched 2 BHK", "homes.0.price", "₹42,000/month"));
+        params.putAll(Map.of("promotion.surface", "ALERT_EMAIL", "promotion.placementId", placement.toString(),
+                "promotion.listingId", listing.toString(), "promotion.creativeSlot", "alert_email_1",
+                "promotion.emailToken", "v1.p1email.sig", "promotion.inAppToken", "v1.p1inapp.sig",
+                "promotion.ref", "NVP1AAAAA", "promotion.title", "P1 2 BHK in Koramangala",
+                "promotion.price", "44000", "promotion.priceText", "₹44,000/month"));
+        params.putAll(Map.of("promotion.bedrooms", "2", "promotion.localityName", "Koramangala",
+                "promotion.city", "Bengaluru"));
+        return params;
+    }
+
+    /** The PromotionEvents recorded for one delivery, with the envelope's aggregate id. */
+    private List<Map<String, String>> impressions(UUID deliveryId) {
+        return jdbc.sql("""
+                SELECT payload -> 'payload' ->> 'placementId' AS "placementId",
+                       payload -> 'payload' ->> 'listingId'   AS "listingId",
+                       payload -> 'payload' ->> 'surface'     AS "surface",
+                       payload -> 'payload' ->> 'type'        AS "type",
+                       payload -> 'payload' ->> 'channel'     AS "channel",
+                       payload -> 'payload' ->> 'scopeKey'    AS "scopeKey",
+                       aggregate_id                           AS "aggregateId"
+                FROM outbox_events
+                WHERE topic = 'nivas.promotion.v1' AND payload -> 'payload' ->> 'dedupeKey' = :id""")
+                .param("id", deliveryId.toString())
+                .query((rs, n) -> {
+                    Map<String, String> row = new HashMap<>();
+                    for (String column : List.of("placementId", "listingId", "surface", "type", "channel",
+                            "scopeKey", "aggregateId")) {
+                        row.put(column, rs.getString(column));
+                    }
+                    return row;
+                })
+                .list();
     }
 
     private String statusOf(UUID id) {

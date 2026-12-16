@@ -92,6 +92,7 @@ public class EmailRenderer {
         model.put("listing", listing(values, campaign));
         List<Map<String, String>> homes = homes(values, campaign);
         model.put("homes", homes.isEmpty() ? null : homes);
+        model.put("sponsored", homes.isEmpty() ? null : sponsored(values));
         String searchUrl = absolute(values.get("searchUrl"), campaign);
         if (searchUrl != null) {
             String total = values.get("totalCount");
@@ -209,6 +210,44 @@ public class EmailRenderer {
             homes.add(home);
         }
         return homes;
+    }
+
+    /**
+     * The alert's sponsored home (BE3-11, F-07): one card after the matched
+     * homes, labelled "Promoted", linking to {@code /r/{emailToken}} so the
+     * click is counted and redirected by the web. Null when the alert has none.
+     */
+    Map<String, String> sponsored(Map<String, String> values) {
+        String token = values.get("promotion.emailToken");
+        String title = values.get("promotion.title");
+        if (token == null || token.isBlank() || title == null || title.isBlank()
+                || values.get("promotion.placementId") == null) {
+            return null;
+        }
+        Map<String, String> card = new HashMap<>();
+        card.put("label", "Promoted");
+        card.put("title", title);
+        card.put("url", properties.site() + "/r/" + URLEncoder.encode(token.strip(), StandardCharsets.UTF_8));
+        String price = values.get("promotion.priceText");
+        if (price != null && !price.isBlank()) {
+            card.put("price", price);
+        }
+        String bedrooms = values.get("promotion.bedrooms");
+        if (bedrooms != null && !bedrooms.isBlank()) {
+            card.put("bedrooms", bedrooms + " BHK");
+        }
+        String locality = values.get("promotion.localityName");
+        String city = values.get("promotion.city");
+        if (locality != null && city != null) {
+            card.put("locality", locality + ", " + city);
+        } else if (locality != null || city != null) {
+            card.put("locality", locality != null ? locality : city);
+        }
+        String image = values.get("promotion.coverImageUrl");
+        if (image != null && image.startsWith("https://") && !image.contains("?")) {
+            card.put("imageUrl", image);
+        }
+        return card;
     }
 
     String listingUrl(String ref, String campaign) {
