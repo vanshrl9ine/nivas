@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.elasticsearch.client.elc.NativeQueryBuilder;
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
 import org.springframework.data.elasticsearch.core.SearchHit;
@@ -53,10 +54,16 @@ public class HomeService {
     private final PlacesClient places;
     private final PropertyQueryBuilder queryBuilder;
     private final PromotionTokens tokens;
+    private final long trendingMinViews;
+    private final int trendingMinListings;
 
     public HomeService(PlacementClient placements, PropertyDiscoveryService discoveryService,
             ElasticsearchOperations operations, PlacesClient places, PropertyQueryBuilder queryBuilder,
-            PromotionTokens tokens) {
+            PromotionTokens tokens,
+            @Value("${nivas.search.trending.min-views:20}") long trendingMinViews,
+            @Value("${nivas.search.trending.min-listings:4}") int trendingMinListings) {
+        this.trendingMinViews = Math.max(1, trendingMinViews);
+        this.trendingMinListings = Math.max(1, trendingMinListings);
         this.tokens = tokens;
         this.placements = placements;
         this.discoveryService = discoveryService;
@@ -81,13 +88,7 @@ public class HomeService {
             sections.add(new HomeSection("hero", "Featured across India", "PROMOTED", hero));
         }
 
-        List<PropertySummary> trending = discoveryService.trending(RAIL_SIZE);
-        if (!trending.isEmpty()) {
-            sections.add(new HomeSection("trending", "Trending today", "ORGANIC", trending));
-        }
-
-        sections.add(new HomeSection("recent", "Recently listed", "ORGANIC",
-                recentlyListed(null, RAIL_SIZE)));
+        sections.add(trendingOrRecent(null, "Trending this week", "Recently listed"));
 
         return new HomePage(null, false, sections);
     }
@@ -148,13 +149,7 @@ public class HomeService {
 
         // Popularity, narrowed to this city. Trending is computed nationally, so
         // it is filtered rather than recomputed — the Redis counter is global.
-        List<PropertySummary> trending = discoveryService.trendingIn(slug, RAIL_SIZE);
-        if (!trending.isEmpty()) {
-            sections.add(new HomeSection("trending", "Trending in " + label, "ORGANIC", trending));
-        }
-
-        sections.add(new HomeSection("recent", "Recently listed in " + label, "ORGANIC",
-                recentlyListed(slug, RAIL_SIZE)));
+        sections.add(trendingOrRecent(slug, "Trending in " + label, "Recently listed in " + label));
 
         return new HomePage(cityRef, false, sections, unchecked);
     }
@@ -220,6 +215,23 @@ public class HomeService {
             }
         }
         return ordered;
+    }
+
+    /**
+     * Trending, or recent in its place (BE2-25, F-23, T-18). A trending rail
+     * of two listings with a handful of views each says more about the
+     * traffic than about the homes, so it is shown only once at least
+     * {@code min-listings} live listings here have {@code min-views} views
+     * over the week; until then the page shows what was listed recently.
+     * Exactly one of the two, so the page keeps its shape either way.
+     */
+    private HomeSection trendingOrRecent(String citySlug, String trendingTitle, String recentTitle) {
+        List<PropertySummary> trending = discoveryService.trendingThisWeek(citySlug, trendingMinViews,
+                Math.max(RAIL_SIZE, trendingMinListings));
+        if (trending.size() >= trendingMinListings) {
+            return new HomeSection("trending", trendingTitle, "ORGANIC", trending);
+        }
+        return new HomeSection("recent", recentTitle, "ORGANIC", recentlyListed(citySlug, RAIL_SIZE));
     }
 
     private List<PropertySummary> recentlyListed(String city, int limit) {
