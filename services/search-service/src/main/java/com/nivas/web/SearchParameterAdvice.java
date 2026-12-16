@@ -35,7 +35,7 @@ import jakarta.validation.ConstraintViolationException;
 @RestControllerAdvice(assignableTypes = { SearchController.class, DiscoveryController.class,
         HomeController.class, com.nivas.seo.SitemapBucketsController.class,
         com.nivas.promoted.PromotedController.class, com.nivas.stats.PlaceStatsController.class,
-        com.nivas.stats.InternalPriceStatsController.class })
+        com.nivas.stats.InternalPriceStatsController.class, com.nivas.relax.RelaxationController.class })
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class SearchParameterAdvice {
 
