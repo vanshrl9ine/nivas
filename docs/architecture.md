@@ -75,6 +75,36 @@ removes any client-sent copy before routing.
 | Trusted server-side rendering | The website's server sends `X-Nivas-Edge-Key: $NIVAS_INTERNAL_API_KEY`. When it equals the gateway's `NIVAS_EDGE_TRUSTED_KEY` (constant-time compare of SHA-256 digests), the request uses one shared bucket of `NIVAS_EDGE_TRUSTED_PERMITS` (30,000 per minute) and the service receives `X-Nivas-Edge-Trusted: true`; `RateLimitSubject` then returns `edge:trusted`, which `RateLimiter` never limits (anonymous per-IP service limits do not apply). The key is always stripped; a client-sent `X-Nivas-Edge-Trusted` is always dropped; a wrong key is simply untrusted and never logged. Unset key: feature off. |
 | Metrics | Actuator runs on `management.server.port` (`NIVAS_MANAGEMENT_PORT`, default 8180), which is never published. Prometheus scrapes the gateway there. The public port answers only `GET /actuator/health` with `{"status":"UP"}`. |
 
+## Local stack
+
+`infra/docker-compose.yml` runs the backing services (Postgres, Redis,
+Elasticsearch, Kafka) and the local stand-ins for the vendors (DEC-13):
+
+| Stand-in | Ports | What it replaces |
+| --- | --- | --- |
+| MinIO (`minio`) + one-shot `mc` | API 9000, console 9001 | S3-compatible photo storage. `mc` creates `nivas-uploads` (private; objects under `incoming/` expire after 7 days) and `nivas-media` (anonymous download), and the service's own access key limited to those two buckets (`infra/minio/`). CORS allows the web origins (`NIVAS_MINIO_CORS_ORIGINS`). |
+| Mailpit (`mailpit`) | SMTP 1025, UI and API 8025 | The SMTP provider. Every email the stack sends is caught; `GET :8025/api/v1/messages` lists them. |
+
+Every adapter and launch-switch variable (backlog §3.18) is passed through to
+its service **only when set**. Without an env file nothing is set and each
+service keeps its own default, which is off: logging email and SMS, uploads
+disabled, paid plans off, the mock gateway, the three original placement
+surfaces. `infra/env/local-stack` holds the local values (Mailpit, MinIO, paid
+plans on with the mock, every surface on sale, `admin@nivas.demo` as the
+bootstrap admin, the local edge key):
+
+```
+docker compose -f infra/docker-compose.yml up -d minio mc mailpit
+docker compose -f infra/docker-compose.yml --env-file infra/env/local-stack --profile apps up -d --build
+source scripts/env.sh stack     # the same values for services run on the host (localhost hosts)
+```
+
+Every credential in these files is a development value (`dev-only-…`, or the
+pre-existing `dev-<service>-secret` client secrets that match identity's
+`{noop}dev-…` defaults); the production guard refuses them. Token secrets are
+not set locally: outside production each service uses the built-in
+`dev-only` secret of each purpose, which the contract kit also signs with.
+
 ## The write path
 
 Publishing a listing is the case everything else is designed around. The listing
