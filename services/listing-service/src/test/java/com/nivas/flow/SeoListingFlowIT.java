@@ -79,6 +79,9 @@ class SeoListingFlowIT {
     @Autowired
     com.nivas.catalog.PropertyService propertyService;
 
+    @Autowired
+    com.nivas.place.PlaceDirectory places;
+
     RestClient http;
 
     @BeforeEach
@@ -96,7 +99,7 @@ class SeoListingFlowIT {
         ResponseEntity<String> raw = get("/api/v1/seo/listings/" + listing.ref());
         assertThat(raw.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(raw.getHeaders().getCacheControl()).isEqualTo(LIVE_CACHE);
-        assertThat(raw.getHeaders().getETag()).matches("^W/\"" + listing.ref() + "-v\\d+\"$");
+        assertThat(raw.getHeaders().getETag()).matches("^W/\"" + listing.ref() + "-v\\d+-p\\d+-s\\d+\"$");
         assertThat(raw.getHeaders().getLastModified()).isPositive();
 
         // No phone number and no email anywhere. (The listing's own id is a
@@ -146,6 +149,52 @@ class SeoListingFlowIT {
                 .header(HttpHeaders.IF_NONE_MATCH, etag).retrieve().toEntity(String.class);
         assertThat(changed.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(changed.getHeaders().getETag()).isNotEqualTo(etag);
+    }
+
+    /**
+     * B1-W1-5: the body also carries place names and URL slugs and the seller's
+     * public details, so a change to either is a new ETag even though the
+     * listing row did not change.
+     */
+    @Test
+    void etagChangesWithThePlacesRegistryAndTheSeller() {
+        Seller seller = seller(Role.OWNER, "Kavya Nair");
+        Listing listing = live(seller, Map.of());
+        String url = "/api/v1/seo/listings/" + listing.ref();
+        String first = get(url).getHeaders().getETag();
+
+        try {
+            jdbc.update("""
+                    INSERT INTO localities (slug, name, city, state, latitude, longitude)
+                    VALUES ('pune-qa-seo-etag', 'QA Seo Etag', 'Pune', 'Maharashtra', 18.5, 73.8)
+                    """);
+            places.refreshIfChanged();
+            ResponseEntity<String> afterPlaces = http.get().uri(url).header(HttpHeaders.IF_NONE_MATCH, first)
+                    .retrieve().toEntity(String.class);
+            assertThat(afterPlaces.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(afterPlaces.getHeaders().getETag()).isNotEqualTo(first);
+        } finally {
+            jdbc.update("DELETE FROM localities WHERE slug = 'pune-qa-seo-etag'");
+            places.refreshIfChanged();
+        }
+
+        String second = get(url).getHeaders().getETag();
+        // The seller's name changes in identity: a newer user event.
+        replicate(seller.id(), 2, new UserChanged(seller.id(), seller.id() + "@example.test", "Kavya Menon",
+                "+919812345678", true, Role.OWNER, true, true, null, null, null));
+        await().atMost(TIMEOUT).until(() -> jdbc.queryForObject(
+                "SELECT source_version FROM seller_profiles WHERE user_id = ?", Long.class, seller.id()) == 2);
+        ResponseEntity<String> afterSeller = http.get().uri(url).header(HttpHeaders.IF_NONE_MATCH, second)
+                .retrieve().toEntity(String.class);
+        assertThat(afterSeller.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(afterSeller.getHeaders().getETag()).isNotEqualTo(second);
+        assertThat(afterSeller.getBody()).contains("Kavya M.");
+        // And it still revalidates.
+        assertThat(http.get().uri(url).header(HttpHeaders.IF_NONE_MATCH, afterSeller.getHeaders().getETag())
+                .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.NOT_MODIFIED);
+        assertThat(jdbc.queryForObject("SELECT version FROM properties WHERE id = ?", Long.class, listing.id()))
+                .as("the listing row itself did not change").isEqualTo(
+                        Long.parseLong(first.replaceAll(".*-v(\\d+)-p.*", "$1")));
     }
 
     @Test
@@ -417,7 +466,11 @@ class SeoListingFlowIT {
     }
 
     void replicate(UUID aggregate, Object payload) {
-        var envelope = codec.envelope(EventTypes.USER_UPDATED, aggregate.toString(), 1, payload);
+        replicate(aggregate, 1, payload);
+    }
+
+    void replicate(UUID aggregate, long version, Object payload) {
+        var envelope = codec.envelope(EventTypes.USER_UPDATED, aggregate.toString(), version, payload);
         kafka.send(Topics.USER, aggregate.toString(), codec.write(envelope)).join();
     }
 

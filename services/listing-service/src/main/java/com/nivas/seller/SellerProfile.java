@@ -131,4 +131,9 @@ public class SellerProfile {
         return "AGENT".equals(sellerType) ? com.nivas.contracts.listing.SellerType.AGENT
                 : com.nivas.contracts.listing.SellerType.OWNER;
     }
+
+    /** The identity event version this replica row was last built from. */
+    public long getSourceVersion() {
+        return sourceVersion;
+    }
 }

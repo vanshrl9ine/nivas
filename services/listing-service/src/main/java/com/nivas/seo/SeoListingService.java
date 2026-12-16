@@ -20,6 +20,7 @@ import com.nivas.contracts.listing.ContactPreference;
 import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.place.PlaceDirectory;
 import com.nivas.place.PlaceProblems.InvalidParameter;
+import com.nivas.seller.SellerProfile;
 import com.nivas.seller.SellerProfileRepository;
 import com.nivas.seller.SellerSummary;
 
@@ -53,7 +54,14 @@ public class SeoListingService {
     }
 
     /** @param version the row version, for the ETag */
-    public record LivePage(SeoListingResponse body, long version, java.time.Instant updatedAt) implements Page {
+    /**
+     * @param etag weak validator over everything the body is built from: the
+     *             listing row, the places registry (city and locality names and
+     *             URL slugs) and the seller replica (name, badges, agency), so a
+     *             renamed locality or a seller verifying their phone is a new
+     *             representation too (B1-W1-5)
+     */
+    public record LivePage(SeoListingResponse body, String etag, java.time.Instant updatedAt) implements Page {
     }
 
     public record GonePage(SeoListingResponse.Gone body) implements Page {
@@ -79,7 +87,11 @@ public class SeoListingService {
             return new GonePage(gone(gone));
         }
         Property property = outcome.property();
-        return new LivePage(toResponse((Live) outcome), property.getVersion(), property.getUpdatedAt());
+        long placesVersion = places.version();
+        long sellerVersion = sellers.findById(property.getOwnerId()).map(SellerProfile::getSourceVersion).orElse(0L);
+        String etag = "W/\"" + property.getPublicRef() + "-v" + property.getVersion() + "-p" + placesVersion + "-s"
+                + sellerVersion + "\"";
+        return new LivePage(toResponse((Live) outcome), etag, property.getUpdatedAt());
     }
 
     @Transactional(readOnly = true)
