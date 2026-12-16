@@ -29,6 +29,7 @@ import com.nivas.billing.coupon.CouponService;
 import com.nivas.billing.dto.BillingDtos.InvoiceResponse;
 import com.nivas.billing.gateway.PaymentGateway;
 import com.nivas.billing.invoice.Invoice;
+import com.nivas.billing.creditnote.CreditNoteService;
 import com.nivas.billing.invoice.InvoiceRepository;
 import com.nivas.billing.invoice.InvoiceService;
 import com.nivas.common.PageResponse;
@@ -67,6 +68,9 @@ public class OrderService {
 
     private static final Logger log = LoggerFactory.getLogger(OrderService.class);
 
+    private final OrderPlacements orderPlacements;
+    private final CreditNoteService creditNotes;
+
     /** Placement periods are calendar dates in India, whatever the server's zone. */
     private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
 
@@ -92,7 +96,9 @@ public class OrderService {
             ListingLookup listings, PaymentGateway gateway, BillingService billingService,
             PlacementService placementService, CouponService couponService, InvoiceService invoiceService,
             InvoiceRepository invoiceRepository, OutboxRecorder outbox, SaleGate saleGate, Clock clock,
-            MeterRegistry meterRegistry) {
+            MeterRegistry meterRegistry, OrderPlacements orderPlacements, CreditNoteService creditNotes) {
+        this.orderPlacements = orderPlacements;
+        this.creditNotes = creditNotes;
         this.orderRepository = orderRepository;
         this.eventRecorder = eventRecorder;
         this.listings = listings;
@@ -504,9 +510,9 @@ public class OrderService {
 
     @Transactional(readOnly = true)
     public OrderResponse get(UUID orderId, UUID userId) {
-        return orderRepository.findByIdAndUserId(orderId, userId)
-                .map(OrderResponse::from)
+        PaymentOrder order = orderRepository.findByIdAndUserId(orderId, userId)
                 .orElseThrow(() -> NotFoundException.of("Order", orderId));
+        return OrderResponse.from(order, orderPlacements.of(order), creditNotes.forOrder(order.getId()));
     }
 
     @Transactional(readOnly = true)

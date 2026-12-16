@@ -59,6 +59,9 @@ public class ListingRef {
     @Column(name = "locality_slug", length = 160)
     private String localitySlug;
 
+    @Column(name = "locality_name", length = 120)
+    private String localityName;
+
     @Column(name = "source_version", nullable = false)
     private long sourceVersion;
 
@@ -89,6 +92,7 @@ public class ListingRef {
         this.state = snapshot.state();
         this.localityId = snapshot.localityId();
         this.localitySlug = snapshot.localitySlug();
+        this.localityName = snapshot.localityName();
         this.sourceVersion = snapshot.version();
         this.updatedAt = Instant.now();
         return true;
@@ -141,6 +145,10 @@ public class ListingRef {
 
     public String getLocalitySlug() {
         return localitySlug;
+    }
+
+    public String getLocalityName() {
+        return localityName;
     }
 
     public long getSourceVersion() {

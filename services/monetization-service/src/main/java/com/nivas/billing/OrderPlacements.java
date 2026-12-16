@@ -1,0 +1,82 @@
+package com.nivas.billing;
+
+import java.time.LocalDate;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+
+import org.springframework.stereotype.Component;
+
+import com.nivas.billing.domain.PaymentOrder;
+import com.nivas.billing.dto.BillingDtos.OrderPlacement;
+import com.nivas.listingref.ListingRef;
+import com.nivas.listingref.ListingRefRepository;
+import com.nivas.placement.PlacementRepository;
+import com.nivas.placement.PlacementService;
+import com.nivas.placement.domain.Placement;
+import com.nivas.placement.domain.PlacementStatus;
+import com.nivas.placement.domain.Surface;
+
+/** The placements of an order as the order page shows them (§3.14, BE2-04). */
+@Component
+public class OrderPlacements {
+
+    private final PlacementRepository placements;
+    private final PlacementService placementService;
+    private final ListingRefRepository listings;
+
+    public OrderPlacements(PlacementRepository placements, PlacementService placementService,
+            ListingRefRepository listings) {
+        this.placements = placements;
+        this.placementService = placementService;
+        this.listings = listings;
+    }
+
+    public List<OrderPlacement> of(PaymentOrder order) {
+        List<Placement> booked = placements.findByOrderId(order.getId());
+        if (booked.isEmpty()) {
+            return List.of();
+        }
+        LocalDate today = placementService.today();
+        Optional<ListingRef> listing = order.getPropertyId() == null ? Optional.empty()
+                : listings.findById(order.getPropertyId());
+        return booked.stream()
+                .sorted(Comparator.comparing((Placement p) -> p.getSurface().name())
+                        .thenComparing(Placement::getSlotIndex))
+                .map(p -> new OrderPlacement(p.getId(), p.getSurface().name(), p.getScopeKey(),
+                        scopeName(p, listing), p.getStartsOn(), p.getEndsOn(), status(p, today), p.getReleasedOn(),
+                        p.getReleaseReason() == null ? null : p.getReleaseReason().name()))
+                .toList();
+    }
+
+    static String status(Placement placement, LocalDate today) {
+        if (placement.getStatus() == PlacementStatus.RELEASED || placement.getStatus() == PlacementStatus.CANCELLED) {
+            return "RELEASED";
+        }
+        if (placement.getStatus() == PlacementStatus.EXPIRED
+                || placement.getEndsOn() != null && !placement.getEndsOn().isAfter(today)) {
+            return "ENDED";
+        }
+        return "LIVE";
+    }
+
+    /** "Koramangala, Bengaluru", "Bengaluru" or "All India", from the listing the order promoted. */
+    static String scopeName(Placement placement, Optional<ListingRef> listing) {
+        Surface.ScopeType type = placement.getSurface().getScopeType();
+        if (type == Surface.ScopeType.NONE) {
+            return "All India";
+        }
+        if (listing.isEmpty()) {
+            return placement.getScopeKey();
+        }
+        ListingRef ref = listing.get();
+        if (type == Surface.ScopeType.LOCALITY) {
+            if (ref.getLocalityName() != null && placement.getScopeKey().equals(ref.getLocalitySlug())) {
+                return ref.getCity() == null ? ref.getLocalityName() : ref.getLocalityName() + ", " + ref.getCity();
+            }
+            return placement.getScopeKey();
+        }
+        return ref.getCity() != null && placement.getScopeKey().equals(ref.getCitySlug())
+                ? ref.getCity() : placement.getScopeKey();
+    }
+}
