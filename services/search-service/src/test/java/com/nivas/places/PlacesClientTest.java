@@ -29,7 +29,8 @@ import com.sun.net.httpserver.HttpServer;
  * BE2-02: the places directory resolves slugs, names and aliases, refuses
  * inactive and unknown cities, and keeps serving its last copy when
  * listing-service fails. A JDK HTTP server stands in for listing-service's
- * {@code /internal/places} and {@code /api/v1/places/resolve} (backlog §3.1).
+ * {@code /internal/places} (backlog §3.1, with {@code aliases}). Its public
+ * resolver is stood in too, only to prove it is never called (B2-W1-1).
  */
 class PlacesClientTest {
 
@@ -39,7 +40,9 @@ class PlacesClientTest {
                        {"slug":"new-delhi","name":"New Delhi","state":"Delhi","active":true},
                        {"slug":"shimla","name":"Shimla","state":"Himachal Pradesh","active":false}],
              "localities":[{"slug":"bengaluru-koramangala","urlSlug":"koramangala","name":"Koramangala",
-                            "citySlug":"bengaluru","latitude":12.935,"longitude":77.625}]}""";
+                            "citySlug":"bengaluru","latitude":12.935,"longitude":77.625}],
+             "aliases":[{"alias":"bangalore","citySlug":"bengaluru"},{"alias":"delhi","citySlug":"new-delhi"},
+                        {"alias":"simla","citySlug":"shimla"},{"alias":"nowhere","citySlug":"gone-city"}]}""";
 
     private HttpServer server;
     private final AtomicInteger directoryStatus = new AtomicInteger(200);
@@ -120,10 +123,25 @@ class PlacesClientTest {
     }
 
     @Test
-    void anAliasIsAskedOfTheResolverOnceAndRemembered() {
-        assertThat(places.resolveCity("BANGALORE").city().slug()).isEqualTo("bengaluru");
-        assertThat(places.resolveCity("bangalore").city().name()).isEqualTo("Bengaluru");
-        assertThat(resolverCalls).hasValue(1);
+    void anAliasResolvesFromTheDirectoryWithNoCall() {
+        assertThat(places.resolveCity("bangalore").city().slug()).isEqualTo("bengaluru");
+        assertThat(places.resolveCity("BANGALORE").city().name()).isEqualTo("Bengaluru");
+        assertThat(places.resolveCity("Delhi").city().slug()).isEqualTo("new-delhi");
+        assertThat(places.knownCity("bangalore")).hasValueSatisfying(c -> assertThat(c.slug()).isEqualTo("bengaluru"));
+        // An alias of an inactive or unknown city is no city.
+        assertThat(places.resolveCity("simla").status()).isEqualTo(Status.NOT_FOUND);
+        assertThat(places.resolveCity("nowhere").status()).isEqualTo(Status.NOT_FOUND);
+        assertThat(resolverCalls).hasValue(0);
+        assertThat(directoryCalls).hasValue(1);
+    }
+
+    @Test
+    void unknownCitiesCostNoCallToAnotherService() {
+        for (int i = 0; i < 2_500; i++) {
+            assertThat(places.resolveCity("random-town-" + i).status()).isEqualTo(Status.NOT_FOUND);
+        }
+        assertThat(resolverCalls).hasValue(0);
+        assertThat(directoryCalls).hasValue(1);
     }
 
     @Test
