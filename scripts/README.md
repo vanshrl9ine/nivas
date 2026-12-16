@@ -12,7 +12,7 @@ Python 3 standard library only unless noted. Run from the repository root.
 | `demo-billing.py` | walks the paid-plan journey end to end against the mock gateway (QA1-D) | yes (local; `--allow-remote` for staging; never production) |
 | `uat/placements.py` | placement API UAT rows UAT-139…171, 238 (QA1-J) | buys placements, tears them down (UAT-238); `--read-only` |
 | `uat/vendors.py` | vendor UAT rows: Mailpit, SMS/Razorpay/GA stubs, uploads, production guard (QA1-K) | tagged accounts and `UAT qa1-<run>` listings, archived at the end |
-| `uat/trust.py` | trust, account and seeker API UAT rows UAT-199…230, and P2-in rows UAT-239…245 (QA1-L) | tagged accounts and `UAT qa1-<run>` listings, archived at the end; `--read-only` |
+| `uat/trust.py` | trust, account and seeker API UAT rows UAT-199…230, UAT-239 (DEC-64), and P2-in rows UAT-240…246 (QA1-L) | tagged accounts and `UAT qa1-<run>` listings, archived at the end; `--read-only` |
 | `ssr-load.mjs` | SSR crawl at 600 renders/min: edge key lifts the limit, no key shows 429; serve p95 (Node, QA1-F) | no (GET only) |
 | `load-test.js` | k6 load profile (k6 is not installed here) | no |
 | `env.sh` | `source` it to put JDK 21 on the path (be1 owns it) | — |
@@ -175,7 +175,7 @@ python3 scripts/uat/trust.py --only UAT-212,UAT-215 --junit trust.xml
   moderation queues (216), publish checks (217, 218), private address (219), agent RERA (223), verified enquiries
   (220, 221), account email, password, phone and deletion (224–226), notification preferences (228), GST invoices
   (230), seeker relaxations, by-owner, not-yet city, trending (199, 200, 203, 209, 210); and the P2-in rows
-  UAT-239…245 proposed in `uat/proposed-rows.md` (not yet in uat-plan.md). The web half is qa2's.
+  UAT-240…246 proposed in `uat/proposed-rows.md` (not yet in uat-plan.md); UAT-239 is the DEC-64 unverified-seller row. The web half is qa2's.
 - Isolated stack only for the write rows. Flags describe the stack (`--lead-otp`, `--rera-states`, `--email`,
   `--whatsapp`, `--trending-min-listings`); phone codes are read from the SMS stub (only codes newer than the
   request), so rows needing one are NOTRUN without `--sms-stub`. Fake phones `+91 90000 001[20-99]`; ADMIN rows use

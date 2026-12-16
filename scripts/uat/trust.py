@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Trust, accounts and seeker API UAT (QA1-L), plus the P2-in rows UAT-239…245 (proposed-rows.md).
+"""Trust, accounts and seeker API UAT (QA1-L), plus UAT-239 (DEC-64) and the P2-in rows UAT-240…246
+(proposed-rows.md).
 
     python3 scripts/stubs/all_stubs.py &                       # SMS stub on 9119 (codes for verified phones)
     python3 scripts/uat/trust.py --sms-stub http://127.0.0.1:9119 --mailpit http://localhost:8025
@@ -775,10 +776,37 @@ def _(ctx, a):
         a.that(before == after, f"crawler GETs changed viewCount {before} → {after}")
 
 
-# -------------------------------------------------------------------------------- P2-in rows (UAT-239+)
+# -------------------------------------------------------------------------------- DEC-64 (UAT-239)
 
-@check("UAT-239", "enquiries only (F-46, DEC-64): no reveal (403) for ENQUIRY_ONLY or an unverified seller phone; "
-       "enquiries work; conquest opt-out empties the rail")
+@check("UAT-239", "unverified seller (DEC-64): reveal 403 seller_enquiries_only, no lead; enquiry works; "
+       "after the seller verifies, reveal succeeds")
+def _(ctx, a):
+    owner = seller(ctx, "unverified-seller")
+    lid = live_listing(ctx, owner, "unverified-seller")
+    ref = ref_of(ctx, owner, lid)
+    a.that(dig(ctx.get(f"/seo/listings/{ref}").json, "seller", "phoneVerified") is False,
+           "the SEO detail does not say the seller's phone is unverified (the web hides Show phone from it)")
+    seeker, phone = verified(ctx, "unverified-seller-seeker")
+    refused = ctx.request("POST", f"/properties/{lid}/contact-reveal", auth=seeker, body={})
+    a.problem(refused, 403, "seller_enquiries_only")
+    a.that(not dig(refused.json, "phone") and not dig(refused.json, "address") and not dig(refused.json,
+           "whatsappUrl"), "the refusal carries contact data")
+    a.that(not crm_lead(ctx, owner, lid), "a refused reveal created a lead")
+    a.status(enquiry(ctx, lid, phone, key=seeker), 201)
+    # The seller verifies; the lead replica hears user.updated and reveal works without a re-publish.
+    verified(ctx, "unverified-seller", "OWNER")
+    deadline = time.monotonic() + 60
+    while True:
+        shown = ctx.request("POST", f"/properties/{lid}/contact-reveal", auth=seeker, body={})
+        if shown.status == 200 or time.monotonic() > deadline:
+            break
+        time.sleep(3)
+    a.status(shown, 200)
+
+
+# -------------------------------------------------------------------------------- P2-in rows (UAT-240+)
+
+@check("UAT-240", "enquiries only (F-46): no reveal (403), enquiries work; conquest opt-out empties the rail")
 def _(ctx, a):
     owner = seller(ctx, "enquiry-only", verify=True)  # verified, so the 403 below is the F-46 choice
     lid = live_listing(ctx, owner, "enquiry-only", contactPreference="ENQUIRY_ONLY", conquestOptOut=True)
@@ -794,17 +822,9 @@ def _(ctx, a):
     a.status(rail, 200)
     a.that(not (dig(rail.json, "SIMILAR_RAIL") or dig(rail.json, "rail") or []), "an opted-out listing's similar "
            "rail has promoted cards")
-    # DEC-64: a seller whose phone is not OTP-verified is enquiries-only whatever the listing says.
-    unverified = seller(ctx, "unverified-seller")
-    ulid = live_listing(ctx, unverified, "unverified-seller")
-    refused = ctx.request("POST", f"/properties/{ulid}/contact-reveal", auth=seeker, body={})
-    a.problem(refused, 403, "seller_enquiries_only")
-    a.that(not dig(refused.json, "phone") and not dig(refused.json, "address"), "the refusal carries contact data")
-    a.that(not crm_lead(ctx, unverified, ulid), "a refused reveal created a lead")
-    a.status(enquiry(ctx, ulid, phone, key=seeker), 201)
 
 
-@check("UAT-240", "map search (F-37): clusters when wide, pins when close, private pins ≤ 2 dp, polygon cap",
+@check("UAT-241", "map search (F-37): clusters when wide, pins when close, private pins ≤ 2 dp, polygon cap",
        writes=False)
 def _(ctx, a):
     wide = ctx.get("/search/map", query={"city": CITY, "bbox": "77.4,12.8,77.8,13.1", "zoom": 10})
@@ -825,7 +845,7 @@ def _(ctx, a):
     a.no_pii(close, "map pins")
 
 
-@check("UAT-241", "weekly seller digest (F-47): admin trigger 202, non-admin 403, no seeker data")
+@check("UAT-242", "weekly seller digest (F-47): admin trigger 202, non-admin 403, no seeker data")
 def _(ctx, a):
     path = "/analytics/admin/jobs/weekly-digest/run"
     a.that(ctx.request("POST", path, auth=account(ctx, "digest-seeker"), body={}).status == 403,
@@ -838,7 +858,7 @@ def _(ctx, a):
             a.that(not pii.pii_findings(json.dumps(n)), "the digest carries personal data")
 
 
-@check("UAT-242", "compare (F-38): no seller phone or email in the payload; items carry ref and slug",
+@check("UAT-243", "compare (F-38): no seller phone or email in the payload; items carry ref and slug",
        writes=False)
 def _(ctx, a):
     ids = [h["id"] for h in items_of(ctx.get("/search", query={"city": CITY, "size": 3}).json)]
@@ -851,7 +871,7 @@ def _(ctx, a):
     a.that(bool(items) and all(i.get("ref") and i.get("slug") for i in items), "compare items lack ref/slug")
 
 
-@check("UAT-243", "price-drop alerts (F-39): 2 % drop notifies the shortlister once; 0.5 % does not")
+@check("UAT-244", "price-drop alerts (F-39): 2 % drop notifies the shortlister once; 0.5 % does not")
 def _(ctx, a):
     owner = seller(ctx, "price-drop")
     lid = live_listing(ctx, owner, "price-drop", price=50000)
@@ -868,7 +888,7 @@ def _(ctx, a):
     a.that(count == 1, f"{count} price-drop notices, expected 1")
 
 
-@check("UAT-244", "WhatsApp (F-41): channel refused while disabled, opt-in stored, bad webhook signature 401")
+@check("UAT-245", "WhatsApp (F-41): channel refused while disabled, opt-in stored, bad webhook signature 401")
 def _(ctx, a):
     phone = fake_phones(ctx)[0]
     r = ctx.request("POST", "/auth/otp/request", body={"phone": phone, "channel": "WHATSAPP"})
@@ -887,7 +907,7 @@ def _(ctx, a):
     a.that(hook.status == 401, f"a forged WhatsApp webhook: HTTP {hook.status}")
 
 
-@check("UAT-245", "commercial landings (F-44): OFFICE and SHOP buckets in the feed; search by type", writes=False)
+@check("UAT-246", "commercial landings (F-44): OFFICE and SHOP buckets in the feed; search by type", writes=False)
 def _(ctx, a):
     seen, after = set(), None
     for _ in range(20):

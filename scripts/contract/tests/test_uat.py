@@ -52,7 +52,7 @@ class PendingFilesTest(unittest.TestCase):
             if not key.startswith("_"):
                 with self.subTest(key=key):
                     self.assertIn(key, ids)
-                    self.assertRegex(value, r"BE\d-\d+")
+                    self.assertRegex(value, r"\b(BE\d-\d+|B\d-W\d-\d+)")  # a ticket or a review fix
 
     def test_every_trust_row_is_listed_or_reads_only(self):
         """A row that is not pending must be runnable today; all of QA1-L's rows wait on a ticket."""
@@ -174,7 +174,7 @@ class GuardTest(unittest.TestCase):
         self.assertIn("--allow-remote", p.stderr)
         p = self.run_script(str(UAT / "trust.py"), "--list")
         self.assertEqual(p.returncode, 0)
-        self.assertIn("uat.trust.UAT-245", p.stdout)
+        self.assertIn("uat.trust.UAT-246", p.stdout)
 
     def test_list_needs_no_stack(self):
         p = self.run_script(str(UAT / "placements.py"), "--list")
