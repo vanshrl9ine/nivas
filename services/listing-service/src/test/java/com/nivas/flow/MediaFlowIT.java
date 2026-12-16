@@ -188,6 +188,19 @@ class MediaFlowIT {
         assertThat(missing.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(missing.getBody().get("code").asString()).isEqualTo("upload_missing");
         assertThat(complete(token(UUID.randomUUID()), pending).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+
+        // A store that does not enforce the signed length: fewer bytes than declared
+        // are judged by the worker; more than declared are never accepted.
+        JsonNode shortTicket = request(seller, "image/jpeg", 64).getBody();
+        UUID shortId = UUID.fromString(shortTicket.get("uploadId").asString());
+        S3.put("nivas-uploads", "incoming/" + owner + "/" + shortId, "not a jpeg, just text".getBytes(),
+                "image/jpeg");
+        assertThat(complete(seller, shortId).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(awaitDone(seller, shortId).get("reason").asString()).isEqualTo("unsupported_type");
+        JsonNode longTicket = request(seller, "image/jpeg", 16).getBody();
+        UUID longId = UUID.fromString(longTicket.get("uploadId").asString());
+        S3.put("nivas-uploads", "incoming/" + owner + "/" + longId, new byte[17], "image/jpeg");
+        assertThat(complete(seller, longId).getBody().get("code").asString()).isEqualTo("upload_missing");
         assertThat(http.get().uri("/api/v1/media/uploads/{id}", pending)
                 .header("Authorization", token(UUID.randomUUID())).retrieve().toBodilessEntity().getStatusCode())
                 .isEqualTo(HttpStatus.NOT_FOUND);

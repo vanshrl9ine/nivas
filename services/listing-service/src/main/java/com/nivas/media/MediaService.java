@@ -108,7 +108,11 @@ public class MediaService {
             return upload.status(); // a repeated call changes nothing
         }
         Optional<Long> size = store.uploadedSize(upload.uploadKey());
-        if (size.isEmpty() || size.get() != upload.sizeBytes()) {
+        // The signed PUT binds the declared length, so S3 itself refuses any other
+        // size. A store that does not enforce it may hold fewer bytes: that is
+        // still within the declared (and so the 10 MB) limit, and the worker
+        // judges the bytes. More than declared is never accepted.
+        if (size.isEmpty() || size.get() <= 0 || size.get() > upload.sizeBytes()) {
             throw new MediaProblems.UploadMissing();
         }
         uploads.queue(id, clock.instant());
