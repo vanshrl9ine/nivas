@@ -41,4 +41,16 @@ public final class AuthErrors {
             super(HttpStatus.CONFLICT, "phone_in_use", "This number is already used by another account");
         }
     }
+
+    /**
+     * Deleting the account (and, from BE3-16, changing the password) needs
+     * proof it is the owner: the current password, or a code verified in the
+     * last 10 minutes.
+     */
+    public static class ReauthRequired extends ApiException {
+        public ReauthRequired() {
+            super(HttpStatus.FORBIDDEN, "reauth_required",
+                    "Confirm it's you: enter your current password, or sign in again with a code sent to your phone");
+        }
+    }
 }

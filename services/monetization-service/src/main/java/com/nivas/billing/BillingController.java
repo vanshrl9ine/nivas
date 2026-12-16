@@ -10,6 +10,7 @@ import java.util.UUID;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -33,11 +34,16 @@ import com.nivas.billing.dto.BillingDtos.OrderResponse;
 import com.nivas.billing.dto.BillingDtos.PackageResponse;
 import com.nivas.common.PageResponse;
 import com.nivas.placement.PlacementService;
+import com.nivas.billing.dto.BillingDtos.ConfirmRequest;
+import com.nivas.billing.dto.BillingDtos.OrderStatusResponse;
+import com.nivas.billing.webhook.WebhookIntakeFilter;
+import com.nivas.contracts.identity.Role;
 import com.nivas.security.AppUserPrincipal;
 import com.nivas.security.CurrentUser;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 
 @RestController
@@ -123,8 +129,9 @@ public class BillingController {
     @PreAuthorize("hasAnyRole('OWNER', 'AGENT', 'ADMIN')")
     @Operation(summary = "Create an order and get what the payment widget needs")
     public CheckoutResponse checkout(@Valid @RequestBody CheckoutRequest request,
-            @CurrentUser AppUserPrincipal principal) {
-        return orderService.checkout(principal.getId(), request);
+            @CurrentUser AppUserPrincipal principal,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        return orderService.checkout(principal.getId(), request, idempotencyKey);
     }
 
     @GetMapping("/orders")
@@ -135,15 +142,35 @@ public class BillingController {
     }
 
     @GetMapping("/orders/{orderId}")
-    @Operation(summary = "One order, for polling after checkout")
+    @Operation(summary = "One order with its placements and credit notes; the buyer's or, for an admin, any")
     public OrderResponse order(@PathVariable UUID orderId, @CurrentUser AppUserPrincipal principal) {
-        return orderService.get(orderId, principal.getId());
+        return orderService.get(orderId, principal.getId(), principal.getRole() == Role.ADMIN);
     }
 
     @GetMapping("/orders/{orderId}/invoice")
     @Operation(summary = "The tax invoice for a paid order, with its GST breakdown")
     public InvoiceResponse invoice(@PathVariable UUID orderId, @CurrentUser AppUserPrincipal principal) {
         return orderService.invoice(orderId, principal.getId());
+    }
+
+    @PostMapping("/orders/{orderId}/confirm")
+    @Operation(summary = "Back from the payment page: verify its signature and check the payment with the provider")
+    public OrderStatusResponse confirm(@PathVariable UUID orderId, @Valid @RequestBody ConfirmRequest request,
+            @CurrentUser AppUserPrincipal principal) {
+        return orderService.confirm(orderId, principal.getId(), request);
+    }
+
+    @PostMapping("/orders/{orderId}/cancel")
+    @Operation(summary = "Give up on an order waiting for payment")
+    public OrderStatusResponse cancel(@PathVariable UUID orderId, @CurrentUser AppUserPrincipal principal) {
+        return orderService.cancel(orderId, principal.getId());
+    }
+
+    @PostMapping("/orders/{orderId}/retry")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "A new order for the same purchase as a failed, expired or cancelled one")
+    public CheckoutResponse retry(@PathVariable UUID orderId, @CurrentUser AppUserPrincipal principal) {
+        return orderService.retry(orderId, principal.getId());
     }
 
     /**
@@ -155,20 +182,24 @@ public class BillingController {
      * the exact bytes sent; re-serialising a parsed object would change
      * whitespace and key order and break verification.
      *
-     * <p>Always answers 200. A provider that receives an error will retry, and
-     * for a body we have already processed or deliberately ignore, retrying
-     * forever helps nobody. What happened is recorded in {@code payment_events}.
+     * <p>A delivery whose signature does not verify is 401 {@code
+     * invalid_signature}: the provider retries it, which is what recovers
+     * deliveries made while a secret was being rotated. Every verified
+     * delivery is 200, also one that is a replay or that we deliberately
+     * ignore: retrying it forever would help nobody. What happened is recorded
+     * in {@code payment_events}.
      */
     @PostMapping(value = "/payments/webhook", consumes = "application/json")
     @Operation(summary = "Payment provider webhook (signature-verified, idempotent)")
-    public ResponseEntity<Map<String, Object>> webhook(
-            @RequestBody String rawBody,
-            @RequestHeader(value = "X-Razorpay-Signature", required = false) String razorpaySignature,
-            @RequestHeader(value = "X-Nivas-Signature", required = false) String mockSignature) {
+    public ResponseEntity<Map<String, Object>> webhook(@RequestBody String rawBody,
+            @RequestHeader HttpHeaders headers, HttpServletRequest request) {
 
-        String signature = razorpaySignature != null ? razorpaySignature : mockSignature;
-        boolean fulfilled = orderService.handleWebhook(rawBody, signature);
-
-        return ResponseEntity.ok(Map.of("received", true, "fulfilled", fulfilled));
+        OrderService.WebhookOutcome outcome = orderService.handleWebhook(rawBody, headers,
+                (String) request.getAttribute(WebhookIntakeFilter.CLIENT_IP));
+        if (outcome == OrderService.WebhookOutcome.REJECTED) {
+            throw PaymentSignatureException.webhook();
+        }
+        return ResponseEntity.ok(Map.of("received", true,
+                "fulfilled", outcome == OrderService.WebhookOutcome.FULFILLED));
     }
 }

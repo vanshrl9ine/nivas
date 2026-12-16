@@ -66,17 +66,38 @@ nivas:
     token-uri: ${NIVAS_TOKEN_URI:http://localhost:8081/oauth2/token}
   services:
     listing: ${NIVAS_LISTING_URL:http://localhost:8082}
+    # Delivery report figures (BE2-18); the report degrades when it is down.
+    analytics: ${NIVAS_ANALYTICS_URL:http://localhost:8087}
   payments:
     # mock runs the whole purchase flow locally with no provider account and no
     # money. Signatures are still real HMAC, so the verification path is the
     # same one production uses.
     gateway: ${NIVAS_PAYMENT_GATEWAY:mock}
     webhook-secret: ${NIVAS_WEBHOOK_SECRET:dev-only-webhook-secret-change-me}
-    order-ttl: 30m
+    # BE2-19 (T-11): an unpaid order expires after this; UAT sets PT2M.
+    order-ttl: ${NIVAS_ORDER_PENDING_TTL:PT30M}
+    # A PENDING order older than this is checked with the provider every
+    # reconcile-interval, so a lost webhook still fulfils.
+    reconcile-after: ${NIVAS_ORDER_RECONCILE_AFTER:PT2M}
+    reconcile-interval: ${NIVAS_ORDER_RECONCILE_INTERVAL:PT5M}
+    order-expiry-interval: ${NIVAS_ORDER_EXPIRY_INTERVAL:PT1M}
+    # Used only with gateway=razorpay (tech-design §A5.3). The dev values are
+    # placeholders the production guard refuses; the key id is a test-mode one.
+    razorpay:
+      key-id: ${NIVAS_RAZORPAY_KEY_ID:rzp_test_devonlystub01}
+      key-secret: ${NIVAS_RAZORPAY_KEY_SECRET:dev-only-razorpay-key-secret-change-me}
+      webhook-secret: ${NIVAS_RAZORPAY_WEBHOOK_SECRET:dev-only-razorpay-webhook-secret-change-me}
+      base-url: ${NIVAS_RAZORPAY_BASE_URL:https://api.razorpay.com}
+      connect-timeout: ${NIVAS_RAZORPAY_CONNECT_TIMEOUT:PT2S}
+      read-timeout: ${NIVAS_RAZORPAY_READ_TIMEOUT:PT10S}
     # DEC-04: paid plans stay off until a real gateway has passed UAT. While
     # off, checkout of a priced package is 409 paid_plans_disabled; the free
     # plan is unaffected. Local compose, the demo stack and the ITs set it true.
     paid-plans-enabled: ${NIVAS_PAID_PLANS_ENABLED:false}
+    # BE2-08: a webhook body over this is 413 and never read or stored; an
+    # address past this many bad signatures a minute is 429 for the minute.
+    webhook-max-bytes: ${NIVAS_WEBHOOK_MAX_BYTES:65536}
+    rejected-webhooks-per-minute: ${NIVAS_REJECTED_WEBHOOKS_PER_MINUTE:30}
   # The surface delivery gate (PL-10, DEC-12). A package is on sale only when
   # every surface it books is in this list; ALERT_EMAIL also needs real email
   # (smtp). Serving and counting ignore it. Add a surface only after its UAT

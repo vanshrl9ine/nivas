@@ -42,10 +42,11 @@ public class AuthService {
     private final OtpClient otpClient;
     private final UserEvents userEvents;
     private final AdminBootstrap adminBootstrap;
+    private final RecentOtp recentOtp;
 
     public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtService jwtService,
             RefreshTokenStore refreshTokenStore, OtpClient otpClient, UserEvents userEvents,
-            AdminBootstrap adminBootstrap) {
+            AdminBootstrap adminBootstrap, RecentOtp recentOtp) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
@@ -53,6 +54,7 @@ public class AuthService {
         this.otpClient = otpClient;
         this.userEvents = userEvents;
         this.adminBootstrap = adminBootstrap;
+        this.recentOtp = recentOtp;
     }
 
     @Transactional
@@ -141,6 +143,7 @@ public class AuthService {
         if (!user.isEnabled()) {
             throw new BadCredentialsException("This account has been disabled");
         }
+        recentOtp.record(user.getId());
         return issueTokens(user);
     }
 
@@ -190,9 +193,57 @@ public class AuthService {
         return refreshTokenStore.revokeAll(userId);
     }
 
+    /**
+     * Throws {@link AuthErrors.ReauthRequired} unless the caller just proved it
+     * is the owner: {@code currentPassword} matching the account's, or (with no
+     * password given) a code verified in the last 10 minutes. A wrong password
+     * is the same refusal, not a fall-back to the code.
+     */
+    void requireReauth(User user, String currentPassword) {
+        if (currentPassword != null && !currentPassword.isEmpty()) {
+            String hash = user.getPasswordHash() != null ? user.getPasswordHash() : PLACEHOLDER_HASH;
+            boolean matches = currentPassword.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                    <= MAX_PASSWORD_BYTES && passwordEncoder.matches(currentPassword, hash);
+            if (matches && user.getPasswordHash() != null) {
+                return;
+            }
+            throw new AuthErrors.ReauthRequired();
+        }
+        if (!recentOtp.within(user.getId())) {
+            throw new AuthErrors.ReauthRequired();
+        }
+    }
+
+    /**
+     * {@code DELETE /auth/me} (F-31): after re-authentication the account is
+     * anonymised and disabled, every session and pending reset is revoked, and
+     * {@code user.updated} goes out with {@code enabled=false} and no contact
+     * details (listing-service archives the listings, BE1-19).
+     *
+     * @return the deleted account, for the caller's audit
+     */
+    @Transactional
+    public User deleteAccount(UUID userId, String currentPassword, java.time.Instant now) {
+        User user = userRepository.findById(userId).filter(User::isEnabled)
+                .orElseThrow(() -> new BadCredentialsException("This account no longer exists"));
+        requireReauth(user, currentPassword);
+        user.anonymise(now);
+        User saved = userRepository.saveAndFlush(user);
+        publish(saved, EventTypes.USER_UPDATED);
+        refreshTokenStore.revokeAll(userId);
+        recentOtp.forget(userId);
+        log.info("User {} deleted their account", userId);
+        return saved;
+    }
+
+    /**
+     * A disabled or deleted account answers 401 here even while an access
+     * token issued before the change is still within its lifetime.
+     */
     @Transactional(readOnly = true)
     public UserResponse currentUser(UUID userId) {
         return userRepository.findById(userId)
+                .filter(User::isEnabled)
                 .map(UserResponse::from)
                 // The token verified, so the user existed when it was issued.
                 // Reaching here means the account was deleted mid-session.
@@ -206,7 +257,14 @@ public class AuthService {
      */
     public void requestPhoneVerification(UUID userId, String rawPhone) {
         String phone = normalisePhone(rawPhone);
-        refuseIfAnotherAccountHas(phone, userId);
+        // B3-W1-3: the answer is the same whether or not another account has
+        // this number, so the request step cannot be used to look people up.
+        // No code is spent on a taken number; verifyPhone, where the caller has
+        // proved they hold the handset, is where "in use" is said.
+        if (takenByAnother(phone, userId)) {
+            log.info("User {} asked to verify a number another account has; no code sent", userId);
+            return;
+        }
         otpClient.send(phone, OtpClient.PURPOSE_VERIFY_PHONE);
     }
 
@@ -225,6 +283,10 @@ public class AuthService {
             throw new AuthErrors.InvalidCode();
         }
         if (user.isPhoneVerified() && phone.equals(user.getPhone())) {
+            // Re-confirming the account's own verified number is a re-auth
+            // (F-31). Verifying a new number is not: a stolen session could
+            // verify any phone its holder owns.
+            recentOtp.record(userId);
             return UserResponse.from(user);
         }
         user.markPhoneVerified(phone);
@@ -242,10 +304,14 @@ public class AuthService {
     }
 
     private void refuseIfAnotherAccountHas(String phone, UUID userId) {
-        if (userRepository.findByPhoneAndPhoneVerifiedTrue(phone).filter(other -> !other.getId().equals(userId))
-                .isPresent()) {
+        if (takenByAnother(phone, userId)) {
             throw new AuthErrors.PhoneInUse();
         }
+    }
+
+    private boolean takenByAnother(String phone, UUID userId) {
+        return userRepository.findByPhoneAndPhoneVerifiedTrue(phone).filter(other -> !other.getId().equals(userId))
+                .isPresent();
     }
 
     /**

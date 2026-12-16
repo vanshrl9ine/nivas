@@ -2,19 +2,19 @@
 #
 #   docker compose -f infra/docker-compose.yml up -d                 # backing services only
 #   docker compose -f infra/docker-compose.yml --profile apps up -d --build   # + all ten services
-#   docker compose -f infra/docker-compose.yml --env-file infra/local.env --profile apps up -d --build
+#   docker compose -f infra/docker-compose.yml --env-file infra/env/local-stack --profile apps up -d --build
 #                                                  # the same, with the local vendor stand-ins switched on
 #
 # Without the apps profile, run services on the host (./mvnw -pl services/<name>
 # spring-boot:run); their defaults point at localhost and these ports.
-# `source scripts/env.sh stack` exports the same local values as infra/local.env
+# `source scripts/env.sh stack` exports the same local values as infra/env/local-stack
 # for services run on the host.
 #
 # Vendor stand-ins (backlog BE1-13): MinIO is the S3-compatible photo store
 # (API :9000, console :9001; buckets nivas-uploads, private, and nivas-media,
 # public read, created by the one-shot "mc" job) and Mailpit catches all email
 # (SMTP :1025, UI and API :8025). Every adapter variable below is passed through
-# only when it is set (in the shell or an --env-file); without infra/local.env
+# only when it is set (in the shell or an --env-file); without infra/env/local-stack
 # nothing is set and every service keeps its own default, which is "off"
 # (logging email, uploads disabled, paid plans off, the mock gateway).
 #

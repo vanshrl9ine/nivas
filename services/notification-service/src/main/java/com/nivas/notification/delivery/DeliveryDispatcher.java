@@ -1,14 +1,24 @@
 package com.nivas.notification.delivery;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import com.nivas.contracts.events.EventTypes;
+import com.nivas.contracts.events.PromotionEvent;
+import com.nivas.contracts.events.Topics;
+import com.nivas.messaging.OutboxRecorder;
 
 import com.nivas.notification.NotificationChannel;
 import com.nivas.notification.NotificationProperties;
@@ -39,12 +49,27 @@ public class DeliveryDispatcher {
     /** Long enough for any provider call to finish; short enough that a crash is retried soon. */
     static final Duration CLAIM_LEASE = Duration.ofMinutes(2);
 
+    /** Waits between email attempts, by attempts made so far. */
+    static final List<Duration> EMAIL_RETRY = List.of(Duration.ofMinutes(1), Duration.ofMinutes(5),
+            Duration.ofMinutes(15), Duration.ofHours(1), Duration.ofHours(2), Duration.ofHours(2));
+
+    static final String DEAD_LETTERED = "notifications_dead_lettered_total";
+
     private final DeliveryLog deliveries;
     private final RecipientContacts contacts;
     private final TemplateRegistry templates;
     private final Map<NotificationChannel, NotificationProvider> providers = new EnumMap<>(NotificationChannel.class);
     private final NotificationProperties properties;
     private final MeterRegistry meters;
+    private OutboxRecorder outbox;
+    private TransactionTemplate transactions;
+
+    /** For the alert sponsor's email impression (BE3-11); set by Spring. */
+    @Autowired
+    void promotionEvents(OutboxRecorder outbox, TransactionTemplate transactions) {
+        this.outbox = outbox;
+        this.transactions = transactions;
+    }
 
     public DeliveryDispatcher(DeliveryLog deliveries, RecipientContacts contacts, TemplateRegistry templates,
             List<NotificationProvider> providers, NotificationProperties properties, MeterRegistry meters) {
@@ -76,7 +101,17 @@ public class DeliveryDispatcher {
             provider.send(new OutgoingMessage(delivery.id(), delivery.channel(), delivery.template(),
                     delivery.recipientId(), address, message, delivery.params()));
 
-            deliveries.markSent(delivery.id(), sensitive);
+            Optional<PromotionEvent> impression = emailImpression(delivery);
+            if (impression.isPresent() && outbox != null) {
+                // One commit: the delivery is SENT exactly when its impression is on the outbox.
+                transactions.executeWithoutResult(status -> {
+                    deliveries.markSent(delivery.id(), sensitive);
+                    outbox.record(Topics.PROMOTION, EventTypes.PROMOTION_RECORDED,
+                            impression.get().placementId().toString(), 0, impression.get());
+                });
+            } else {
+                deliveries.markSent(delivery.id(), sensitive);
+            }
             meters.counter("nivas.notification.delivery", "channel", delivery.channel().name(),
                     "outcome", "sent").increment();
 
@@ -88,14 +123,57 @@ public class DeliveryDispatcher {
 
         } catch (Exception ex) {
             boolean last = delivery.attempts() >= properties.maxAttempts();
-            Duration retryIn = last ? null : properties.backoffAfter(delivery.attempts());
-            deliveries.markFailed(delivery.id(), describe(ex), retryIn, sensitive);
+            Duration retryIn = last ? null : retryAfter(delivery);
+            if (last) {
+                deliveries.markDead(delivery.id(), describe(ex), sensitive);
+                meters.counter(DEAD_LETTERED, "channel", delivery.channel().name().toLowerCase(Locale.ROOT))
+                        .increment();
+            } else {
+                deliveries.markFailed(delivery.id(), describe(ex), retryIn, sensitive);
+            }
             meters.counter("nivas.notification.delivery", "channel", delivery.channel().name(),
                     "outcome", last ? "gave-up" : "retrying").increment();
             log.warn("Delivery {} ({}) attempt {}/{} failed{}", delivery.id(), delivery.template(),
                     delivery.attempts(), properties.maxAttempts(), last ? "; giving up" : "; will retry in " + retryIn,
                     ex);
         }
+    }
+
+    /**
+     * §3.11: a successfully sent email that carried an alert sponsor counts one
+     * EMAIL impression, de-duplicated by analytics on the delivery id. Nothing
+     * for the in-app copy (the web reports that with its token) or a failed send.
+     */
+    static Optional<PromotionEvent> emailImpression(Delivery delivery) {
+        if (delivery.channel() != NotificationChannel.EMAIL || delivery.params() == null) {
+            return Optional.empty();
+        }
+        String placement = delivery.params().get("promotion.placementId");
+        String listing = delivery.params().get("promotion.listingId");
+        if (placement == null || listing == null) {
+            return Optional.empty();
+        }
+        try {
+            String surface = delivery.params().getOrDefault("promotion.surface", "ALERT_EMAIL");
+            return Optional.of(new PromotionEvent(UUID.randomUUID(), UUID.fromString(placement), surface,
+                    UUID.fromString(listing), "", PromotionEvent.Type.IMPRESSION, PromotionEvent.Channel.EMAIL,
+                    Instant.now(), delivery.id().toString()));
+        } catch (IllegalArgumentException ex) {
+            log.warn("Delivery {} has a malformed promotion; no impression recorded", delivery.id());
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Email follows tech-design A5.1 (1 m, 5 m, 15 m, 1 h, 2 h, 2 h); other
+     * channels the configured doubling backoff.
+     */
+    Duration retryAfter(Delivery delivery) {
+        if (delivery.channel() == NotificationChannel.EMAIL) {
+            int index = Math.max(0, Math.min(delivery.attempts() - 1, EMAIL_RETRY.size() - 1));
+            return EMAIL_RETRY.get(index);
+        }
+        return properties.backoffAfter(delivery.attempts());
     }
 
     /**

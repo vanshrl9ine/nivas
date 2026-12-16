@@ -4,6 +4,12 @@ Owner: search-service (be2). Use this when search-service logs that the live ind
 code's, after a backfill that changes listing data in bulk (merge rule 4: after BE1-03), or when search results
 disagree with listing-service.
 
+**Run it once on every stack (local, CI demo, UAT, production) after deploying the wave-1 search-service.** The
+BE2-01 mapping added `ref`, `slug`, `citySlug`, `localityUrlSlug`, `sellerType`, `addressVisibility` and
+`conquestOptOut`; documents indexed before it lack them. The similar-homes rail (same `citySlug`, owner excluded,
+opt-outs respected) then misses or mis-filters those homes (B2-W1-4), and city-slug and seller-type filters miss
+them. qa1's UAT runbook carries this step.
+
 ## What a rebuild does
 
 `POST /api/v1/admin/index/rebuild` creates a new index with the current mapping, fills it from listing-service's

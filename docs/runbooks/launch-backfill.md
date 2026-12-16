@@ -29,8 +29,26 @@ round-1 data. Nothing here is needed on a fresh database.
    slugified city. Decide per city: add it to the registry (a migration), or
    archive the listings (test data).
 
-2. **Rebuild the search index.** The backfill writes no events, so search learns
-   the refs, slugs and canonical cities from a rebuild. Sign in as an ADMIN
+2. **Republish every listing snapshot.** The backfill and the badge reset
+   (`V8`) write no events, so every replica (monetization `listing_ref`,
+   analytics `listing_facts`, lead `listing_ref`, search) still holds the old
+   city spellings, no refs and old badges. Without this, a checkout on an old
+   listing books scope `bangalore`, which no city page serves. As an ADMIN
+   (identity's `NIVAS_ADMIN_EMAILS`, BE3-01), through the gateway:
+
+   ```sh
+   curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "$API/api/v1/admin/listings/snapshots/republish"
+   ```
+
+   It answers `{"republished": <n>}` with `n` = `SELECT count(*) FROM properties`.
+   Every listing's `version` goes up by one (replicas ignore a snapshot that is
+   not newer) and `updated_at` is unchanged. It runs in batches of 200, one
+   transaction each; running it again is harmless. Wait for the consumers to
+   drain (consumer lag 0 on `nivas.listing.v1`) before the next step. qa1's UAT
+   stack runs this too.
+
+3. **Rebuild the search index.** Search also learns the refs, slugs and
+   canonical cities from a rebuild. Sign in as an ADMIN
    (identity's `NIVAS_ADMIN_EMAILS`, BE3-01) and call, through the gateway:
 
    ```sh
@@ -41,6 +59,10 @@ round-1 data. Nothing here is needed on a fresh database.
    The second call must answer `"rebuildRecommended": false`.
 
 ## Checks
+
+- Replicas after step 2: monetization `SELECT DISTINCT city_slug FROM listing_ref`
+  has only registry slugs (no `bangalore`); lead `SELECT DISTINCT city FROM listing_ref`
+  has only canonical names.
 
 - `GET /internal/listings/snapshots?limit=500` (service token) returns `ref` and
   `slug` on every item.

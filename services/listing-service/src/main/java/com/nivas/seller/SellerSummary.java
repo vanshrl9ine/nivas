@@ -26,7 +26,7 @@ public record SellerSummary(String displayName, SellerType type, boolean phoneVe
     }
 
     /** "Priya Sharma" → "Priya S."; one name stays as it is; nothing → "Owner" or "Agent". */
-    static String displayName(String fullName, SellerType type) {
+    public static String displayName(String fullName, SellerType type) {
         String fallback = type == SellerType.AGENT ? "Agent" : "Owner";
         if (fullName == null || fullName.isBlank()) {
             return fallback;

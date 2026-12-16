@@ -48,6 +48,9 @@ public class ListingRef {
     private PropertyStatus status;
 
     private String title;
+
+    /** The public reference ({@code /properties/{ref}}); null until listing-service sends it. */
+    private String ref;
     private String listingType;
     private String propertyType;
     private String possessionStatus;
@@ -113,6 +116,7 @@ public class ListingRef {
         this.version = s.version();
         this.status = s.status();
         this.title = s.title();
+        this.ref = s.ref();
         this.listingType = name(s.listingType());
         this.propertyType = name(s.propertyType());
         this.possessionStatus = name(s.possessionStatus());
@@ -153,6 +157,10 @@ public class ListingRef {
             this.firstSeenActiveAt = now;
         }
         return true;
+    }
+
+    public String getRef() {
+        return ref;
     }
 
     public boolean isActive() {

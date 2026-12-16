@@ -1,0 +1,13 @@
+Receipt: {{params.packageName}}
+
+Thank you for your payment.
+
+Plan: {{params.packageName}}
+Amount: {{params.currency}} {{params.amount}}
+Order reference: {{params.orderId}}
+{{#params.invoiceNumber}}Invoice: {{params.invoiceNumber}}
+{{/params.invoiceNumber}}
+Keep this email for your records.
+{{#cta}}
+
+{{label}}: {{url}}{{/cta}}

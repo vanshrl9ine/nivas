@@ -8,6 +8,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Map;
 
+import com.nivas.auth.dto.AuthDtos.DeleteAccountRequest;
 import com.nivas.auth.dto.AuthDtos.ForgotPasswordRequest;
 import com.nivas.auth.dto.AuthDtos.OtpRequest;
 import com.nivas.auth.dto.AuthDtos.PhoneRequest;
@@ -22,6 +23,7 @@ import jakarta.servlet.http.HttpServletRequest;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -53,14 +55,19 @@ public class AuthController {
     /** Phone verification codes one account may ask for, across all numbers. */
     static final int PHONE_REQUEST_LIMIT = 10;
 
+    /** Deletion attempts per account: each wrong password is a guess at it. */
+    static final int DELETE_LIMIT = 10;
+
     private final AuthService authService;
     private final PasswordResetService passwordResetService;
+    private final AccountDeletion accountDeletion;
     private final RateLimiter rateLimiter;
 
     public AuthController(AuthService authService, PasswordResetService passwordResetService,
-            RateLimiter rateLimiter) {
+            AccountDeletion accountDeletion, RateLimiter rateLimiter) {
         this.authService = authService;
         this.passwordResetService = passwordResetService;
+        this.accountDeletion = accountDeletion;
         this.rateLimiter = rateLimiter;
     }
 
@@ -157,6 +164,15 @@ public class AuthController {
     @Operation(summary = "Return the currently authenticated user")
     public UserResponse me(@CurrentUser AppUserPrincipal principal) {
         return authService.currentUser(principal.getId());
+    }
+
+    @DeleteMapping("/me")
+    @Operation(summary = "Delete the signed-in account after re-authentication; it is anonymised and signed out everywhere")
+    public ResponseEntity<Void> deleteMe(@CurrentUser AppUserPrincipal principal,
+            @Valid @RequestBody DeleteAccountRequest request) {
+        rateLimiter.consume("account-delete", "u:" + principal.getId(), DELETE_LIMIT, Duration.ofHours(1));
+        accountDeletion.delete(principal.getId(), request.currentPassword());
+        return ResponseEntity.noContent().build();
     }
 
     private static String sha256(String value) {

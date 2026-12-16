@@ -248,6 +248,24 @@ class ContactRevealContractIT {
         return TestTokens.bearer(TestTokens.user(user, role));
     }
 
+    /** DEC-64 (B3-W1-1): a seller number that was never OTP-verified is not shown; nothing is counted. */
+    @Test
+    void anUnverifiedSellerNumberIsNotShown() {
+        UUID unverifiedSeller = UUID.randomUUID();
+        user(unverifiedSeller, "Ravi Kumar", "+919833344455", false, Role.OWNER);
+        UUID theirs = UUID.randomUUID();
+        publishListing(theirs, unverifiedSeller, PropertyStatus.ACTIVE, AddressVisibility.PRIVATE);
+        awaitReplica(theirs, "ACTIVE");
+        LISTING.contacts.put(theirs, contact(theirs, "PRIVATE"));
+        // Until both users are replicated the answer is 503 or phone_verification_required.
+        ResponseEntity<String> r = await().atMost(TIMEOUT).until(() -> reveal(theirs, seeker),
+                x -> x.getStatusCode().value() == 403 && x.getBody().contains("seller_enquiries_only"));
+        assertProblem(r, 403, "seller_enquiries_only");
+        assertThat(r.getBody()).doesNotContain("9833344455").doesNotContain("5th Cross");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE listing_id = ?", Long.class, theirs))
+                .isZero();
+    }
+
     static void assertProblem(ResponseEntity<String> r, int status, String code) {
         assertThat(r.getStatusCode().value()).as(r.getBody()).isEqualTo(status);
         assertThat(String.valueOf(r.getHeaders().getContentType())).startsWith("application/problem+json");

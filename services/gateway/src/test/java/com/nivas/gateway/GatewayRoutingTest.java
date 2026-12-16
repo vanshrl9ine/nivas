@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -53,6 +54,9 @@ class GatewayRoutingTest {
 
     @LocalServerPort
     int port;
+
+    @LocalManagementPort
+    int managementPort;
 
     private final HttpClient client = HttpClient.newHttpClient();
 
@@ -180,10 +184,27 @@ class GatewayRoutingTest {
     @Test
     void bareHealthStatusIsStillAnsweredOnThePublicPort() throws Exception {
         HttpResponse<String> response = send("GET", "/actuator/health", Map.of());
-        // Redis is deliberately unreachable in this test, so the aggregate may be DOWN.
-        assertThat(response.statusCode()).isIn(200, 503);
-        assertThat(response.body()).matches("\\{\"status\":\"[A-Z_]+\"}");
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo("{\"status\":\"UP\"}");
         assertThat(response.headers().firstValue("X-Robots-Tag")).contains("noindex");
+    }
+
+    /**
+     * B1-W1-1: Redis is unreachable here (port 1), so the aggregate on the
+     * management port is DOWN, yet the load balancer's check stays 200: a
+     * Redis outage must not drain every gateway at once.
+     */
+    @Test
+    void redisDownDoesNotFailTheLoadBalancerCheck() throws Exception {
+        HttpResponse<String> aggregate = client.send(HttpRequest.newBuilder(
+                URI.create("http://localhost:" + managementPort + "/actuator/health")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(aggregate.statusCode()).isEqualTo(503);
+        assertThat(aggregate.body()).contains("DOWN");
+
+        HttpResponse<String> edge = send("GET", "/actuator/health", Map.of());
+        assertThat(edge.statusCode()).isEqualTo(200);
+        assertThat(edge.body()).isEqualTo("{\"status\":\"UP\"}");
     }
 
     /** API-13 and qa1 3.8.*: a path no route matches is answered in the full problem+json shape. */
@@ -217,6 +238,35 @@ class GatewayRoutingTest {
                 .body().split("\\|", -1);
         assertThat(echoed[5]).as("edge key forwarded").isEmpty();
         assertThat(echoed[6]).as("trusted marker").isEqualTo("true");
+    }
+
+    /**
+     * B1-W1-2: only reads are trusted. A write through the website's server
+     * (or with a leaked key) reaches the service unmarked, so the service keeps
+     * its per-IP limit on it; the key is still stripped.
+     */
+    @Test
+    void writesAreNeverTrusted() throws Exception {
+        for (String method : new String[] { "POST", "PUT", "PATCH", "DELETE" }) {
+            String[] echoed = send(method, "/api/v1/properties/11111111-1111-1111-1111-111111111111/leads",
+                    Map.of("X-Nivas-Edge-Key", EDGE_KEY)).body().split("\\|", -1);
+            assertThat(echoed[0]).isEqualTo("lead");
+            assertThat(echoed[5]).as("%s edge key forwarded", method).isEmpty();
+            assertThat(echoed[6]).as("%s trusted marker", method).isEmpty();
+        }
+        String[] head = send("GET", "/api/v1/search", Map.of("X-Nivas-Edge-Key", EDGE_KEY)).body()
+                .split("\\|", -1);
+        assertThat(head[6]).isEqualTo("true");
+    }
+
+    /** B1-W1-8: doubled slashes, dot segments and path parameters do not get past the block list. */
+    @ParameterizedTest
+    @CsvSource({ "//internal/places", "/api/../internal/places", "/internal;x=1/places", "/actuator/./prometheus",
+            "/api/v1/..//actuator/env" })
+    void obfuscatedInternalPathsAreStillBlocked(String path) throws Exception {
+        HttpResponse<String> response = send("GET", path, Map.of());
+        assertThat(response.statusCode()).isEqualTo(404);
+        assertThat(response.body()).doesNotContain("listing|");
     }
 
     @Test

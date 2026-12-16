@@ -29,8 +29,10 @@ import com.jayway.jsonpath.JsonPath;
 import com.nivas.contracts.events.EventTypes;
 import com.nivas.contracts.events.NotificationRequested;
 import com.nivas.contracts.events.Topics;
+import com.nivas.contracts.events.UserChanged;
 import com.nivas.contracts.identity.Role;
 import com.nivas.messaging.EventCodec;
+import com.nivas.notification.delivery.RecipientContacts;
 import com.nivas.testsupport.Containers;
 import com.nivas.testsupport.RequiresDocker;
 import com.nivas.testsupport.TestTokens;
@@ -63,6 +65,9 @@ class NotificationFlowIT {
 
     @Autowired
     private MockMvc mvc;
+
+    @Autowired
+    private RecipientContacts contacts;
 
     @Test
     void aDuplicatedRequestIsDeliveredOnceAndLandsInTheRecipientsInbox() throws Exception {
@@ -114,6 +119,45 @@ class NotificationFlowIT {
                 .andExpect(status().isNoContent());
         mvc.perform(get("/api/v1/notifications/unread-count").header("Authorization", sellerToken))
                 .andExpect(jsonPath("$.count").value(0));
+    }
+
+    /**
+     * BE3-04: lead-service asks for a seller's lead alert once per channel (as
+     * {@code LeadEvents} does); each becomes its own delivery to the seller's
+     * replicated contacts, and the in-app one names the buyer.
+     */
+    @Test
+    void aNewLeadAndARevealEachReachTheSellerInAppByEmailAndBySms() throws Exception {
+        UUID seller = UUID.randomUUID();
+        contacts.apply(new UserChanged(seller, "seller." + seller + "@example.test", "Ravi Kumar", "+919845000111",
+                true, Role.OWNER, true, true, null, null, null), 1);
+
+        for (String[] alert : new String[][] { { "lead.new", "owner", "New enquiry for 2 BHK in Baner" },
+                { "lead.contact_revealed", "revealed", "A buyer viewed your number for 2 BHK in Baner" } }) {
+            String leadId = UUID.randomUUID().toString();
+            String key = "lead:" + leadId + ":" + alert[1];
+            Map<String, String> params = Map.of("leadId", leadId, "listingTitle", "2 BHK in Baner", "city", "Pune",
+                    "url", "/dashboard/leads", "leadName", "Meera Iyer", "leadPhone", "+919812300001");
+            publish(seller, new NotificationRequested(key, alert[0], seller, null, "IN_APP", params));
+            publish(seller, new NotificationRequested(key + ":email", alert[0], seller, null, "EMAIL", params));
+            publish(seller, new NotificationRequested(key + ":sms", alert[0], seller, null, "SMS", params));
+
+            await().atMost(WAIT).untilAsserted(() -> assertThat(jdbc.sql("""
+                    SELECT channel || ':' || status FROM notification_deliveries
+                    WHERE dedupe_key IN (:a, :b, :c) ORDER BY channel""")
+                    .param("a", key).param("b", key + ":email").param("c", key + ":sms")
+                    .query(String.class).list()).containsExactly("EMAIL:SENT", "IN_APP:SENT", "SMS:SENT"));
+            assertThat(jdbc.sql("SELECT count(*) FROM notification_deliveries WHERE template = :t AND recipient_id = :r")
+                    .param("t", alert[0]).param("r", seller).query(Long.class).single()).isEqualTo(3);
+        }
+
+        String body = mvc.perform(get("/api/v1/notifications").header("Authorization",
+                        TestTokens.bearer(TestTokens.user(seller, Role.OWNER))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(body).contains("New enquiry for 2 BHK in Baner", "A buyer viewed your number for 2 BHK in Baner",
+                "Meera Iyer is interested", "Meera Iyer, a signed-in buyer", "/dashboard/leads");
     }
 
     private String statusOf(String dedupeKey) {

@@ -62,6 +62,9 @@ public interface PropertyRepository extends JpaRepository<Property, UUID> {
 
     Optional<Property> findByIdAndOwnerId(UUID id, UUID ownerId);
 
+    /** Whether the seller ever had a listing go live (first listings go to the NEW_SELLERS queue). */
+    boolean existsByOwnerIdAndPublishedAtIsNotNull(UUID ownerId);
+
     /**
      * Relative increment, so concurrent flushes compose instead of clobbering.
      *

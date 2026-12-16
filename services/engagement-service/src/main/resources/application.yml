@@ -91,6 +91,11 @@ nivas:
     alert-interval: PT5M
     max-alerts-per-user-per-day: 10
     instant-alert-max-age: PT1H
+    # DAILY digests on every run, WEEKLY on the run that falls on the weekly
+    # day (BE3-10, T-15). Spring cron with seconds, in alert-digest-zone.
+    alert-digest-cron: ${NIVAS_ALERT_DIGEST_CRON:0 0 8 * * *}
+    alert-digest-zone: Asia/Kolkata
+    alert-weekly-day: ${NIVAS_ALERT_WEEKLY_DAY:MONDAY}
 
 springdoc:
   swagger-ui:

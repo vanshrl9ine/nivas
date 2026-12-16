@@ -35,6 +35,10 @@ public class SmsConfiguration {
         if (!properties.enabled()) {
             log.warn("NIVAS_SMS_PROVIDER=logging outside local/ci/test: SMS counts as disabled and phone codes "
                     + "answer 503 sms_unavailable");
+        } else if (!properties.environmentSet()) {
+            // B3-W1-6: a real stack that forgot NIVAS_ENV would otherwise "send" codes to the log in silence.
+            log.warn("NIVAS_ENV is not set and NIVAS_SMS_PROVIDER is logging: SMS goes to the log only. "
+                    + "Set NIVAS_ENV (local, ci, test, staging, production) on every real stack");
         }
         return new LoggingSmsGateway(notification.logOtpCodes());
     }

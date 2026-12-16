@@ -18,9 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.nivas.catalog.domain.Locality;
 import com.nivas.catalog.domain.Property;
-import com.nivas.catalog.domain.PropertyImage;
 import com.nivas.catalog.domain.PropertyPriceChange;
-import com.nivas.catalog.dto.PropertyDtos.ImagePayload;
 import com.nivas.catalog.lifecycle.ListingExpiryNotices;
 import com.nivas.catalog.dto.PropertyDtos.OwnerListingResponse;
 import com.nivas.catalog.dto.PropertyDtos.PropertyDetailResponse;
@@ -76,11 +74,14 @@ public class PropertyService {
     private final ListingExpiryNotices expiryNotices;
     private final Clock clock;
     private final PlaceDirectory places;
+    private final com.nivas.media.MediaAttachments attachments;
+    private final com.nivas.moderation.ListingFlags flags;
 
     public PropertyService(PropertyRepository propertyRepository, PropertyPriceChangeRepository priceChanges,
             LocalityRepository localityRepository, SellerProfileRepository sellers, ListingQuota quota,
             ListingSnapshots snapshots, ListingProperties settings, ListingExpiryNotices expiryNotices,
-            Clock clock, PlaceDirectory places) {
+            Clock clock, PlaceDirectory places, com.nivas.media.MediaAttachments attachments,
+            com.nivas.moderation.ListingFlags flags) {
         this.propertyRepository = propertyRepository;
         this.priceChanges = priceChanges;
         this.localityRepository = localityRepository;
@@ -91,6 +92,8 @@ public class PropertyService {
         this.expiryNotices = expiryNotices;
         this.clock = clock;
         this.places = places;
+        this.attachments = attachments;
+        this.flags = flags;
     }
 
     // -- reads ---------------------------------------------------------------
@@ -166,9 +169,10 @@ public class PropertyService {
         PlaceDirectory.City city = requireKnownCity(request);
         Property property = new Property(principal.getId(), request.title().trim(), request.listingType(),
                 request.propertyType(), request.price(), city.name(), city.state());
-        apply(property, request, city);
+        apply(property, request, city, principal);
         assignRef(property);
         Property saved = propertyRepository.saveAndFlush(property);
+        attachments.attached(saved);
 
         log.info("Created listing {} for owner {}", saved.getId(), principal.getId());
         // A DRAFT is still published as a snapshot: analytics counts drafts, and
@@ -185,9 +189,10 @@ public class PropertyService {
         Property property = load(propertyId);
         requireCanManage(property, principal);
         PlaceDirectory.City city = requireKnownCity(request);
-        apply(property, request, city);
+        apply(property, request, city, principal);
         assignRef(property);
         propertyRepository.saveAndFlush(property);
+        attachments.attached(property);
 
         // Only emit when something another service could see changed — the
         // aggregate tracks that itself, so a no-op save is free.
@@ -283,6 +288,26 @@ public class PropertyService {
     }
 
     /**
+     * Applies a moderator's change to a listing inside the caller's
+     * transaction (BE1-15): saved, published to search and evicted from the
+     * public cache like any other status change.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    @CacheEvict(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#property.id")
+    public void moderate(Property property, java.util.function.Consumer<Property> change) {
+        change.accept(property);
+        saveAndPublish(property);
+    }
+
+    /** A moderator puts a listing back live, with a fresh period if its own ran out. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    @CacheEvict(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#property.id")
+    public void restore(Property property) {
+        property.restore(settings.activePeriod(), clock.instant());
+        saveAndPublish(property);
+    }
+
+    /**
      * Hides a live listing pending moderation, inside the caller's transaction
      * (report auto-hide, BE1-11). The snapshot tells search to drop it.
      */
@@ -321,6 +346,9 @@ public class PropertyService {
      * completeness error about a listing that is complete.
      */
     private void goLive(Property property) {
+        if (property.getTakedownReason() != null) {
+            throw new ConflictException("A moderator removed this listing. You can appeal the decision.");
+        }
         if (property.isHeldForReview()) {
             throw new ConflictException("Visitors reported this listing, so it is hidden while our team reviews it. "
                     + "We will tell you the outcome.");
@@ -328,9 +356,15 @@ public class PropertyService {
         if (property.getStatus() != PropertyStatus.ACTIVE) {
             quota.requireCapacity(property.getOwnerId());
         }
+        // A seller's first ever listing goes live and into the NEW_SELLERS queue (BE1-15).
+        boolean firstFromSeller = property.getPublishedAt() == null
+                && !propertyRepository.existsByOwnerIdAndPublishedAtIsNotNull(property.getOwnerId());
         property.requireComplete(locationProblems(property));
         property.publish(settings.activePeriod());
         // No plan grants the verified badge any more (DEC-05); only an admin's verify sets it.
+        if (firstFromSeller && property.getId() != null) {
+            flags.newSeller(property.getId(), clock.instant());
+        }
     }
 
     /**
@@ -409,6 +443,14 @@ public class PropertyService {
                 List.of(new ApiException.FieldError("city", "unknown_city", "is not a city we list yet"))));
     }
 
+    private boolean inCity(Locality locality, PlaceDirectory.City city) {
+        if (locality.getCityId() != null) {
+            return locality.getCityId().equals(city.id());
+        }
+        return places.findActiveCity(locality.getCity()).map(PlaceDirectory.City::id)
+                .filter(id -> id.equals(city.id())).isPresent();
+    }
+
     /** Built-up area includes the carpet area, so it cannot be smaller. */
     static void requireConsistentAreas(UpsertPropertyRequest request) {
         if (request.carpetAreaSqft() != null && request.builtUpAreaSqft() != null
@@ -419,7 +461,8 @@ public class PropertyService {
         }
     }
 
-    private void apply(Property property, UpsertPropertyRequest request, PlaceDirectory.City city) {
+    private void apply(Property property, UpsertPropertyRequest request, PlaceDirectory.City city,
+            AppUserPrincipal principal) {
         property.updateBasics(request.title().trim(), request.description(),
                 request.propertyType(), request.listingType());
 
@@ -437,6 +480,13 @@ public class PropertyService {
         Locality locality = request.localityId() == null ? null
                 : localityRepository.findById(request.localityId())
                         .orElseThrow(() -> NotFoundException.of("Locality", request.localityId()));
+        if (locality != null && !inCity(locality, city)) {
+            // A Bandra locality on a Bengaluru listing breaks its locality link, the
+            // facet counts, locality promotions and the sitemap buckets (B1-W1-3).
+            throw new ValidationException("Choose a locality in " + city.name(),
+                    List.of(new ApiException.FieldError("localityId", "locality_city_mismatch",
+                            "is not in " + city.name())));
+        }
 
         property.updateLocation(locality, request.addressLine(), city.name(),
                 city.state(), request.pincode(), request.latitude(), request.longitude());
@@ -449,16 +499,10 @@ public class PropertyService {
         property.replaceAmenities(amenities);
 
         if (request.images() != null) {
-            List<PropertyImage> images = request.images().stream().map(PropertyService::toImage).toList();
-            property.replaceImages(images);
+            // Position comes from list order in the aggregate, never the request, so
+            // a client cannot create a positional collision.
+            property.replaceImages(attachments.resolve(request.images(), property, principal));
         }
-    }
-
-    private static PropertyImage toImage(ImagePayload payload) {
-        // Position comes from list order in the aggregate, never the request, so
-        // a client cannot create a positional collision.
-        return new PropertyImage(payload.url().trim(), payload.caption(), (short) 0,
-                payload.width(), payload.height());
     }
 
     /** Owners manage their own listings; admins manage anyone's. */

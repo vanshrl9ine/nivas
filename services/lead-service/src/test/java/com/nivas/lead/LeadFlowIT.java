@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -14,6 +15,19 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterAll;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -47,14 +61,67 @@ import com.nivas.testsupport.RequiresDocker;
  */
 @RequiresDocker
 @SpringBootTest(properties = {
-        "spring.config.import=classpath:nivas-test.yml",
-        // Never reached in this test (the replica answers), but the client needs addresses.
-        "nivas.services.listing=http://localhost:1",
-        "nivas.client.token-uri=http://localhost:1/oauth2/token" })
+        "spring.config.import=classpath:nivas-test.yml" })
 @AutoConfigureMockMvc
 @Import({ Containers.Postgres.class, Containers.Kafka.class, Containers.Redis.class })
 @ExtendWith(OutputCaptureExtension.class)
 class LeadFlowIT {
+
+    /**
+     * listing-service stand-in: {@code /internal/listings/{id}/contact} (BE3-15) answers PUBLIC unless a test
+     * says otherwise; the snapshot fallback {@code /internal/listings/{id}} answers 503 ("unreachable").
+     */
+    static final Set<UUID> PRIVATE_ADDRESS = ConcurrentHashMap.newKeySet();
+    static final Set<UUID> CONTACT_FAILING = ConcurrentHashMap.newKeySet();
+    static final HttpServer LISTING = listingStub();
+
+    @DynamicPropertySource
+    static void listingService(DynamicPropertyRegistry registry) {
+        String base = "http://127.0.0.1:" + LISTING.getAddress().getPort();
+        registry.add("nivas.services.listing", () -> base);
+        registry.add("nivas.client.token-uri", () -> base + "/oauth2/token");
+    }
+
+    @AfterAll
+    static void stopListing() {
+        LISTING.stop(0);
+    }
+
+    private static HttpServer listingStub() {
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/", exchange -> {
+                String path = exchange.getRequestURI().getPath();
+                Matcher contact = Pattern.compile("^/internal/listings/([0-9a-f-]{36})/contact$").matcher(path);
+                int status = 503;
+                String json = "{}";
+                if (path.equals("/oauth2/token")) {
+                    status = 200;
+                    json = "{\"access_token\":\"" + TestTokens.service("lead-service")
+                            + "\",\"token_type\":\"Bearer\",\"expires_in\":3600}";
+                } else if (contact.matches()) {
+                    UUID id = UUID.fromString(contact.group(1));
+                    if (CONTACT_FAILING.contains(id)) {
+                        status = 500;
+                    } else {
+                        status = 200;
+                        json = "{\"status\":\"ACTIVE\",\"contactPreference\":\"PHONE_AND_ENQUIRY\",\"addressVisibility\":\""
+                                + (PRIVATE_ADDRESS.contains(id) ? "PRIVATE" : "PUBLIC")
+                                + "\",\"addressLine\":\"14, 3rd Main, HSR Layout\",\"pincode\":\"560102\"}";
+                    }
+                }
+                byte[] body = json.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(status, body.length);
+                exchange.getResponseBody().write(body);
+                exchange.close();
+            });
+            server.start();
+            return server;
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
+    }
 
     @Autowired
     MockMvc mvc;
@@ -117,7 +184,7 @@ class LeadFlowIT {
                 WHERE payload -> 'payload' ->> 'leadId' = ?
                    OR payload -> 'payload' -> 'params' ->> 'leadId' = ?
                 ORDER BY id""", leadId, leadId);
-        assertThat(outbox).hasSize(2);
+        assertThat(outbox).hasSize(4);
         assertThat(outbox.get(0))
                 .containsEntry("topic", Topics.LEAD)
                 .containsEntry("event_type", EventTypes.LEAD_CREATED)
@@ -126,10 +193,13 @@ class LeadFlowIT {
                 .contains(ownerId.toString(), seekerId.toString(), "2BHK in Indiranagar")
                 // Contact details stay in lead-service.
                 .doesNotContain("asha@example.test", "9876543210");
-        assertThat(outbox.get(1))
-                .containsEntry("topic", Topics.NOTIFICATION)
-                .containsEntry("event_type", EventTypes.NOTIFICATION_REQUESTED);
-        assertThat((String) outbox.get(1).get("payload")).contains("lead.new", ownerId.toString(), "IN_APP");
+        // The seller's alert on each channel, with who asked and how to call back
+        // (theirs alone to see), but never the buyer's email.
+        assertSellerAlerts(outbox.subList(1, 4), "lead.new", ownerId, "lead:" + leadId + ":owner");
+        assertThat(outbox.subList(1, 4)).allSatisfy(row -> assertThat((String) row.get("payload"))
+                .contains("\"leadName\": \"Asha\"", "\"leadPhone\": \"+919876543210\"",
+                        "\"message\": \"Still available?\"", "\"url\": \"/dashboard/leads\"")
+                .doesNotContain("asha@example.test"));
 
         // The owner sees it in their stats; JPQL projection is exercised for real.
         mvc.perform(get("/api/v1/leads/stats")
@@ -246,7 +316,7 @@ class LeadFlowIT {
                 WHERE payload -> 'payload' ->> 'leadId' = ?
                    OR payload -> 'payload' -> 'params' ->> 'leadId' = ?
                 ORDER BY id""", leadId, leadId);
-        assertThat(outbox).hasSize(2);
+        assertThat(outbox).hasSize(4);
         assertThat(outbox.get(0)).containsEntry("topic", Topics.LEAD)
                 .containsEntry("event_type", EventTypes.LEAD_CREATED);
         assertThat((String) outbox.get(0).get("payload"))
@@ -254,10 +324,12 @@ class LeadFlowIT {
                 .contains("\"source\": \"CONTACT_REVEAL\"", "\"phoneVerified\": true",
                         "\"promotionToken\": \"v1.promo-token-from-a-sponsored-card\"")
                 .doesNotContain("9876543210", "9812300001");
-        assertThat(outbox.get(1)).containsEntry("topic", Topics.NOTIFICATION);
-        assertThat((String) outbox.get(1).get("payload"))
-                .contains("lead.contact_revealed", sellerId.toString(), "lead:" + leadId + ":revealed")
-                .doesNotContain("9876543210", "9812300001");
+        // The buyer's verified number is in the seller's alert (the seller is
+        // told to expect a call), the seller's own number is not.
+        assertSellerAlerts(outbox.subList(1, 4), "lead.contact_revealed", sellerId, "lead:" + leadId + ":revealed");
+        assertThat(outbox.subList(1, 4)).allSatisfy(row -> assertThat((String) row.get("payload"))
+                .contains("\"leadPhone\": \"+919812300001\"", "\"url\": \"/dashboard/leads\"")
+                .doesNotContain("9876543210"));
 
         // The seller's CRM shows where the lead came from.
         mvc.perform(get("/api/v1/leads")
@@ -348,6 +420,34 @@ class LeadFlowIT {
         mvc.perform(post(REVEAL, first).header("Authorization", bearer(buyerId)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("seller_enquiries_only"));
+
+        // DEC-64 (B3-W1-1): a number the seller never verified is not shown either; enquiries still work.
+        UUID unverifiedSeller = UUID.randomUUID();
+        UUID third = UUID.randomUUID();
+        publishUser(new UserChanged(unverifiedSeller, "unv@example.test", "Not Verified", "+919876500064", false,
+                Role.OWNER, true, true, null, null, null), 1);
+        publish(snapshot(third, unverifiedSeller, 1, PropertyStatus.ACTIVE, "1BHK"));
+        awaitReplicated(third, unverifiedSeller);
+        mvc.perform(post(REVEAL, third).header("Authorization", bearer(buyerId)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("seller_enquiries_only"))
+                .andExpect(jsonPath("$.phone").doesNotExist())
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("9876500064"))));
+        // Verified later: the next user.updated is enough, no re-publish (another buyer, so this
+        // test's buyer still ends with no leads).
+        UUID laterBuyer = UUID.randomUUID();
+        publishUser(new UserChanged(laterBuyer, "b3@example.test", "C", "+919812300064", true, Role.SEEKER, true,
+                true, null, null, null), 1);
+        publishUser(new UserChanged(unverifiedSeller, "unv@example.test", "Not Verified", "+919876500064", true,
+                Role.OWNER, true, true, null, null, null), 2);
+        awaitReplicated(third, laterBuyer);
+        await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> mvc.perform(post(REVEAL, third)
+                        .header("Authorization", bearer(laterBuyer)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.phone").value("+919876500064")));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE listing_id = ?", Long.class, third))
+                .isEqualTo(1L);
         mvc.perform(post(REVEAL, second).header("Authorization", bearer(buyerId)))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("temporarily_unavailable"));
@@ -363,6 +463,39 @@ class LeadFlowIT {
                 .andExpect(jsonPath("$.code").value("invalid_parameter"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE seeker_id = ?", Long.class, buyerId))
                 .isZero();
+    }
+
+    /** BE3-15 (F-27): a private address comes with the reveal; a failed lookup fails closed and counts nothing. */
+    @Test
+    void aPrivateAddressComesWithTheRevealAndAFailedLookupFailsClosed() throws Exception {
+        UUID sellerId = UUID.randomUUID();
+        UUID buyerId = UUID.randomUUID();
+        UUID hidden = UUID.randomUUID();
+        UUID broken = UUID.randomUUID();
+        publishUser(new UserChanged(sellerId, "s15@example.test", "Meera Iyer", "+919876500015", true,
+                Role.OWNER, true, true, null, null, null), 1);
+        publishUser(new UserChanged(buyerId, null, "Kiran", "+919812300015", true, Role.SEEKER, true, false,
+                null, null, null), 1);
+        publish(snapshot(hidden, sellerId, 1, PropertyStatus.ACTIVE, "2BHK, address on request"));
+        publish(snapshot(broken, sellerId, 1, PropertyStatus.ACTIVE, "3BHK"));
+        awaitReplicated(hidden, sellerId, buyerId);
+        awaitReplicated(broken, sellerId, buyerId);
+        PRIVATE_ADDRESS.add(hidden);
+        CONTACT_FAILING.add(broken);
+
+        mvc.perform(post(REVEAL, hidden).header("Authorization", bearer(buyerId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.address.line").value("14, 3rd Main, HSR Layout"))
+                .andExpect(jsonPath("$.address.pincode").value("560102"));
+
+        mvc.perform(post(REVEAL, broken).header("Authorization", bearer(buyerId)))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("temporarily_unavailable"))
+                .andExpect(jsonPath("$.phone").doesNotExist());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE listing_id = ?", Long.class, broken))
+                .as("no lead without the lookup").isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE listing_id = ?", Long.class, hidden))
+                .isEqualTo(1L);
     }
 
     /** BE3-09 (F-08): an enquiry's promotion token is stored and forwarded; the CRM shows each lead's kind. */
@@ -438,4 +571,21 @@ class LeadFlowIT {
                 null, null, false, null, null, null, "Bengaluru", "Karnataka", null, null, null, null, null, false,
                 0, 0, null, 0, null, now, null, now, now);
     }
+
+    /** One {@code notification.requested} per seller channel, each with its own dedupe key. */
+    private static void assertSellerAlerts(List<Map<String, Object>> rows, String template, UUID sellerId,
+            String key) {
+        assertThat(rows).hasSize(3).allSatisfy(row -> {
+            assertThat(row).containsEntry("topic", Topics.NOTIFICATION)
+                    .containsEntry("event_type", EventTypes.NOTIFICATION_REQUESTED);
+            assertThat((String) row.get("payload")).contains("\"template\": \"" + template + "\"",
+                    "\"recipientId\": \"" + sellerId + "\"");
+        });
+        assertThat(rows).extracting(row -> (String) row.get("payload")).satisfiesExactly(
+                inApp -> assertThat(inApp).contains("\"channel\": \"IN_APP\"", "\"dedupeKey\": \"" + key + "\""),
+                email -> assertThat(email).contains("\"channel\": \"EMAIL\"",
+                        "\"dedupeKey\": \"" + key + ":email\""),
+                sms -> assertThat(sms).contains("\"channel\": \"SMS\"", "\"dedupeKey\": \"" + key + ":sms\""));
+    }
+
 }

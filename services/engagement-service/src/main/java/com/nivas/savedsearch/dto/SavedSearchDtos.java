@@ -16,10 +16,22 @@ public final class SavedSearchDtos {
     private SavedSearchDtos() {
     }
 
+    /**
+     * The channels an alert goes out on. Either may be omitted: on create it
+     * defaults to true, on update it stays as it was.
+     */
+    public record Channels(Boolean email, Boolean inApp) {
+    }
+
+    /**
+     * {@code alertFrequency}: INSTANT, DAILY, WEEKLY or OFF ("NONE" still read
+     * as OFF); omitted means OFF. A city on its own is valid criteria (F-22).
+     */
     public record UpsertSavedSearchRequest(
             @NotBlank @Size(max = 120) String name,
             @Valid @NotNull SearchRequest criteria,
-            AlertFrequency alertFrequency) {
+            AlertFrequency alertFrequency,
+            Channels channels) {
     }
 
     public record SavedSearchResponse(
@@ -27,6 +39,7 @@ public final class SavedSearchDtos {
             String name,
             SearchRequest criteria,
             AlertFrequency alertFrequency,
+            Channels channels,
             Instant lastAlertedAt,
             Instant createdAt,
             /** Listings matching this search that the user has not been alerted about yet. */

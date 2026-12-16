@@ -181,11 +181,13 @@ class EngagementFlowIT {
                     WHERE topic = :topic AND aggregate_id = :user
                     """).param("topic", Topics.NOTIFICATION).param("user", recipient)
                     .query(String.class).list();
-            assertThat(alerts).hasSize(1);
-            assertThat(alerts.getFirst())
-                    .contains("saved-search.alert")
+            // One request per channel (BE3-10: email and in-app by default).
+            assertThat(alerts).hasSize(2).allSatisfy(alert -> assertThat(alert)
+                    .contains("saved_search.alert")
                     .contains(matching.toString())
-                    .doesNotContain(tooDear.toString());
+                    .doesNotContain(tooDear.toString()));
+            assertThat(alerts).anySatisfy(alert -> assertThat(alert).contains("\"channel\": \"EMAIL\""))
+                    .anySatisfy(alert -> assertThat(alert).contains("\"channel\": \"IN_APP\""));
         });
     }
 

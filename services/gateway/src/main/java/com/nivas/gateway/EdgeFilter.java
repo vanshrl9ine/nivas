@@ -48,7 +48,10 @@ import jakarta.servlet.http.HttpServletResponse;
  * {@code X-Nivas-Edge-Key}. When it equals {@code NIVAS_EDGE_TRUSTED_KEY}
  * (constant-time), the request uses one shared, larger bucket instead of the
  * per-IP one and services are told so with {@code X-Nivas-Edge-Trusted: true},
- * which lets them skip their anonymous per-IP limits. The key never leaves the
+ * which lets them skip their anonymous per-IP limits. Only reads (GET and
+ * HEAD) are trusted: a write through the website's server, or with a leaked
+ * key, stays on the caller's per-IP limits here and in the services
+ * (B1-W1-2). The key never leaves the
  * gateway, a client's own {@code X-Nivas-Edge-Trusted} is always dropped, and
  * a wrong key is simply untrusted: no error, never logged.
  * <li><b>Request id.</b> Kept if the client sent a sane one, minted otherwise,
@@ -84,7 +87,7 @@ public class EdgeFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         response.setHeader(ROBOTS, "noindex");
 
-        String path = request.getRequestURI();
+        String path = normalise(request.getRequestURI());
         if (isBlocked(path)) {
             EdgeProblems.write(response, HttpStatus.NOT_FOUND, "not_found", "No such endpoint");
             return;
@@ -93,7 +96,7 @@ public class EdgeFilter extends OncePerRequestFilter {
         String clientIp = request.getRemoteAddr();
         String requestId = sanitiseRequestId(request.getHeader(REQUEST_ID));
         response.setHeader(REQUEST_ID, requestId);
-        boolean trusted = isTrusted(request.getHeader(EDGE_KEY));
+        boolean trusted = isRead(request.getMethod()) && isTrusted(request.getHeader(EDGE_KEY));
 
         if (!path.startsWith("/actuator") && !withinLimit(trusted ? null : clientIp)) {
             response.setHeader("Retry-After", String.valueOf(properties.window().toSeconds()));
@@ -105,7 +108,39 @@ public class EdgeFilter extends OncePerRequestFilter {
         chain.doFilter(new EdgeRequest(request, clientIp, requestId, trusted), response);
     }
 
-    boolean isBlocked(String path) {
+    static boolean isRead(String method) {
+        return "GET".equals(method) || "HEAD".equals(method);
+    }
+
+    /**
+     * The path as a router would see it: path parameters ({@code ;jsessionid=…})
+     * dropped, repeated slashes collapsed, {@code .} and {@code ..} resolved, so
+     * {@code //internal/x} or {@code /api/../internal/x} cannot slip past the
+     * block list (B1-W1-8).
+     */
+    static String normalise(String rawPath) {
+        if (rawPath == null || rawPath.isEmpty()) {
+            return "/";
+        }
+        String path = rawPath.replaceAll(";[^/]*", "").replaceAll("/{2,}", "/");
+        try {
+            String normalised = new java.net.URI(null, null, path, null).normalize().getRawPath();
+            if (normalised == null) {
+                return "/";
+            }
+            normalised = normalised.startsWith("/") ? normalised : "/" + normalised;
+            // Dot-dot above the root stays above the root (as a server resolves it).
+            while (normalised.startsWith("/../")) {
+                normalised = normalised.substring(3);
+            }
+            return normalised.equals("/..") ? "/" : normalised;
+        } catch (java.net.URISyntaxException e) {
+            return path;
+        }
+    }
+
+    boolean isBlocked(String rawPath) {
+        String path = normalise(rawPath);
         // The public port answers only the bare health status (EdgeHealth);
         // metrics and every other management endpoint are on the management
         // port, and a service's /actuator is never routed in the first place.
