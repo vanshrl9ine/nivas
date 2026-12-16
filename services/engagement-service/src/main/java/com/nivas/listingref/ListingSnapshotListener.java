@@ -11,6 +11,7 @@ import com.nivas.contracts.events.Topics;
 import com.nivas.messaging.EventCodec;
 import com.nivas.messaging.InboxGuard;
 import com.nivas.savedsearch.InstantAlertService;
+import com.nivas.shortlist.pricewatch.PriceDropAlerts;
 
 /**
  * Keeps {@code listing_ref} in step with listing-service, and fires instant
@@ -28,13 +29,15 @@ public class ListingSnapshotListener {
     private final InboxGuard inbox;
     private final ListingReplica replica;
     private final InstantAlertService instantAlerts;
+    private final PriceDropAlerts priceDrops;
 
     public ListingSnapshotListener(EventCodec codec, InboxGuard inbox, ListingReplica replica,
-            InstantAlertService instantAlerts) {
+            InstantAlertService instantAlerts, PriceDropAlerts priceDrops) {
         this.codec = codec;
         this.inbox = inbox;
         this.replica = replica;
         this.instantAlerts = instantAlerts;
+        this.priceDrops = priceDrops;
     }
 
     @KafkaListener(topics = Topics.LISTING, groupId = "engagement-service.listing-ref")
@@ -49,6 +52,10 @@ public class ListingSnapshotListener {
         ListingReplica.Applied applied = replica.apply(snapshot);
         if (applied.becameActive()) {
             instantAlerts.onListingWentLive(applied.listing());
+        }
+        if (applied.changed()) {
+            // BE3-19: people who shortlisted it hear of a price drop.
+            priceDrops.onPriceChange(applied.listing(), applied.previousPrice());
         }
     }
 }

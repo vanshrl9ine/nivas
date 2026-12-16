@@ -66,6 +66,31 @@ public class DeliveryLog {
     }
 
     /**
+     * Records a request the recipient's preferences turned off (BE3-17): kept,
+     * without its parameters, so the log says why nothing went out; never sent.
+     *
+     * @return the new row's id, or empty for a duplicate
+     */
+    public Optional<UUID> enqueueSkipped(String dedupeKey, String template, NotificationChannel channel,
+            UUID recipientId, UUID sourceEventId) {
+        return jdbc.sql("""
+                INSERT INTO notification_deliveries (dedupe_key, template, channel, recipient_id, status,
+                        last_error, next_attempt_at, source_event_id)
+                VALUES (:dedupeKey, :template, :channel, :recipientId, 'SKIPPED',
+                        'Turned off in the recipient''s notification preferences', NULL, :sourceEventId)
+                ON CONFLICT (dedupe_key) DO NOTHING
+                RETURNING id
+                """)
+                .param("dedupeKey", dedupeKey)
+                .param("template", template)
+                .param("channel", channel.name())
+                .param("recipientId", recipientId)
+                .param("sourceEventId", sourceEventId)
+                .query(UUID.class)
+                .optional();
+    }
+
+    /**
      * Records a request that the caller sends itself, right now (a synchronous
      * OTP SMS): already claimed for its one attempt, and never due for the
      * retry job, which only looks at rows with a {@code next_attempt_at}.
@@ -144,7 +169,8 @@ public class DeliveryLog {
                   AND attempts < :maxAttempts
                   AND next_attempt_at IS NOT NULL
                   AND next_attempt_at <= now()
-                RETURNING id, dedupe_key, template, channel, recipient_id, address, params::text AS params, attempts
+                RETURNING id, dedupe_key, template, channel, recipient_id, address, params::text AS params, attempts,
+                          created_at
                 """)
                 .param("id", id)
                 .param("maxAttempts", maxAttempts)
@@ -157,7 +183,8 @@ public class DeliveryLog {
                         rs.getObject("recipient_id", UUID.class),
                         rs.getString("address"),
                         readParams(rs.getString("params")),
-                        rs.getInt("attempts")))
+                        rs.getInt("attempts"),
+                        rs.getTimestamp("created_at").toInstant()))
                 .optional();
     }
 

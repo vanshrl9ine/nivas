@@ -16,7 +16,7 @@ class TemplateRegistryTest {
     void everyTemplateInUseIsKnown() {
         for (String id : new String[] { "otp.login", "otp.sign_in", "otp.verify_phone", "otp.lead_contact",
                 "auth.password_reset_email", "auth.password_reset_sms", "lead.new", "lead.contact_revealed",
-                "lead.follow-up", "saved-search.alert", "billing.receipt", "billing.refund", "listing.expiring", "listing.expired" }) {
+                "lead.follow-up", "saved-search.alert", "billing.receipt", "billing.refund_issued", "listing.expiring", "listing.expired" }) {
             assertThat(registry.knows(id)).as(id).isTrue();
         }
     }
@@ -174,6 +174,19 @@ class TemplateRegistryTest {
                 "2 BHK in Baner", "url", "/dashboard/listings/1"), NotificationChannel.IN_APP);
         assertThat(hidden.title()).isEqualTo("\"2 BHK in Baner\" is hidden while we review it");
         assertThat(hidden.link()).isEqualTo("/dashboard/listings/1");
+    }
+
+    @Test
+    void theRefundGivesMonetizationsReasonAndTheOldIdIsGone() {
+        RenderedMessage refund = registry.render("billing.refund_issued", Map.of("orderId", "ord_42",
+                "packageName", "Search boost", "amount", "4999.00", "currency", "INR", "reasonCode",
+                "slot_unavailable", "reason", "The slot you booked was taken before your payment arrived.",
+                "url", "/dashboard/orders/ord_42"), NotificationChannel.IN_APP);
+        assertThat(refund.title()).isEqualTo("Refund: Search boost");
+        assertThat(refund.body()).startsWith("The slot you booked was taken before your payment arrived. Your payment "
+                + "of INR 4999.00 for Search boost is being refunded").contains("ord_42").doesNotContain("slot_unavailable");
+        assertThat(refund.link()).isEqualTo("/dashboard/orders/ord_42");
+        assertThat(registry.knows("billing.refund")).isFalse();
     }
 
     @Test

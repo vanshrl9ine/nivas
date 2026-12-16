@@ -42,9 +42,10 @@ public class UserEvents {
      */
     static UserChanged payload(User user) {
         boolean scrub = !user.isEnabled();
-        // Agent profile fields stay null until identity stores them (BE3-16).
+        // The agent profile (BE3-16) is public on listings, but goes with the rest when disabled.
         return new UserChanged(user.getId(), scrub ? null : user.getEmail(), user.getFullName(),
                 scrub ? null : user.getPhone(), !scrub && user.isPhoneVerified(), user.getRole(), user.isEnabled(),
-                !scrub && user.isEmailVerified(), null, null, null);
+                !scrub && user.isEmailVerified(), scrub ? null : user.getAgencyName(),
+                scrub ? null : user.getAgentReraNumber(), scrub ? null : user.getAgentReraState());
     }
 }

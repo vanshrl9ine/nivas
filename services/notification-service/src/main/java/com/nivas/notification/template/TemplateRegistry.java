@@ -108,11 +108,6 @@ public class TemplateRegistry {
                     "Receipt: {{packageName}}",
                     "Thank you for your payment of {{currency}} {{amount}} for {{packageName}}. "
                             + "Order reference: {{orderId}}. Keep this message for your records.")),
-            Map.entry("billing.refund", new Template(
-                    "Refund: {{packageName}}",
-                    "We could not deliver {{packageName}}: {{reason}}. "
-                            + "Your payment of {{currency}} {{amount}} is being refunded in full and should "
-                            + "reach you within 5–7 working days. Order reference: {{orderId}}.")),
             Map.entry("listing.expiring", new Template(
                     "\"{{listingTitle}}\" expires on {{expiresOn}}",
                     "Your listing \"{{listingTitle}}\" in {{city}} stops being shown in search on {{expiresOn}}. "
@@ -186,10 +181,11 @@ public class TemplateRegistry {
                     "Your boost for \"{{listingTitle}}\" has ended",
                     "The promotion of \"{{listingTitle}}\" on {{surface}} has ended. "
                             + "See how it did in your dashboard.", LISTING_UPDATES)),
+            // be2 (BE2-19): replaces billing.refund. {{reason}} is monetization's buyer-facing sentence.
             Map.entry("billing.refund_issued", new Template(
                     "Refund: {{packageName}}",
-                    "Your payment of {{currency}} {{amount}} for {{packageName}} is being refunded in full "
-                            + "and should reach you within 5–7 working days. Order reference: {{orderId}}.")),
+                    "{{reason}} Your payment of {{currency}} {{amount}} for {{packageName}} is being refunded "
+                            + "in full and should reach you within 5–7 working days. Order reference: {{orderId}}.")),
             Map.entry("seller.weekly_digest", new Template(
                     "Your week on Nivas",
                     "This week your listings were viewed {{views}} times and received {{leads}} enquiries.",

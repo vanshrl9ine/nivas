@@ -43,7 +43,7 @@ class EmailRendererTest {
             }
             Matcher img = IMG.matcher(email.html());
             while (img.find()) {
-                assertThat(img.group(1)).as(id + " image").isIn(SITE + "/logo.png", COVER);
+                assertThat(img.group(1)).as(id + " image").isIn(SITE + "/brand/logo-512.png", COVER);
             }
             Matcher href = HREF.matcher(email.html());
             while (href.find()) {
@@ -95,7 +95,10 @@ class EmailRendererTest {
                 "<https://api.nivas.test/api/v1/saved-searches/unsubscribe/one-click?t=v1.alert-token.sig>, "
                         + "<mailto:unsubscribe@nivas.test?subject=unsubscribe>")
                 .containsEntry("List-Unsubscribe-Post", "List-Unsubscribe=One-Click");
-        assertThat(alert.html()).contains(SITE + "/alerts/unsubscribe?t=v1.alert-token.sig");
+        assertThat(alert.html()).contains(SITE + "/alerts/unsubscribe?t=v1.alert-token.sig")
+                // Review B3-W2-3: real web routes only (/account, public/brand/logo-512.png).
+                .contains("href=\"" + SITE + "/account?utm_source=nivas").doesNotContain("/account/notifications")
+                .contains("src=\"" + SITE + "/brand/logo-512.png\"").doesNotContain("/logo.png\"");
         // The old id still finds the alert layout and its headers.
         assertThat(renderer.render(UUID.randomUUID(), "saved-search.alert", null, params).headers())
                 .containsKey("List-Unsubscribe-Post");
@@ -115,7 +118,8 @@ class EmailRendererTest {
         assertThat(tokens.verify(SignedTokens.UNSUBSCRIBE, token)).hasValueSatisfying(claims -> assertThat(claims)
                 .containsEntry("c", "LISTING_UPDATES").containsEntry("r", recipient.toString()));
         assertThat(email.headers()).containsEntry("List-Unsubscribe-Post", "List-Unsubscribe=One-Click");
-        assertThat(email.html()).contains(SITE + "/account/notifications?");
+        // BE3-17: the visible link opens the category page with the same token (it POSTs; DEC-16).
+        assertThat(email.html()).contains(SITE + "/account/email-preferences?t=" + token);
     }
 
     @Test
@@ -191,7 +195,7 @@ class EmailRendererTest {
                 .startsWith("<https://api.nivas.test/api/v1/saved-searches/unsubscribe/one-click?t=v1.tok.sig>");
         Matcher img = IMG.matcher(email.html());
         while (img.find()) {
-            assertThat(img.group(1)).isIn(SITE + "/logo.png", COVER);
+            assertThat(img.group(1)).isIn(SITE + "/brand/logo-512.png", COVER);
         }
         Matcher href = HREF.matcher(email.html());
         while (href.find()) {

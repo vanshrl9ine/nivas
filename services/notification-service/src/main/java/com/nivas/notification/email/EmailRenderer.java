@@ -47,6 +47,8 @@ public class EmailRenderer {
     static final String ALERT_ONE_CLICK = "/api/v1/saved-searches/unsubscribe/one-click?t=";
     static final String PREFERENCES_ONE_CLICK = "/api/v1/notifications/preferences/unsubscribe?t=";
     static final String ONE_CLICK = "List-Unsubscribe=One-Click";
+    /** The web's brand mark (public/brand/logo-512.png). */
+    static final String LOGO_PATH = "/brand/logo-512.png";
 
     private final TemplateRegistry registry;
     private final EmailProperties properties;
@@ -105,7 +107,8 @@ public class EmailRenderer {
         }
         Map<String, String> site = new LinkedHashMap<>();
         site.put("url", properties.site() + "/?" + utm(campaign));
-        site.put("logoUrl", properties.site() + "/logo.png");
+        // The web's square brand mark (review B3-W2-3: there is no /logo.png); the name is text beside it.
+        site.put("logoUrl", properties.site() + LOGO_PATH);
         site.put("safetyUrl", properties.site() + "/safety?" + utm(campaign));
         site.put("grievanceUrl", properties.site() + "/grievance?" + utm(campaign));
         site.put("postalAddress", properties.postalAddress() == null ? "" : properties.postalAddress().strip());
@@ -143,8 +146,12 @@ public class EmailRenderer {
             String t = tokens.sign(SignedTokens.UNSUBSCRIBE, Map.of("c", category.name(), "r", recipientId.toString()),
                     SignedTokens.UNSUBSCRIBE_TTL);
             oneClick = api == null ? null : api + PREFERENCES_ONE_CLICK + t;
+            // BE3-17: the web page offers "stop these emails" for this category and POSTs (DEC-16).
+            model.put("preferencesUrl", properties.site() + "/account/email-preferences?t="
+                    + URLEncoder.encode(t, StandardCharsets.UTF_8) + "&" + utm(campaign));
         }
-        model.put("preferencesUrl", properties.site() + "/account/notifications?" + utm(campaign));
+        // Review B3-W2-3: the web has no /account/notifications; signed-in choices live on /account.
+        model.putIfAbsent("preferencesUrl", properties.site() + "/account?" + utm(campaign));
         headers.put("List-Unsubscribe", oneClick == null ? mailto : "<" + oneClick + ">, " + mailto);
         if (oneClick != null) {
             headers.put("List-Unsubscribe-Post", ONE_CLICK);

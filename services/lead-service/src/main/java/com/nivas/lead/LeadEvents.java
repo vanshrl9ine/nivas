@@ -37,6 +37,9 @@ public class LeadEvents {
 
     static final String TEMPLATE_NEW = "lead.new";
     static final String TEMPLATE_FOLLOW_UP = "lead.follow-up";
+    static final String TEMPLATE_ENQUIRY_SENT = "lead.enquiry_sent";
+    /** The seeker's receipt (BE3-17): in the app and by email; never SMS. */
+    static final List<String> SEEKER_RECEIPT_CHANNELS = List.of("IN_APP", "EMAIL");
     static final String TEMPLATE_CONTACT_REVEALED = "lead.contact_revealed";
     static final String CHANNEL_IN_APP = "IN_APP";
     /** Every lead alert goes to the seller on each of these (WhatsApp joins as an opt-in in BE3-20). */
@@ -70,6 +73,39 @@ public class LeadEvents {
     public void updated(Lead lead) {
         outbox.record(Topics.LEAD, EventTypes.LEAD_UPDATED, lead.getListing().getId().toString(), 0,
                 payload(lead));
+    }
+
+    /**
+     * The seeker's receipt for an enquiry (BE3-17, F-32): sent to a signed-in
+     * seeker only (an anonymous one has no account to send it to), with the
+     * listing's place and link and the safety tip in the template. Nothing about
+     * the seller, and not the seller's own title (review B3-W2-2): the home is
+     * named by where it is.
+     */
+    public void enquirySent(Lead lead) {
+        if (lead.getSeekerId() == null) {
+            return;
+        }
+        ListingRef listing = lead.getListing();
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("leadId", lead.getId().toString());
+        params.put("listingId", listing.getId().toString());
+        String locality = listing.getLocalityName() == null ? null : listing.getLocalityName().strip();
+        params.put("listingTitle", locality == null || locality.isEmpty() ? "Home" : "Home in " + locality);
+        if (listing.getCity() != null) {
+            params.put("city", listing.getCity());
+        }
+        if (listing.getRef() != null) {
+            params.put("ref", listing.getRef());
+            params.put("url", "/properties/" + listing.getRef());
+        }
+        String key = "lead:" + lead.getId() + ":enquiry_sent";
+        for (String channel : SEEKER_RECEIPT_CHANNELS) {
+            outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, lead.getId().toString(), 0,
+                    new NotificationRequested(CHANNEL_IN_APP.equals(channel) ? key
+                            : key + ":" + channel.toLowerCase(Locale.ROOT), TEMPLATE_ENQUIRY_SENT,
+                            lead.getSeekerId(), null, channel, params));
+        }
     }
 
     /**

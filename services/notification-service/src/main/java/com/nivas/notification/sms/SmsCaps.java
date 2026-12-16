@@ -54,12 +54,23 @@ public class SmsCaps {
         this.meters = meters;
     }
 
-    public Decision take(String toE164) {
+    /** Share of the platform cap that messages other than sign-in codes may use (review B3-W1-9). */
+    static final double NON_SIGN_IN_SHARE = 0.8;
+
+    /**
+     * Takes one SMS. Sign-in codes may use the whole platform cap; everything
+     * else stops at {@value #NON_SIGN_IN_SHARE} of it, so a flood of password
+     * resets or alerts cannot stop people signing in for the rest of the day.
+     */
+    public Decision take(String toE164, String templateId) {
+        int cap = properties.dailyCap();
+        int platformLimit = SmsTemplates.SIGN_IN.equals(templateId) ? cap
+                : (int) Math.floor(cap * NON_SIGN_IN_SHARE);
         try {
             List<?> result = redis.execute(take, keys(toE164),
                     Integer.toString(properties.perDestinationHourly()),
                     Integer.toString(properties.perDestinationDaily()),
-                    Integer.toString(properties.dailyCap()));
+                    Integer.toString(platformLimit));
             if (result == null || toLong(result.get(0)) == 1L) {
                 return Decision.ALLOWED;
             }

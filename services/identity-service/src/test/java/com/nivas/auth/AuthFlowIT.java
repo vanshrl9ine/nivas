@@ -261,6 +261,214 @@ class AuthFlowIT {
         assertThat(wrongPassword.getBody().get("detail")).isEqualTo(noSuchUser.getBody().get("detail"));
     }
 
+    /** BE3-06 (§3.7): ten failures lock the email for the window, the right password included. */
+    @Test
+    void theEleventhFailedLoginForAnAccountIsRefusedEvenWithTheRightPassword() {
+        String email = uniqueEmail();
+        register(email, PASSWORD, null);
+        for (int i = 0; i < 10; i++) {
+            // From different addresses: the per-account limit follows the email.
+            assertThat(login(email, PASSWORD + i, randomIp()).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        }
+        ResponseEntity<JsonNode> eleventh = login(email.toUpperCase(), PASSWORD + "x", randomIp());
+        assertThat(eleventh.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(eleventh.getBody().get("code").asString()).isEqualTo("rate_limited");
+        long retryAfter = Long.parseLong(eleventh.getHeaders().getFirst(HttpHeaders.RETRY_AFTER));
+        assertThat(retryAfter).isBetween(1L, 15 * 60L);
+        ResponseEntity<JsonNode> right = login(email, PASSWORD, randomIp());
+        assertThat(right.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(right.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isNotBlank();
+        assertThat(right.getBody().has("accessToken")).isFalse();
+
+        // An email nobody registered is limited the same way, so the limit reveals nothing.
+        String nobody = uniqueEmail();
+        for (int i = 0; i < 10; i++) {
+            login(nobody, PASSWORD, randomIp());
+        }
+        assertThat(login(nobody, PASSWORD, randomIp()).getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+
+        // Successes never count: another account signs in more than ten times.
+        String busy = uniqueEmail();
+        register(busy, PASSWORD, null);
+        for (int i = 0; i < 12; i++) {
+            assertThat(login(busy, PASSWORD, randomIp()).getStatusCode()).isEqualTo(HttpStatus.OK);
+        }
+    }
+
+    @Test
+    void fiftyFailedLoginsFromOneAddressStopItAndTwentyRegistrationsAnHourAreTheLimit() {
+        String ip = randomIp();
+        for (int i = 0; i < 50; i++) {
+            login(uniqueEmail(), PASSWORD, ip);
+        }
+        String email = uniqueEmail();
+        register(email, PASSWORD, null);
+        assertThat(login(email, PASSWORD, ip).getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(login(email, PASSWORD, randomIp()).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        String registering = randomIp();
+        for (int i = 0; i < 20; i++) {
+            assertThat(register(Map.of("email", uniqueEmail(), "password", PASSWORD, "fullName", "Asha Rao"),
+                    registering).getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        }
+        ResponseEntity<JsonNode> twentyFirst = register(
+                Map.of("email", uniqueEmail(), "password", PASSWORD, "fullName", "Asha Rao"), registering);
+        assertThat(twentyFirst.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(twentyFirst.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isNotBlank();
+    }
+
+    // ---- account page (BE3-16, F-31, F-30) ----------------------------------------------------
+
+    /** UAT-037 / F-31 acceptance 1: a phone-only account adds an email, confirms it, sets a password, signs in. */
+    @Test
+    void aPhoneOnlyAccountAddsAnEmailSetsAPasswordAndSignsInByEmail() {
+        String phone = "+91" + randomMobile();
+        JsonNode signedIn = verifyOtp(phone, VALID_CODE, "Meena Iyer").getBody();
+        String userId = signedIn.get("user").get("id").asString();
+        String access = signedIn.get("accessToken").asString();
+        assertThat(signedIn.get("user").get("hasPassword").asBoolean()).isFalse();
+        assertThat(signedIn.get("user").get("email").isNull()).isTrue();
+
+        String email = uniqueEmail();
+        assertThat(requestEmail(access, email).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        JsonNode link = notifications(userId, "auth.email_verify").getLast();
+        assertThat(link.get("address").asString()).isEqualTo(email.toLowerCase());
+        assertThat(link.get("channel").asString()).isEqualTo("EMAIL");
+        String token = emailLinkToken(userId);
+        // Nothing changes until the link is posted, and a GET never posts it.
+        assertThat(me(access).getBody().get("email").isNull()).isTrue();
+        assertThat(http.get().uri("/api/v1/auth/email/verify?token=" + token).retrieve().toEntity(String.class)
+                .getStatusCode().is2xxSuccessful()).isFalse();
+        assertThat(me(access).getBody().get("emailVerified").asBoolean()).isFalse();
+
+        ResponseEntity<JsonNode> confirmed = verifyEmail(token);
+        assertThat(confirmed.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(confirmed.getBody().get("email").asString()).isEqualTo(email.toLowerCase());
+        assertThat(verifyEmail(token).getBody().get("code").asString()).isEqualTo("invalid_token");
+        JsonNode me = me(access).getBody();
+        assertThat(me.get("email").asString()).isEqualTo(email.toLowerCase());
+        assertThat(me.get("emailVerified").asBoolean()).isTrue();
+        assertThat(latestUserChanged(userId).get("emailVerified").asBoolean()).isTrue();
+
+        // A code was verified moments ago (the sign-in): that is the re-auth for a first password.
+        assertThat(changePassword(access, Map.of("newPassword", "short")).getBody().get("code").asString())
+                .isEqualTo("weak_password");
+        assertThat(changePassword(access, Map.of("newPassword", PASSWORD)).getStatusCode())
+                .isEqualTo(HttpStatus.NO_CONTENT);
+        ResponseEntity<JsonNode> byEmail = login(email, PASSWORD);
+        assertThat(byEmail.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(byEmail.getBody().get("user").get("id").asString()).isEqualTo(userId);
+        assertThat(byEmail.getBody().get("user").get("hasPassword").asBoolean()).isTrue();
+        assertThat(notifications(userId, "auth.password_changed")).singleElement().satisfies(notice -> {
+            assertThat(notice.get("channel").asString()).isEqualTo("EMAIL");
+            assertThat(notice.get("address").asString()).isEqualTo(email.toLowerCase());
+        });
+
+        // Another account cannot take the address.
+        String other = register(uniqueEmail(), PASSWORD, null).getBody().get("accessToken").asString();
+        assertThat(requestEmail(other, email.toUpperCase()).getBody().get("code").asString())
+                .isEqualTo("email_in_use");
+    }
+
+    /** A password change needs the current password; other sessions end, the caller's own stays. */
+    @Test
+    void changingThePasswordNeedsTheCurrentOneAndSignsOutOtherSessions() {
+        String email = uniqueEmail();
+        JsonNode registered = register(email, PASSWORD, null).getBody();
+        String userId = registered.get("user").get("id").asString();
+        assertThat(notifications(userId, "auth.welcome")).singleElement()
+                .satisfies(welcome -> assertThat(welcome.get("channel").asString()).isEqualTo("EMAIL"));
+        JsonNode laptop = login(email, PASSWORD).getBody();
+        String access = registered.get("accessToken").asString();
+        String own = registered.get("refreshToken").asString();
+
+        ResponseEntity<JsonNode> withoutCurrent = changePassword(access, Map.of("newPassword", "a whole new passphrase"));
+        assertThat(withoutCurrent.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(withoutCurrent.getBody().get("code").asString()).isEqualTo("reauth_required");
+        assertThat(changePassword(access, Map.of("currentPassword", PASSWORD + "?",
+                "newPassword", "a whole new passphrase")).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+
+        assertThat(changePassword(access, Map.of("currentPassword", PASSWORD,
+                "newPassword", "a whole new passphrase", "refreshToken", own)).getStatusCode())
+                .isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(refresh(laptop.get("refreshToken").asString()).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(refresh(own).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(login(email, PASSWORD).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(login(email, "a whole new passphrase").getStatusCode()).isEqualTo(HttpStatus.OK);
+        // The address was never confirmed, so the notice goes to the in-app inbox.
+        assertThat(notifications(userId, "auth.password_changed")).singleElement()
+                .satisfies(notice -> assertThat(notice.get("channel").asString()).isEqualTo("IN_APP"));
+    }
+
+    /** F-30: agent fields with a per-state RERA check, carried on UserChanged. */
+    @Test
+    void anAgentProfileIsCheckedAndPublished() {
+        JsonNode registered = register(uniqueEmail(), PASSWORD, "OWNER").getBody();
+        String userId = registered.get("user").get("id").asString();
+        String access = registered.get("accessToken").asString();
+
+        assertThat(updateProfile(access, Map.of("sellerType", "AGENT", "agentReraState", "Maharashtra",
+                "agentReraNumber", "9876543210")).getBody().get("code").asString())
+                .isEqualTo("invalid_rera_number");
+        assertThat(updateProfile(access, Map.of("agencyName", "Call 98765 43210")).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+
+        ResponseEntity<JsonNode> updated = updateProfile(access, Map.of("fullName", " Kiran Mehta ",
+                "sellerType", "AGENT", "agencyName", "Mehta Realty", "agentReraState", "Maharashtra",
+                "agentReraNumber", "a51800012345"));
+        assertThat(updated.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(updated.getBody().get("fullName").asString()).isEqualTo("Kiran Mehta");
+        assertThat(updated.getBody().get("sellerType").asString()).isEqualTo("AGENT");
+        assertThat(updated.getBody().get("role").asString()).isEqualTo("AGENT");
+        assertThat(updated.getBody().get("agentReraNumber").asString()).isEqualTo("A51800012345");
+        JsonNode event = latestUserChanged(userId);
+        assertThat(event.get("agencyName").asString()).isEqualTo("Mehta Realty");
+        assertThat(event.get("agentReraNumber").asString()).isEqualTo("A51800012345");
+        assertThat(event.get("agentReraState").asString()).isEqualTo("Maharashtra");
+        assertThat(event.get("role").asString()).isEqualTo("AGENT");
+
+        // A state without a known format takes the general RERA shape; clearing works with "".
+        assertThat(updateProfile(access, Map.of("agentReraState", "Goa", "agentReraNumber", "AGGOA12345"))
+                .getBody().get("agentReraNumber").asString()).isEqualTo("AGGOA12345");
+        JsonNode cleared = updateProfile(access, Map.of("agencyName", "", "agentReraNumber", "",
+                "agentReraState", "")).getBody();
+        assertThat(cleared.get("agencyName").isNull()).isTrue();
+        assertThat(cleared.get("agentReraNumber").isNull()).isTrue();
+    }
+
+    /** Review B3-W0-3: a requested address is not the account's until confirmed, so it grants nothing. */
+    @Test
+    void aRequestedEmailIsNotTheAccountsUntilConfirmedSoItCannotClaimAnAdminAddress() {
+        String original = uniqueEmail();
+        JsonNode registered = register(original, PASSWORD, "OWNER").getBody();
+        String userId = registered.get("user").get("id").asString();
+        String access = registered.get("accessToken").asString();
+        assertThat(requestEmail(access, original).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(verifyEmail(emailLinkToken(userId)).getStatusCode()).isEqualTo(HttpStatus.OK);
+        String refreshToken = login(original, PASSWORD).getBody().get("refreshToken").asString();
+
+        // A verified account asks to move to a listed admin address nobody has registered.
+        String listed = "other@example.test";
+        assertThat(requestEmail(access, listed).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        ResponseEntity<JsonNode> refreshed = refresh(refreshToken);
+        assertThat(refreshed.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(refreshed.getBody().get("user").get("role").asString()).isEqualTo("OWNER");
+        assertThat(refreshed.getBody().get("user").get("email").asString()).isEqualTo(original.toLowerCase());
+        assertThat(refreshed.getBody().get("user").get("emailVerified").asBoolean()).isTrue();
+        assertThat(adminAudit(userId)).isEmpty();
+
+        // Confirming that exact address swaps it; the old address is told.
+        assertThat(verifyEmail(emailLinkToken(userId)).getStatusCode()).isEqualTo(HttpStatus.OK);
+        ResponseEntity<JsonNode> after = refresh(refreshed.getBody().get("refreshToken").asString());
+        assertThat(after.getBody().get("user").get("email").asString()).isEqualTo(listed);
+        assertThat(after.getBody().get("user").get("role").asString()).isEqualTo("ADMIN");
+        assertThat(notifications(userId, "auth.contact_changed")).singleElement().satisfies(notice -> {
+            assertThat(notice.get("address").asString()).isEqualTo(original.toLowerCase());
+            assertThat(notice.get("params").get("field").asString()).isEqualTo("email address");
+        });
+    }
+
     // ---- keys and tokens as other services see them ------------------------------------------
 
     @Test
@@ -360,8 +568,10 @@ class AuthFlowIT {
                 .isEqualTo("OWNER");
         assertThat(adminAudit(userId)).isEmpty();
 
-        // Stand-in for the email verification flow, which arrives with the account work.
-        jdbc.update("UPDATE users SET email_verified = true WHERE id = ?::uuid", userId);
+        // The account confirms its own address with the emailed link (BE3-16).
+        assertThat(requestEmail(registered.get("accessToken").asString(), ADMIN_EMAIL).getStatusCode())
+                .isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(verifyEmail(emailLinkToken(userId)).getStatusCode()).isEqualTo(HttpStatus.OK);
 
         ResponseEntity<JsonNode> promoted = login(ADMIN_EMAIL, PASSWORD);
         assertThat(promoted.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -383,8 +593,9 @@ class AuthFlowIT {
         });
         assertThat(jdbc.queryForList("""
                 SELECT payload::jsonb->'payload'->>'role' FROM outbox_events
-                WHERE aggregate_id = ? AND event_type = 'user.updated'""", String.class, userId))
-                .containsExactly("ADMIN");
+                WHERE aggregate_id = ? AND event_type = 'user.updated' ORDER BY id""", String.class, userId))
+                // The confirmed email (still OWNER), then the promotion.
+                .containsExactly("OWNER", "ADMIN");
 
         // Signing in again changes nothing and audits nothing.
         String refresh = login(ADMIN_EMAIL, PASSWORD).getBody().get("refreshToken").asString();
@@ -429,16 +640,20 @@ class AuthFlowIT {
         List<Map<String, Object>> rows = jdbc.queryForList("""
                 SELECT topic, event_type, payload::text AS payload FROM outbox_events
                 WHERE aggregate_id = ? ORDER BY id""", userId);
-        assertThat(rows).singleElement().satisfies(row -> {
-            assertThat(row).containsEntry("topic", Topics.USER).containsEntry("event_type", "user.registered");
-            // No credential material ever leaves identity-service.
-            assertThat((String) row.get("payload")).contains(email.toLowerCase())
-                    .doesNotContain("password").doesNotContain("$2a$");
-        });
+        // The account event, then the welcome email (BE3-16).
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(0)).containsEntry("topic", Topics.USER).containsEntry("event_type", "user.registered");
+        assertThat(rows.get(1)).containsEntry("topic", Topics.NOTIFICATION)
+                .containsEntry("event_type", "notification.requested");
+        assertThat((String) rows.get(1).get("payload")).contains("\"template\": \"auth.welcome\"");
+        assertThat(rows.get(0).get("payload").toString()).contains(email.toLowerCase());
+        // No credential material ever leaves identity-service.
+        assertThat(rows).allSatisfy(row -> assertThat((String) row.get("payload"))
+                .doesNotContain("password").doesNotContain("$2a$"));
 
-        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(jdbc.queryForObject(
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(jdbc.queryForList(
                 "SELECT status FROM outbox_events WHERE aggregate_id = ?", String.class, userId))
-                .isEqualTo("PUBLISHED"));
+                .containsOnly("PUBLISHED"));
 
         JsonNode event = awaitUserEvent(userId);
         assertThat(event.get("type").asString()).isEqualTo("user.registered");
@@ -488,8 +703,11 @@ class AuthFlowIT {
         ResponseEntity<JsonNode> again = verifyOtp("+91" + digits, VALID_CODE, "Someone Else");
         assertThat(again.getBody().get("user").get("id")).isEqualTo(user.get("id"));
         assertThat(again.getBody().get("user").get("fullName").asString()).isEqualTo("Ravi Kumar");
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE aggregate_id = ?", Long.class,
-                user.get("id").asString())).isEqualTo(1L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE aggregate_id = ? AND topic = ?",
+                Long.class, user.get("id").asString(), Topics.USER)).isEqualTo(1L);
+        // One welcome (BE3-16), in-app: the account has no email to send it to.
+        assertThat(notifications(user.get("id").asString(), "auth.welcome")).singleElement()
+                .satisfies(welcome -> assertThat(welcome.get("channel").asString()).isEqualTo("IN_APP"));
     }
 
     @Test
@@ -988,7 +1206,54 @@ class AuthFlowIT {
     private List<String> resetRequests(String userId) {
         return jdbc.queryForList("""
                 SELECT payload::text FROM outbox_events
-                WHERE aggregate_id = ? AND topic = 'nivas.notification.v1' ORDER BY id""", String.class, userId);
+                WHERE aggregate_id = ? AND topic = 'nivas.notification.v1'
+                  AND payload -> 'payload' ->> 'template' LIKE 'auth.password_reset%' ORDER BY id""", String.class,
+                userId);
+    }
+
+    /** The payload of the newest {@code user.updated} in the outbox for this user. */
+    private JsonNode latestUserChanged(String userId) {
+        return JSON.readTree(jdbc.queryForList("""
+                SELECT payload::text FROM outbox_events WHERE aggregate_id = ? AND event_type = 'user.updated'
+                ORDER BY id""", String.class, userId).getLast()).get("payload");
+    }
+
+    /** The {@code notification.requested} payloads of one template for a user, oldest first. */
+    private List<JsonNode> notifications(String userId, String template) {
+        return jdbc.queryForList("""
+                SELECT payload::text FROM outbox_events
+                WHERE aggregate_id = ? AND topic = 'nivas.notification.v1'
+                  AND payload -> 'payload' ->> 'template' = ? ORDER BY id""", String.class, userId, template)
+                .stream().map(json -> JSON.readTree(json).get("payload")).toList();
+    }
+
+    private String emailLinkToken(String userId) {
+        List<JsonNode> links = notifications(userId, "auth.email_verify");
+        assertThat(links).isNotEmpty();
+        JsonNode link = links.getLast();
+        String token = link.get("params").get("token").asString();
+        assertThat(link.get("params").get("url").asString()).isEqualTo("/account/verify-email?t=" + token);
+        return token;
+    }
+
+    private ResponseEntity<JsonNode> requestEmail(String access, String email) {
+        return http.post().uri("/api/v1/auth/me/email").header("Authorization", "Bearer " + access)
+                .body(Map.of("email", email)).retrieve().toEntity(JsonNode.class);
+    }
+
+    private ResponseEntity<JsonNode> verifyEmail(String token) {
+        return http.post().uri("/api/v1/auth/email/verify").header("X-Forwarded-For", randomIp())
+                .body(Map.of("token", token)).retrieve().toEntity(JsonNode.class);
+    }
+
+    private ResponseEntity<JsonNode> changePassword(String access, Map<String, String> body) {
+        return http.post().uri("/api/v1/auth/me/password").header("Authorization", "Bearer " + access)
+                .body(body).retrieve().toEntity(JsonNode.class);
+    }
+
+    private ResponseEntity<JsonNode> updateProfile(String access, Map<String, String> body) {
+        return http.patch().uri("/api/v1/auth/me/profile").header("Authorization", "Bearer " + access)
+                .body(body).retrieve().toEntity(JsonNode.class);
     }
 
     private static String randomIp() {
@@ -1027,12 +1292,22 @@ class AuthFlowIT {
         if (role != null) {
             body.put("role", role);
         }
-        return http.post().uri("/api/v1/auth/register").body(body).retrieve().toEntity(JsonNode.class);
+        return register(body, randomIp());
+    }
+
+    /** From {@code ip}: each test registers from its own address so the 20-an-hour limit (BE3-06) is its own. */
+    private ResponseEntity<JsonNode> register(Map<String, Object> body, String ip) {
+        return http.post().uri("/api/v1/auth/register").header("X-Forwarded-For", ip).body(body).retrieve()
+                .toEntity(JsonNode.class);
     }
 
     private ResponseEntity<JsonNode> login(String email, String password) {
-        return http.post().uri("/api/v1/auth/login").body(Map.of("email", email, "password", password))
-                .retrieve().toEntity(JsonNode.class);
+        return login(email, password, randomIp());
+    }
+
+    private ResponseEntity<JsonNode> login(String email, String password, String ip) {
+        return http.post().uri("/api/v1/auth/login").header("X-Forwarded-For", ip)
+                .body(Map.of("email", email, "password", password)).retrieve().toEntity(JsonNode.class);
     }
 
     private ResponseEntity<JsonNode> refresh(String refreshToken) {

@@ -79,7 +79,7 @@ class AuthServiceTest {
         AdminBootstrap noAdmins = new AdminBootstrap(new AdminBootstrapProperties(List.of(), true), "local",
                 mock(AdminAudit.class), new UserEvents(outbox), mock(EntityManager.class));
         service = new AuthService(users, encoder, JWT, refreshTokens, otp, new UserEvents(outbox), noAdmins,
-                recentOtp);
+                recentOtp, new AccountNotices(outbox, java.time.Clock.systemUTC()));
         when(users.saveAndFlush(any(User.class))).thenAnswer(call -> withId(call.getArgument(0)));
     }
 
