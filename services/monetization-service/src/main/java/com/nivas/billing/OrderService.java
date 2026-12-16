@@ -250,7 +250,7 @@ public class OrderService {
      * <p>Order of operations is deliberate: verify, record, then act. The event
      * is written down even when its signature fails, because a forged or
      * misconfigured webhook is exactly the thing worth being able to inspect
-     * afterwards.
+     * afterwards; but only a verified delivery claims the event id.
      *
      * @return true when this call fulfilled something; false for a replay,
      *         an unrecognised event, or a rejected signature
@@ -267,10 +267,19 @@ public class OrderService {
         }
         PaymentGateway.WebhookEvent event = parsed.get();
 
+        // Rejected first, and without reserving the event id: an unverified
+        // delivery must not make the genuine one look like a replay.
+        if (!signatureValid) {
+            rejectedCounter.increment();
+            eventRecorder.recordRejected(gateway.name(), event.eventId(), event.eventType(), rawBody);
+            log.warn("Rejected a webhook with an invalid signature (event {})", event.eventId());
+            return false;
+        }
+
         // Recorded in its own transaction — see PaymentEventRecorder for why the
         // duplicate cannot be caught inline.
         Optional<PaymentEvent> recorded = eventRecorder.recordIfNew(
-                gateway.name(), event.eventId(), event.eventType(), rawBody, signatureValid);
+                gateway.name(), event.eventId(), event.eventType(), rawBody);
 
         if (recorded.isEmpty()) {
             replayedCounter.increment();
@@ -278,14 +287,6 @@ public class OrderService {
             return false;
         }
         PaymentEvent record = recorded.get();
-
-        if (!signatureValid) {
-            rejectedCounter.increment();
-            record.markFailed("Signature verification failed");
-            eventRecorder.save(record);
-            log.warn("Rejected a webhook with an invalid signature (event {})", event.eventId());
-            return false;
-        }
 
         PaymentOrder order = orderRepository
                 .findByGatewayAndGatewayOrderId(gateway.name(), event.gatewayOrderId())

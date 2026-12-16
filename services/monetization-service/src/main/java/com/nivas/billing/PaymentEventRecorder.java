@@ -15,7 +15,8 @@ import com.nivas.billing.domain.PaymentEvent;
  * Records an incoming webhook, in its own transaction.
  *
  * <p>The separate transaction is the whole reason this class exists. The
- * idempotency guarantee is a unique constraint on {@code (gateway, event_id)},
+ * idempotency guarantee is a unique index on {@code (gateway, event_id)} over
+ * verified deliveries,
  * and a redelivered webhook is expected traffic rather than an error — so the
  * violation has to be caught and turned into "already seen".
  *
@@ -40,22 +41,38 @@ public class PaymentEventRecorder {
     }
 
     /**
-     * @return the stored event, or empty when this webhook has already been seen
+     * Records a delivery whose signature did not verify. It is kept for
+     * inspection but does not reserve the event id: otherwise anyone who
+     * posted the id first, or a provider retry during a secret rotation,
+     * would make the genuine delivery look like a replay (API-3).
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordRejected(String gateway, String eventId, String eventType, String rawBody) {
+        PaymentEvent event = new PaymentEvent(gateway, eventId, eventType, rawBody, false);
+        event.markFailed("Signature verification failed");
+        eventRepository.save(event);
+    }
+
+    /**
+     * Records a verified delivery.
+     *
+     * @return the stored event, or empty when a verified delivery of this
+     *         event has already been seen
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<PaymentEvent> recordIfNew(String gateway, String eventId, String eventType,
-            String rawBody, boolean signatureValid) {
+            String rawBody) {
 
         // Fast path. Not the guarantee — two concurrent redeliveries would both
         // pass this — but it avoids provoking a constraint violation for the
         // overwhelmingly common sequential replay.
-        if (eventRepository.existsByGatewayAndEventId(gateway, eventId)) {
+        if (eventRepository.existsByGatewayAndEventIdAndSignatureValidTrue(gateway, eventId)) {
             return Optional.empty();
         }
 
         try {
             return Optional.of(eventRepository.saveAndFlush(
-                    new PaymentEvent(gateway, eventId, eventType, rawBody, signatureValid)));
+                    new PaymentEvent(gateway, eventId, eventType, rawBody, true)));
 
         } catch (DataIntegrityViolationException ex) {
             // Lost the race with a concurrent delivery of the same event. The

@@ -46,12 +46,17 @@ time enough requests.
 
 ### Every event is recorded, including the rejected ones
 
-`payment_events` has a unique constraint on `(gateway, event_id)`. A replay
-inserts nothing and fulfils nothing. Providers retry until they get a 2xx, so
-replays are normal traffic, not an attack.
+`payment_events` has a unique index on `(gateway, event_id)` over deliveries
+whose signature verified. A replay inserts nothing and fulfils nothing.
+Providers retry until they get a 2xx, so replays are normal traffic, not an
+attack.
 
 Events are written even when the signature fails, because a forged or
 misconfigured webhook is exactly the thing worth being able to inspect afterwards.
+A rejected delivery does **not** reserve the event id. It used to: anyone who
+posted an event id first (the endpoint is public), or a provider retry during a
+secret rotation, made the genuine delivery look like a replay, and the order was
+never fulfilled.
 
 The recording runs in `REQUIRES_NEW`. Catching the duplicate-key violation inline
 marks the surrounding transaction rollback-only, so the replay — which should be a

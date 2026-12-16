@@ -362,6 +362,32 @@ class BillingFlowIT {
                 Map.of("packageCode", "LISTING_5", "couponCode", code)).getStatusCode().value()).isEqualTo(201);
     }
 
+    // -- sweep findings ------------------------------------------------------
+
+    /** API-3: a forged or unsigned delivery must not use up the event id. */
+    @Test
+    void anUnverifiedDeliveryDoesNotBlockTheGenuineOne() {
+        UUID seller = UUID.randomUUID();
+        JsonNode checkout = checkout(seller, Map.of("packageCode", "LISTING_5"));
+        String event = "evt_" + UUID.randomUUID();
+        String body = capturedBody(event, checkout.path("gatewayOrderId").asString());
+
+        var forged = rawWebhook(body, "0".repeat(64));
+        assertThat(forged.getBody().path("fulfilled").asBoolean()).isFalse();
+        var unsigned = rawWebhook(body, null);
+        assertThat(unsigned.getBody().path("fulfilled").asBoolean()).isFalse();
+
+        var genuine = rawWebhook(body, gateway.signForTesting(body));
+        assertThat(genuine.getBody().path("fulfilled").asBoolean()).as("genuine: %s", genuine.getBody()).isTrue();
+        assertThat(get("/api/v1/me/entitlements", seller).getBody().path("packageCode").asString())
+                .isEqualTo("LISTING_5");
+        // Every delivery is still on record for inspection, and the replay guard still holds.
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM payment_events WHERE event_id = ?", Long.class, event))
+                .isEqualTo(3);
+        assertThat(rawWebhook(body, gateway.signForTesting(body)).getBody().path("fulfilled").asBoolean()).isFalse();
+        assertThat(outboxCount(EventTypes.ORDER_PAID, seller)).isEqualTo(1);
+    }
+
     // -- expiry --------------------------------------------------------------
 
     @Test
@@ -398,15 +424,23 @@ class BillingFlowIT {
     }
 
     private ResponseEntity<JsonNode> webhook(String gatewayOrderId, String eventId) {
-        String body = """
+        String body = capturedBody(eventId, gatewayOrderId);
+        return rawWebhook(body, gateway.signForTesting(body));
+    }
+
+    private static String capturedBody(String eventId, String gatewayOrderId) {
+        return """
                 {"id":"%s","event":"payment.captured","payload":{"payment":{"entity":\
                 {"id":"pay_%s","order_id":"%s"}}}}"""
                 .formatted(eventId, UUID.randomUUID().toString().substring(0, 12), gatewayOrderId);
-        return http.post().uri("/api/v1/payments/webhook")
-                .contentType(MediaType.APPLICATION_JSON)
-                .header("X-Nivas-Signature", gateway.signForTesting(body))
-                .body(body)
-                .retrieve().toEntity(JsonNode.class);
+    }
+
+    private ResponseEntity<JsonNode> rawWebhook(String body, String signature) {
+        var request = http.post().uri("/api/v1/payments/webhook").contentType(MediaType.APPLICATION_JSON);
+        if (signature != null) {
+            request = request.header("X-Nivas-Signature", signature);
+        }
+        return request.body(body).retrieve().toEntity(JsonNode.class);
     }
 
     private ResponseEntity<JsonNode> post(String path, UUID user, Role role, Object body) {
