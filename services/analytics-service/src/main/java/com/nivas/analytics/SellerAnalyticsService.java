@@ -396,9 +396,14 @@ public class SellerAnalyticsService {
         return filled;
     }
 
-    /** Leads per hundred views. Null rather than zero when nobody has looked yet. */
+    /**
+     * Leads per hundred views. Null rather than zero when nobody has looked yet,
+     * and null when there are more leads than views: enquiries can arrive without
+     * a recorded view (a shared link, an app that skips the view beacon), and
+     * "250 per 100 views" would be a wrong number rather than a rate.
+     */
     static Double conversion(long views, long leads) {
-        if (views <= 0) {
+        if (views <= 0 || leads > views) {
             return null;
         }
         return BigDecimal.valueOf(leads * 100.0 / views)
