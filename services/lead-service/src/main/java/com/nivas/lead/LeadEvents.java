@@ -60,9 +60,9 @@ public class LeadEvents {
      * promotion token it arrived with, and {@code lead.contact_revealed} to the
      * seller. The seeker's number is not in either.
      */
-    public void revealed(Lead lead, String promotionToken) {
+    public void revealed(Lead lead) {
         outbox.record(Topics.LEAD, EventTypes.LEAD_CREATED, lead.getListing().getId().toString(), 0,
-                payload(lead, promotionToken));
+                payload(lead));
         outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, lead.getId().toString(), 0,
                 new NotificationRequested(
                         "lead:" + lead.getId() + ":revealed",
@@ -98,20 +98,11 @@ public class LeadEvents {
     }
 
     static LeadEvent payload(Lead lead) {
-        return payload(lead, null);
-    }
-
-    /**
-     * {@code phoneVerified}: a reveal always comes from a verified phone; for
-     * enquiries the flag arrives with F-28 (BE3-09, BE3-13).
-     */
-    static LeadEvent payload(Lead lead, String promotionToken) {
         ListingRef listing = lead.getListing();
-        boolean reveal = lead.isContactReveal();
         return new LeadEvent(lead.getId(), listing.getId(), listing.getOwnerId(), lead.getSeekerId(),
                 lead.getStatus().name(), listing.getTitle(), listing.getCity(), lead.getCreatedAt(),
-                lead.getFirstRespondedAt(), lead.getVersion(),
-                reveal ? LeadEvent.Source.CONTACT_REVEAL : LeadEvent.Source.ENQUIRY, reveal, promotionToken);
+                lead.getFirstRespondedAt(), lead.getVersion(), lead.getSource(), lead.isPhoneVerified(),
+                lead.getPromotionToken());
     }
 
     private static Map<String, String> params(Lead lead) {

@@ -22,8 +22,10 @@ import com.nivas.contact.ContactRevealErrors.OwnListing;
 import com.nivas.contact.ContactRevealErrors.PhoneVerificationRequired;
 import com.nivas.contact.ContactRevealErrors.SellerEnquiriesOnly;
 import com.nivas.contact.ContactRevealErrors.TemporarilyUnavailable;
+import com.nivas.contracts.events.LeadEvent;
 import com.nivas.lead.LeadEvents;
 import com.nivas.lead.LeadRepository;
+import com.nivas.lead.PromotionTokens;
 import com.nivas.lead.domain.Lead;
 import com.nivas.listing.ListingDirectory;
 import com.nivas.listing.ListingRef;
@@ -79,7 +81,8 @@ public class ContactRevealService {
     }
 
     /** Not {@code @Transactional}: the listing check may call listing-service. */
-    public ContactRevealResponse reveal(UUID listingId, UUID userId, String promotionToken) {
+    public ContactRevealResponse reveal(UUID listingId, UUID userId, String requestedToken) {
+        String promotionToken = PromotionTokens.check(requestedToken);
         UserContact seeker = users.find(userId)
                 .filter(UserContact::enabled)
                 .filter(UserContact::hasVerifiedPhone)
@@ -117,9 +120,10 @@ public class ContactRevealService {
                 .map(revealId -> {
                     ListingRef current = listings.findById(listingId).orElse(listing);
                     Lead lead = leads.saveAndFlush(new Lead(current, userId, leadName(seeker), seeker.email(),
-                            seeker.phone(), null, Lead.SOURCE_CONTACT_REVEAL, null, DEDUPE_PREFIX + userId));
+                            seeker.phone(), null, null, null, DEDUPE_PREFIX + userId)
+                            .attributed(LeadEvent.Source.CONTACT_REVEAL, true, promotionToken));
                     reveals.attachLead(revealId, lead.getId());
-                    events.revealed(lead, blankToNull(promotionToken));
+                    events.revealed(lead);
                     log.info("Contact reveal on listing {} created lead {}", listingId, lead.getId());
                     return now;
                 })
@@ -148,9 +152,5 @@ public class ContactRevealService {
     private static String leadName(UserContact seeker) {
         String name = seeker.fullName() == null ? "" : seeker.fullName().strip();
         return name.isEmpty() ? "Nivas user" : name;
-    }
-
-    private static String blankToNull(String value) {
-        return value == null || value.isBlank() ? null : value.strip();
     }
 }

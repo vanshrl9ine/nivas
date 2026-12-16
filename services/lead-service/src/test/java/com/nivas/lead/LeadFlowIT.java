@@ -264,7 +264,10 @@ class LeadFlowIT {
                         .header("Authorization", TestTokens.bearer(TestTokens.user(sellerId, Role.OWNER))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[0].id").value(leadId))
-                .andExpect(jsonPath("$.content[0].source").value("CONTACT_REVEAL"));
+                .andExpect(jsonPath("$.content[0].source").value("CONTACT_REVEAL"))
+                .andExpect(jsonPath("$.content[0].phoneVerified").value(true));
+        assertThat(jdbc.queryForObject("SELECT promotion_token FROM leads WHERE id = ?::uuid", String.class, leadId))
+                .isEqualTo("v1.promo-token-from-a-sponsored-card");
 
         // An enquiry cannot pass itself off as a reveal, and is not folded into one.
         mvc.perform(post("/api/v1/properties/{id}/leads", listingId).header("Authorization", bearer(buyerId))
@@ -273,7 +276,7 @@ class LeadFlowIT {
                                  "message":"Can I visit?","source":"contact_reveal"}"""))
                 .andExpect(status().isCreated());
         assertThat(jdbc.queryForList("SELECT source FROM leads WHERE listing_id = ? ORDER BY created_at",
-                String.class, listingId)).containsExactly("CONTACT_REVEAL", "WEB");
+                String.class, listingId)).containsExactly("CONTACT_REVEAL", "ENQUIRY");
 
         // RENTED: gone for reveals too.
         publish(snapshot(listingId, sellerId, 2, PropertyStatus.RENTED, "2BHK in HSR Layout"));
@@ -356,9 +359,51 @@ class LeadFlowIT {
         mvc.perform(post(REVEAL, first).header("Authorization", bearer(buyerId))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"promotionToken\":\"" + "x".repeat(513) + "\"}"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("invalid_parameter"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE seeker_id = ?", Long.class, buyerId))
                 .isZero();
+    }
+
+    /** BE3-09 (F-08): an enquiry's promotion token is stored and forwarded; the CRM shows each lead's kind. */
+    @Test
+    void anEnquiryCarriesItsPromotionTokenIntoTheLeadEvent() throws Exception {
+        UUID listingId = UUID.randomUUID();
+        UUID ownerId = UUID.randomUUID();
+        publish(snapshot(listingId, ownerId, 1, PropertyStatus.ACTIVE, "1BHK in Kothrud"));
+        await().atMost(Duration.ofSeconds(60)).until(() -> jdbc.queryForObject(
+                "SELECT count(*) FROM listing_ref WHERE id = ?", Long.class, listingId) == 1);
+        String token = "v1." + "a".repeat(200) + ".sig";
+
+        mvc.perform(post("/api/v1/properties/{id}/leads", listingId)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"name":"Meera","email":"meera@example.test","phone":"+919811100001",
+                                 "promotionToken":"%s"}""".formatted("x".repeat(600))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("invalid_parameter"))
+                .andExpect(jsonPath("$.errors[0].field").value("promotionToken"));
+
+        String leadId = mvc.perform(post("/api/v1/properties/{id}/leads", listingId)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"name":"Meera","email":"meera@example.test","phone":"+919811100001",
+                                 "message":"Pets allowed?","promotionToken":"%s"}""".formatted(token)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString()
+                .replaceAll(".*\"id\"\\s*:\\s*\"([^\"]+)\".*", "$1");
+
+        String event = jdbc.queryForObject("""
+                SELECT payload::text FROM outbox_events
+                 WHERE event_type = ? AND payload -> 'payload' ->> 'leadId' = ?""", String.class,
+                EventTypes.LEAD_CREATED, leadId);
+        assertThat(event).contains("\"promotionToken\": \"" + token + "\"", "\"source\": \"ENQUIRY\"",
+                "\"phoneVerified\": false");
+
+        mvc.perform(get("/api/v1/leads")
+                        .header("Authorization", TestTokens.bearer(TestTokens.user(ownerId, Role.OWNER))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].id").value(leadId))
+                .andExpect(jsonPath("$.content[0].source").value("ENQUIRY"))
+                .andExpect(jsonPath("$.content[0].phoneVerified").value(false));
     }
 
     private static final String REVEAL = "/api/v1/properties/{id}/contact-reveal";
