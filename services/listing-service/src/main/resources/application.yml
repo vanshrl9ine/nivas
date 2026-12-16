@@ -87,6 +87,14 @@ nivas:
     rera-required-states: ${NIVAS_RERA_REQUIRED_STATES:}
   analytics:
     view-flush-interval: 30000
+    # Server-side GA4 listing_published (BE1-20, F-36). Off by default; sends
+    # only for a listing created with a consented GA client id. The secret
+    # comes from the environment only and is never logged.
+    ga-mp:
+      enabled: ${NIVAS_GA_MP_ENABLED:false}
+      measurement-id: ${NIVAS_GA_MEASUREMENT_ID:}
+      api-secret: ${NIVAS_GA_API_SECRET:}
+      base-url: ${NIVAS_GA_MP_BASE_URL:https://www.google-analytics.com}
   moderation:
     # An open report nobody acknowledged for this long shows as overdue (T-21).
     report-ack-sla: ${NIVAS_REPORT_ACK_SLA:PT24H}

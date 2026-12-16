@@ -79,13 +79,15 @@ public class PropertyService {
     private final org.springframework.cache.CacheManager cacheManager;
     private final com.nivas.media.ListingMedia listingMedia;
     private final ProjectRera projectRera;
+    private final com.nivas.analytics.MeasurementProtocolSender gaListingPublished;
 
     public PropertyService(PropertyRepository propertyRepository, PropertyPriceChangeRepository priceChanges,
             LocalityRepository localityRepository, SellerProfileRepository sellers, ListingQuota quota,
             ListingSnapshots snapshots, ListingProperties settings, ListingExpiryNotices expiryNotices,
             Clock clock, PlaceDirectory places, com.nivas.media.MediaAttachments attachments,
             com.nivas.moderation.ListingFlags flags, org.springframework.cache.CacheManager cacheManager,
-            com.nivas.media.ListingMedia listingMedia, ProjectRera projectRera) {
+            com.nivas.media.ListingMedia listingMedia, ProjectRera projectRera,
+            com.nivas.analytics.MeasurementProtocolSender gaListingPublished) {
         this.propertyRepository = propertyRepository;
         this.priceChanges = priceChanges;
         this.localityRepository = localityRepository;
@@ -101,6 +103,7 @@ public class PropertyService {
         this.cacheManager = cacheManager;
         this.listingMedia = listingMedia;
         this.projectRera = projectRera;
+        this.gaListingPublished = gaListingPublished;
     }
 
     // -- reads ---------------------------------------------------------------
@@ -180,6 +183,9 @@ public class PropertyService {
         assignRef(property);
         Property saved = propertyRepository.saveAndFlush(property);
         attachments.attached(saved);
+        // BE1-20: listing_published goes to GA server-side once it is first published.
+        gaListingPublished.remember(saved.getId(),
+                request.analytics() == null ? null : request.analytics().gaClientId());
 
         log.info("Created listing {} for owner {}", saved.getId(), principal.getId());
         // A DRAFT is still published as a snapshot: analytics counts drafts, and

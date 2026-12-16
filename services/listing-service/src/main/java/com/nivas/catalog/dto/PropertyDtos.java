@@ -123,7 +123,18 @@ public final class PropertyDtos {
 
             Set<Amenity> amenities,
             // More than 20 is refused with too_many_images; this only bounds the request.
-            @Valid @Size(max = 100) List<ImagePayload> images) {
+            @Valid @Size(max = 100) List<ImagePayload> images,
+
+            /**
+             * BE1-20 (F-36): {@code {gaClientId}}, sent by the browser only with
+             * analytics consent. Read on create only; an id not of GA's shape is
+             * ignored.
+             */
+            ListingAnalytics analytics) {
+    }
+
+    /** {@code analytics} on a listing create: GA's client id, nothing else. */
+    public record ListingAnalytics(@Size(max = 64) String gaClientId) {
     }
 
     /**
