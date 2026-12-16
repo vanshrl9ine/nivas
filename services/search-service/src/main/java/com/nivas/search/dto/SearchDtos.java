@@ -15,6 +15,8 @@ import com.nivas.contracts.listing.PropertyType;
 import com.nivas.contracts.listing.TenantPreference;
 import com.nivas.common.PageResponse;
 
+import com.nivas.common.exception.BadRequestException;
+
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -142,6 +144,49 @@ public final class SearchDtos {
 
         public boolean hasBoundingBox() {
             return topLeftLat != null && topLeftLon != null && bottomRightLat != null && bottomRightLon != null;
+        }
+
+        /**
+         * Rejects geo input Elasticsearch would refuse, which used to surface
+         * as a 500 (API-12). The box may cross the antimeridian (top-left
+         * longitude east of bottom-right), but its top must not be below its
+         * bottom.
+         */
+        public void requireValidGeo() {
+            if (!hasBoundingBox()) {
+                return;
+            }
+            for (Double latitude : List.of(topLeftLat, bottomRightLat)) {
+                if (latitude < -90 || latitude > 90) {
+                    throw new BadRequestException("Bounding-box latitudes must be between -90 and 90");
+                }
+            }
+            for (Double longitude : List.of(topLeftLon, bottomRightLon)) {
+                if (longitude < -180 || longitude > 180) {
+                    throw new BadRequestException("Bounding-box longitudes must be between -180 and 180");
+                }
+            }
+            if (topLeftLat < bottomRightLat) {
+                throw new BadRequestException(
+                        "The bounding box is upside down: topLeftLat must not be below bottomRightLat");
+            }
+        }
+
+        /**
+         * A public request must send a geo constraint whole. Half of one used to
+         * be ignored silently, returning results from everywhere.
+         */
+        public void requireCompleteGeo() {
+            long point = java.util.stream.Stream.of(lat, lon, radiusKm).filter(java.util.Objects::nonNull).count();
+            if (point != 0 && point != 3) {
+                throw new BadRequestException("lat, lon and radiusKm must be sent together");
+            }
+            long box = java.util.stream.Stream.of(topLeftLat, topLeftLon, bottomRightLat, bottomRightLon)
+                    .filter(java.util.Objects::nonNull).count();
+            if (box != 0 && box != 4) {
+                throw new BadRequestException(
+                        "topLeftLat, topLeftLon, bottomRightLat and bottomRightLon must be sent together");
+            }
         }
 
         public SortOption effectiveSort() {

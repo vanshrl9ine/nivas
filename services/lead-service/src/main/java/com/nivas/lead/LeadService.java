@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.nivas.common.exception.BadRequestException;
 import com.nivas.common.PageResponse;
 import com.nivas.common.exception.NotFoundException;
 import com.nivas.config.LeadProperties;
@@ -22,6 +23,7 @@ import com.nivas.lead.domain.Lead;
 import com.nivas.lead.domain.LeadStatus;
 import com.nivas.lead.dto.LeadDtos.CreateLeadRequest;
 import com.nivas.lead.dto.LeadDtos.LeadResponse;
+import com.nivas.lead.dto.LeadDtos.SentEnquiryResponse;
 import com.nivas.listing.ListingDirectory;
 import com.nivas.listing.ListingRef;
 import com.nivas.listing.ListingRefRepository;
@@ -58,7 +60,7 @@ public class LeadService {
      * Records an enquiry, or returns the one it duplicates.
      *
      * <p>Two kinds of duplicate are caught. A retry of the same request (same
-     * idempotency key) is enforced by a partial unique index, not by a
+     * idempotency key, same person, same listing) is enforced by a partial unique index, not by a
      * check-then-insert: two concurrent retries would both pass a pre-check and
      * both insert. A repeat enquiry from the same person about the same listing
      * within the dedupe window is caught under an advisory lock; see {@link LeadDedupe}.
@@ -69,16 +71,23 @@ public class LeadService {
     public Lead create(UUID listingId, CreateLeadRequest request, AppUserPrincipal principal,
             String idempotencyKey) {
 
+        // The key is scoped to (listing, person): the same key from someone
+        // else, or about another listing, is a different request (API-6).
+        UUID seekerId = principal == null ? null : principal.getId();
+        String naturalKey = LeadDedupe.naturalKey(seekerId, request.phone());
         if (idempotencyKey != null) {
-            Optional<Lead> existing = leadRepository.findByIdempotencyKey(idempotencyKey);
+            Optional<Lead> existing = leadRepository.findByListingIdAndDedupeKeyAndIdempotencyKey(listingId,
+                    naturalKey, idempotencyKey);
             if (existing.isPresent()) {
                 return existing.get();
             }
         }
 
         ListingRef listing = listingDirectory.requireEnquirable(listingId);
-        UUID seekerId = principal == null ? null : principal.getId();
-        String naturalKey = LeadDedupe.naturalKey(seekerId, request.phone());
+        if (LeadAccess.isOwner(listing, principal)) {
+            // It would only inflate the seller's own lead numbers.
+            throw new BadRequestException("You cannot send an enquiry about your own listing");
+        }
 
         try {
             return transactions.execute(status -> insertUnlessDuplicate(listing, seekerId, naturalKey, request,
@@ -89,7 +98,8 @@ public class LeadService {
             // after the failed transaction has rolled back: inside it, Postgres
             // would refuse any further statement.
             if (idempotencyKey != null) {
-                return leadRepository.findByIdempotencyKey(idempotencyKey).orElseThrow(() -> ex);
+                return leadRepository.findByListingIdAndDedupeKeyAndIdempotencyKey(listingId, naturalKey,
+                        idempotencyKey).orElseThrow(() -> ex);
             }
             throw ex;
         }
@@ -137,6 +147,12 @@ public class LeadService {
     @Transactional(readOnly = true)
     public PageResponse<LeadResponse> listForOwner(UUID ownerId, Pageable pageable) {
         return PageResponse.from(leadRepository.findByOwnerId(ownerId, pageable), LeadResponse::from);
+    }
+
+    /** What the caller has asked about, for "You enquired on ..." on the listing page. */
+    @Transactional(readOnly = true)
+    public PageResponse<SentEnquiryResponse> listSentBy(UUID seekerId, Pageable pageable) {
+        return PageResponse.from(leadRepository.findBySeekerId(seekerId, pageable), SentEnquiryResponse::from);
     }
 
     @Transactional

@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -34,4 +35,21 @@ public interface SubscriptionRepository extends JpaRepository<Subscription, UUID
             ORDER BY s.expiresAt
             """)
     List<UUID> findLapsedIds(@Param("now") Instant now, Pageable pageable);
+
+    /**
+     * Starts a plan unless the user already has an active one.
+     *
+     * <p>{@code ON CONFLICT DO NOTHING} against {@code uq_subscriptions_one_active}:
+     * the first read of a new user's entitlements creates their free plan, and
+     * a dashboard loading several widgets at once used to race into 409s
+     * (API-7). The loser now simply reads the winner's row.
+     */
+    @Modifying
+    @Query(value = """
+            INSERT INTO subscriptions (user_id, package_id, status, started_at, expires_at)
+            VALUES (:user, :package, 'ACTIVE', :startedAt, :expiresAt)
+            ON CONFLICT DO NOTHING
+            """, nativeQuery = true)
+    int insertActiveIfAbsent(@Param("user") UUID userId, @Param("package") UUID packageId,
+            @Param("startedAt") Instant startedAt, @Param("expiresAt") Instant expiresAt);
 }

@@ -44,6 +44,8 @@ class ShortlistServiceTest {
     private final UUID b = UUID.randomUUID();
     private final UUID gone = UUID.randomUUID();
     private final UUID unknown = UUID.randomUUID();
+    private final UUID draft = UUID.randomUUID();
+    private final UUID inReview = UUID.randomUUID();
 
     @BeforeEach
     void setUp() {
@@ -53,7 +55,9 @@ class ShortlistServiceTest {
         when(refs.findByIdIn(any())).thenReturn(List.of(
                 ref(listing(a)),
                 ref(with(listing(b), "price", 45000, "bedrooms", 3)),
-                ref(with(listing(gone), "status", "RENTED"))));
+                ref(with(listing(gone), "status", "RENTED")),
+                ref(with(listing(draft), "status", "DRAFT", "publishedAt", null)),
+                ref(with(listing(inReview), "status", "PENDING_REVIEW", "publishedAt", null))));
     }
 
     private static ListingRef ref(Map<String, Object> fields) {
@@ -152,6 +156,48 @@ class ShortlistServiceTest {
 
         verify(refs).save(any(ListingRef.class));
         verify(shortlists).save(any(Shortlist.class));
+    }
+
+    @Test
+    @DisplayName("API-5: a listing that was never published is not shown in a comparison")
+    void compareHidesUnpublished() {
+        ComparisonResponse response = service.compare(List.of(a, draft, inReview, b));
+
+        assertThat(response.listings()).extracting(c -> c.id()).containsExactly(a.toString(), b.toString());
+        assertThatThrownBy(() -> service.compare(List.of(a, draft))).isInstanceOf(NotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("API-5: a never-published listing cannot be saved, and renders as unavailable if it was")
+    void unpublishedCannotBeSaved() {
+        when(refs.existsById(draft)).thenReturn(true);
+        when(refs.findById(draft)).thenReturn(Optional.of(ref(with(listing(draft), "status", "DRAFT",
+                "publishedAt", null))));
+
+        assertThatThrownBy(() -> service.save(UUID.randomUUID(), draft, null))
+                .isInstanceOf(NotFoundException.class);
+        verify(shortlists, never()).save(any());
+
+        UUID user = UUID.randomUUID();
+        when(shortlists.findByUserIdOrderByCreatedAtDesc(user)).thenReturn(List.of(new Shortlist(user, draft, null)));
+        var saved = service.saved(user).getFirst().listing();
+        assertThat(saved.status()).isNull();
+        assertThat(saved.title()).isNull();
+        assertThat(saved.price()).isNull();
+    }
+
+    @Test
+    @DisplayName("API-5: listing-service answering with a draft is a 404, not a save")
+    void unpublishedReadThroughIsNotFound() {
+        UUID fresh = UUID.randomUUID();
+        when(refs.existsById(fresh)).thenReturn(false);
+        when(refs.findById(fresh)).thenReturn(Optional.empty());
+        when(listingClient.snapshot(fresh)).thenReturn(new ListingClient.Lookup(
+                Optional.of(snapshot(with(listing(fresh), "status", "DRAFT", "publishedAt", null))), true));
+
+        assertThatThrownBy(() -> service.save(UUID.randomUUID(), fresh, null))
+                .isInstanceOf(NotFoundException.class);
+        verify(shortlists, never()).save(any());
     }
 
     private static ComparisonRow row(ComparisonResponse response, String label) {

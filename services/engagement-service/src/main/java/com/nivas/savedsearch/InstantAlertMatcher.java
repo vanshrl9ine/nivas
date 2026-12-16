@@ -86,10 +86,13 @@ public final class InstantAlertMatcher {
         }
 
         // Asymmetric on purpose (see TenantPreference#matchable): a bachelor sees
-        // listings for bachelors and for anyone.
-        if (c.tenantPreference() != null
-                && !names(c.tenantPreference().matchable()).contains(l.getTenantPreference())) {
-            return false;
+        // listings for bachelors and for anyone. A rental that states no
+        // preference is open to anyone, as search treats it.
+        if (c.tenantPreference() != null) {
+            boolean unstatedRental = l.getTenantPreference() == null && "RENT".equals(l.getListingType());
+            if (!unstatedRental && !names(c.tenantPreference().matchable()).contains(l.getTenantPreference())) {
+                return false;
+            }
         }
 
         if (!inRange(l.getPrice(), c.minPrice(), c.maxPrice())) {

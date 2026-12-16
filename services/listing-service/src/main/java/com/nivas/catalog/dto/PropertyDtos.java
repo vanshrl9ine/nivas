@@ -23,10 +23,12 @@ import com.nivas.contracts.listing.TenantPreference;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 public final class PropertyDtos {
@@ -35,7 +37,12 @@ public final class PropertyDtos {
     }
 
     public record ImagePayload(
-            @NotBlank @Size(max = 2000) String url,
+            /**
+             * http(s) only: the URL is rendered as an image source and a link, so
+             * {@code javascript:} or {@code data:} would be stored script.
+             */
+            @NotBlank @Size(max = 2000)
+            @Pattern(regexp = "(?i)https?://\\S+", message = "must be an http or https link") String url,
             @Size(max = 180) String caption,
             @Min(1) Integer width,
             @Min(1) Integer height) {
@@ -48,9 +55,11 @@ public final class PropertyDtos {
             @NotNull ListingType listingType,
             @NotNull PropertyType propertyType,
 
-            @NotNull @DecimalMin(value = "1.0") BigDecimal price,
-            @DecimalMin("0.0") BigDecimal maintenanceMonthly,
-            @DecimalMin("0.0") BigDecimal securityDeposit,
+            // Digits match the columns (numeric(14,2) and (12,2)): a larger value
+            // used to reach Postgres and come back as a 409 "conflict".
+            @NotNull @DecimalMin(value = "1.0") @Digits(integer = 12, fraction = 2) BigDecimal price,
+            @DecimalMin("0.0") @Digits(integer = 10, fraction = 2) BigDecimal maintenanceMonthly,
+            @DecimalMin("0.0") @Digits(integer = 12, fraction = 2) BigDecimal securityDeposit,
             boolean priceNegotiable,
             LocalDate availableFrom,
 
@@ -60,15 +69,16 @@ public final class PropertyDtos {
             Furnishing furnishing,
             @Min(1) Integer carpetAreaSqft,
             @Min(1) Integer builtUpAreaSqft,
-            Short floorNumber,
-            Short totalFloors,
+            /** Negative for basements; 0 is the ground floor. */
+            @Min(-3) @Max(200) Short floorNumber,
+            @Min(1) @Max(200) Short totalFloors,
             @Min(0) @Max(200) Short ageYears,
 
             UUID localityId,
             @Size(max = 255) String addressLine,
             @NotBlank @Size(max = 80) String city,
             @NotBlank @Size(max = 80) String state,
-            @Size(max = 12) String pincode,
+            @Pattern(regexp = "[0-9]{6}", message = "must be a 6-digit PIN code") String pincode,
             @Min(-90) @Max(90) Double latitude,
             @Min(-180) @Max(180) Double longitude,
 

@@ -19,6 +19,7 @@ import com.nivas.common.exception.BadRequestException;
 import com.nivas.common.exception.NotFoundException;
 import com.nivas.listingref.ListingCard;
 import com.nivas.listingref.ListingClient;
+import com.nivas.listingref.ListingRef;
 import com.nivas.listingref.ListingReplica;
 import com.nivas.shortlist.domain.Shortlist;
 import com.nivas.shortlist.dto.ShortlistDtos.ComparisonResponse;
@@ -65,12 +66,20 @@ public class ShortlistService {
      * unavailable.
      */
     public void save(UUID userId, UUID propertyId, String note) {
-        if (!replica.knows(propertyId)) {
+        if (replica.knows(propertyId)) {
+            if (replica.isUnpublished(propertyId)) {
+                // Same answer as listing-service gives for a draft: it does not exist yet.
+                throw NotFoundException.of("Listing", propertyId);
+            }
+        } else {
             ListingClient.Lookup lookup = listingClient.snapshot(propertyId);
             if (lookup.answered() && lookup.snapshot().isEmpty()) {
                 throw NotFoundException.of("Listing", propertyId);
             }
             lookup.snapshot().ifPresent(snapshot -> tx.executeWithoutResult(status -> replica.apply(snapshot)));
+            if (lookup.snapshot().filter(snapshot -> ListingRef.isUnpublished(snapshot.status())).isPresent()) {
+                throw NotFoundException.of("Listing", propertyId);
+            }
         }
         tx.executeWithoutResult(status -> upsert(userId, propertyId, note));
     }
@@ -146,7 +155,7 @@ public class ShortlistService {
 
         // A listing that has gone off the market is still compared, flagged as
         // unavailable — the buyer may be comparing against the one that got away.
-        // Ids this service has never heard of are dropped.
+        // Ids this service has never heard of, and drafts, are dropped.
         List<ListingCard> listings = replica.cards(unique).stream()
                 .filter(card -> card.status() != null)
                 .toList();

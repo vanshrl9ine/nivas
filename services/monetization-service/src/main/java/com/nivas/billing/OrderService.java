@@ -133,6 +133,8 @@ public class OrderService {
                     "The free plan does not need paying for. It is granted automatically.");
         }
 
+        billingService.requireFitsCurrentListings(userId, salesPackage);
+
         UUID propertyId = null;
         String scope = null;
 
@@ -205,9 +207,13 @@ public class OrderService {
     }
 
     /**
-     * Scoped surfaces need a key. It defaults to the listing's own city, or for
-     * locality inventory to the listing's own locality — selling a locality slot
-     * keyed by a city name would book a partition nobody ever reads.
+     * Scoped surfaces need a key, and it is always the listing's own city, or
+     * for locality inventory the listing's own locality — selling a locality
+     * slot keyed by a city name would book a partition nobody ever reads.
+     *
+     * <p>A client may still send {@code city}, but only to restate that scope:
+     * taken unchecked, a seller could promote a listing on another city's home
+     * page, or pay for inventory in a city that does not exist (API-8).
      */
     private String requireScopeFor(SalesPackage salesPackage, String requested, ListingRef listing) {
         boolean needsScope = salesPackage.getSlotsPerSurface().keySet().stream()
@@ -215,16 +221,20 @@ public class OrderService {
         if (!needsScope) {
             return null;
         }
-        if (requested != null && !requested.isBlank()) {
-            return requested.trim();
-        }
         boolean locality = salesPackage.getSlotsPerSurface().keySet().stream()
                 .anyMatch(surface -> surface.getScopeType() == Surface.ScopeType.LOCALITY);
-        String fallback = locality ? listing.getLocalitySlug() : listing.getCity();
-        if (fallback == null || fallback.isBlank()) {
-            throw new BadRequestException(locality ? "This package needs a locality" : "This package needs a city");
+        String own = locality ? listing.getLocalitySlug() : listing.getCity();
+        if (own == null || own.isBlank()) {
+            throw new BadRequestException(locality
+                    ? "This package promotes a listing in its locality, and this listing has none"
+                    : "This package needs a city");
         }
-        return fallback;
+        if (requested != null && !requested.isBlank() && !requested.trim().equalsIgnoreCase(own.trim())) {
+            throw new BadRequestException(locality
+                    ? "This package promotes a listing in its own locality (" + own + "), not " + requested.trim()
+                    : "This package promotes a listing in its own city (" + own + "), not " + requested.trim());
+        }
+        return own;
     }
 
     private void assertInventoryAvailable(SalesPackage salesPackage, String city) {
@@ -250,7 +260,7 @@ public class OrderService {
      * <p>Order of operations is deliberate: verify, record, then act. The event
      * is written down even when its signature fails, because a forged or
      * misconfigured webhook is exactly the thing worth being able to inspect
-     * afterwards.
+     * afterwards; but only a verified delivery claims the event id.
      *
      * @return true when this call fulfilled something; false for a replay,
      *         an unrecognised event, or a rejected signature
@@ -267,10 +277,19 @@ public class OrderService {
         }
         PaymentGateway.WebhookEvent event = parsed.get();
 
+        // Rejected first, and without reserving the event id: an unverified
+        // delivery must not make the genuine one look like a replay.
+        if (!signatureValid) {
+            rejectedCounter.increment();
+            eventRecorder.recordRejected(gateway.name(), event.eventId(), event.eventType(), rawBody);
+            log.warn("Rejected a webhook with an invalid signature (event {})", event.eventId());
+            return false;
+        }
+
         // Recorded in its own transaction — see PaymentEventRecorder for why the
         // duplicate cannot be caught inline.
         Optional<PaymentEvent> recorded = eventRecorder.recordIfNew(
-                gateway.name(), event.eventId(), event.eventType(), rawBody, signatureValid);
+                gateway.name(), event.eventId(), event.eventType(), rawBody);
 
         if (recorded.isEmpty()) {
             replayedCounter.increment();
@@ -278,14 +297,6 @@ public class OrderService {
             return false;
         }
         PaymentEvent record = recorded.get();
-
-        if (!signatureValid) {
-            rejectedCounter.increment();
-            record.markFailed("Signature verification failed");
-            eventRecorder.save(record);
-            log.warn("Rejected a webhook with an invalid signature (event {})", event.eventId());
-            return false;
-        }
 
         PaymentOrder order = orderRepository
                 .findByGatewayAndGatewayOrderId(gateway.name(), event.gatewayOrderId())
@@ -311,8 +322,22 @@ public class OrderService {
             return false;
         }
 
+        // A capture for an order that has already been refunded (or is being)
+        // cannot be honoured by fulfilling it. Answering 4xx would only make
+        // the provider retry an event that will never apply, so it is written
+        // down where an operator will see it, and acknowledged.
+        if (order.getStatus() != OrderStatus.PAID && !order.getStatus().canTransitionTo(OrderStatus.PAID)) {
+            record.markFailed("Capture for a " + order.getStatus() + " order needs manual review");
+            eventRecorder.save(record);
+            log.error("Webhook {} captured payment {} for order {}, which is {}; needs manual review",
+                    event.eventId(), event.gatewayPaymentId(), order.getId(), order.getStatus());
+            return false;
+        }
+
         // markPaid returns false when the order was already paid — a different
         // event id for the same payment, which the event-level check cannot see.
+        // A FAILED order (a declined attempt, then a successful retry) is paid
+        // and fulfilled like any other.
         if (!order.markPaid(event.gatewayPaymentId(), clock.instant())) {
             replayedCounter.increment();
             record.markProcessed(order.getId());

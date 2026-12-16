@@ -76,6 +76,7 @@ class GatewayRoutingTest {
             "GET,  /api/v1/localities/cities, listing",
             "POST, /api/v1/properties/11111111-1111-1111-1111-111111111111/leads, lead",
             "GET,  /api/v1/leads/follow-ups, lead",
+            "GET,  /api/v1/me/enquiries, lead",
             "GET,  /api/v1/properties/11111111-1111-1111-1111-111111111111/similar, search",
             "GET,  /api/v1/search, search",
             "GET,  /api/v1/search/suggest, search",
@@ -93,6 +94,7 @@ class GatewayRoutingTest {
             "POST, /api/v1/checkout, monetization",
             "POST, /api/v1/payments/webhook, monetization",
             "GET,  /api/v1/orders/22222222-2222-2222-2222-222222222222/invoice, monetization",
+            "POST, /api/v1/admin/subscriptions/22222222-2222-2222-2222-222222222222/cancel, monetization",
             "GET,  /api/v1/analytics/listings/11111111-1111-1111-1111-111111111111, analytics",
             "GET,  /api/v1/notifications/unread-count, notification",
     })
@@ -106,6 +108,31 @@ class GatewayRoutingTest {
     @CsvSource({ "/internal/listings/snapshots", "/oauth2/token", "/actuator/env" })
     void internalPathsAreNotReachable(String path) throws Exception {
         assertThat(send("GET", path, Map.of()).statusCode()).isEqualTo(404);
+    }
+
+    /** API-13: a path no route matches is answered in the same problem+json shape as everything else. */
+    @Test
+    void unmatchedPathsAreProblemJson() throws Exception {
+        HttpResponse<String> response = send("GET", "/api/v1/no-such-thing", Map.of());
+        assertThat(response.statusCode()).isEqualTo(404);
+        assertThat(response.headers().firstValue("Content-Type")).hasValueSatisfying(
+                type -> assertThat(type).startsWith("application/problem+json"));
+        assertThat(response.body()).contains("\"code\":\"not_found\"");
+    }
+
+    /** PM-20: the browser's own viewer id reaches the services, and a cross-origin page may send it. */
+    @Test
+    void viewerIdIsAllowedAndPassedThrough() throws Exception {
+        String viewer = "2f1c6a5e-8f43-4d55-9d3e-0b8d6a3e1f11";
+        HttpResponse<String> response = send("GET", "/api/v1/properties/11111111-1111-1111-1111-111111111111",
+                Map.of("X-Viewer-Id", viewer));
+        assertThat(response.body().split("\\|", -1)[4]).isEqualTo(viewer);
+
+        HttpResponse<String> preflight = send("OPTIONS", "/api/v1/properties/11111111-1111-1111-1111-111111111111",
+                Map.of("Origin", "http://localhost:3000", "Access-Control-Request-Method", "GET",
+                        "Access-Control-Request-Headers", "x-viewer-id"));
+        assertThat(preflight.headers().firstValue("Access-Control-Allow-Headers"))
+                .hasValueSatisfying(allowed -> assertThat(allowed.toLowerCase()).contains("x-viewer-id"));
     }
 
     @Test
@@ -151,14 +178,15 @@ class GatewayRoutingTest {
         return client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    /** Answers {@code name|x-forwarded-for|x-request-id|origin}. */
+    /** Answers {@code name|x-forwarded-for|x-request-id|origin|x-viewer-id}. */
     private static HttpServer stub(String name) {
         try {
             HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
             server.createContext("/", exchange -> {
                 var h = exchange.getRequestHeaders();
                 String body = String.join("|", name, value(h.getFirst("X-Forwarded-For")),
-                        value(h.getFirst("X-Request-Id")), value(h.getFirst("Origin")));
+                        value(h.getFirst("X-Request-Id")), value(h.getFirst("Origin")),
+                        value(h.getFirst("X-Viewer-Id")));
                 byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(200, bytes.length);
                 exchange.getResponseBody().write(bytes);

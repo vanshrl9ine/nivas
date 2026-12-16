@@ -13,7 +13,9 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.util.UUID;
+import com.nivas.common.exception.ApiException;
 import com.nivas.common.exception.BadRequestException;
+import com.nivas.common.exception.ValidationException;
 
 class PropertyTest {
 
@@ -49,7 +51,7 @@ class PropertyTest {
         property.transitionTo(PropertyStatus.PENDING_REVIEW);
 
         assertThatThrownBy(() -> property.publish(PERIOD))
-                .isInstanceOf(BadRequestException.class)
+                .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("coordinates");
     }
 
@@ -62,8 +64,32 @@ class PropertyTest {
         property.transitionTo(PropertyStatus.PENDING_REVIEW);
 
         assertThatThrownBy(() -> property.publish(PERIOD))
-                .isInstanceOf(BadRequestException.class)
+                .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("photo");
+    }
+
+    @Test
+    @DisplayName("PM-7: an incomplete draft cannot be submitted for review, and every missing item is named")
+    void submitRequiresCompletenessAndListsEverything() {
+        Property property = draft();
+
+        assertThatThrownBy(property::submitForReview)
+                .isInstanceOf(ValidationException.class)
+                .hasMessage("This listing is not ready to publish yet. It needs coordinates, at least one photo, "
+                        + "a bedroom count.")
+                .satisfies(ex -> assertThat(((ValidationException) ex).getErrors())
+                        .extracting(ApiException.FieldError::field)
+                        .containsExactly("latitude", "longitude", "images", "bedrooms"));
+        assertThat(property.getStatus()).isEqualTo(PropertyStatus.DRAFT);
+
+        Property complete = publishable();
+        assertThat(complete.getStatus()).isEqualTo(PropertyStatus.PENDING_REVIEW);
+        Property again = draft();
+        again.updateLocation(null, null, "Bengaluru", "Karnataka", null, 12.9, 77.6);
+        again.updateLayout((short) 2, null, null, null, null, null, null, null, null);
+        again.addImage(new PropertyImage("https://cdn.test/1.jpg", null, (short) 0, 100, 100));
+        again.submitForReview();
+        assertThat(again.getStatus()).isEqualTo(PropertyStatus.PENDING_REVIEW);
     }
 
     @Test
@@ -179,6 +205,38 @@ class PropertyTest {
 
         assertThat(property.getExpiresAt()).isAfter(property.getPublishedAt().plus(Duration.ofDays(59)));
         assertThat(property.getRefreshedAt()).isNotNull();
+    }
+
+    /** API-15: taking a live listing back to draft and publishing again is not a free refresh. */
+    @Test
+    @DisplayName("re-publishing within the listing period keeps its expiry and freshness")
+    void republishingIsNotARefresh() throws Exception {
+        Property property = publishable();
+        property.publish(PERIOD);
+        var expires = property.getExpiresAt();
+        var refreshed = property.getRefreshedAt();
+        Thread.sleep(5);
+
+        property.close(PropertyStatus.DRAFT, null);
+        property.submitForReview();
+        property.publish(PERIOD);
+
+        assertThat(property.getStatus()).isEqualTo(PropertyStatus.ACTIVE);
+        assertThat(property.getExpiresAt()).isEqualTo(expires);
+        assertThat(property.getRefreshedAt()).isEqualTo(refreshed);
+    }
+
+    @Test
+    @DisplayName("re-publishing after the period ran out starts a new one")
+    void republishingAfterExpiryStartsANewPeriod() throws Exception {
+        Property property = publishable();
+        property.publish(Duration.ofMillis(1));
+        var expires = property.getExpiresAt();
+        Thread.sleep(5);
+        property.expire();
+
+        property.publish(PERIOD);
+        assertThat(property.getExpiresAt()).isAfter(expires.plus(Duration.ofDays(59)));
     }
 
     @Test

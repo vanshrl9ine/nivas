@@ -46,12 +46,17 @@ time enough requests.
 
 ### Every event is recorded, including the rejected ones
 
-`payment_events` has a unique constraint on `(gateway, event_id)`. A replay
-inserts nothing and fulfils nothing. Providers retry until they get a 2xx, so
-replays are normal traffic, not an attack.
+`payment_events` has a unique index on `(gateway, event_id)` over deliveries
+whose signature verified. A replay inserts nothing and fulfils nothing.
+Providers retry until they get a 2xx, so replays are normal traffic, not an
+attack.
 
 Events are written even when the signature fails, because a forged or
 misconfigured webhook is exactly the thing worth being able to inspect afterwards.
+A rejected delivery does **not** reserve the event id. It used to: anyone who
+posted an event id first (the endpoint is public), or a provider retry during a
+secret rotation, made the genuine delivery look like a replay, and the order was
+never fulfilled.
 
 The recording runs in `REQUIRES_NEW`. Catching the duplicate-key violation inline
 marks the surrounding transaction rollback-only, so the replay — which should be a
@@ -61,6 +66,15 @@ quiet no-op — returned a 500 instead. That was observed, not theorised.
 
 `Order.markPaid` returns false if the order was already paid. The event-level
 check cannot see a *different* event id describing the same payment; this can.
+
+### A declined attempt is not the end of the order
+
+`FAILED` can still become `PAID`. A buyer whose card is declined often retries
+on the same provider order, so `payment.captured` can follow `payment.failed`.
+That capture is fulfilled like any other; refusing it kept the money with no
+order to show for it. A capture for an order that is already refunded is
+acknowledged and recorded with a processing error for manual review, never
+answered with a 4xx the provider would retry forever.
 
 ### Paid for, but sold out: refund, never strand
 

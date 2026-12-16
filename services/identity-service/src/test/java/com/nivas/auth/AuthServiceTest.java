@@ -259,13 +259,17 @@ class AuthServiceTest {
 
     @ParameterizedTest
     @CsvSource({ "9876543210, +919876543210", "98765 43210, +919876543210", "+91 98765-43210, +919876543210",
-            "919876543210, +919876543210", "+44 20 7946 0958, +442079460958" })
+            "919876543210, +919876543210", "+44 20 7946 0958, +442079460958",
+            // API-14: trunk and international prefixes are the same handset.
+            "09876543210, +919876543210", "0091 98765 43210, +919876543210", "00919876543210, +919876543210",
+            "000919876543210, +919876543210", "+0919876543210, +919876543210",
+            "0044 20 7946 0958, +442079460958" })
     void phoneNumbersHaveOneSpelling(String typed, String normalised) {
         assertThat(AuthService.normalisePhone(typed)).isEqualTo(normalised);
     }
 
     @ParameterizedTest
-    @CsvSource({ "12345", "987654321", "1234567890123456" })
+    @CsvSource({ "12345", "987654321", "1234567890123456", "00000000000", "00987654321" })
     void implausibleNumbersAreRejected(String typed) {
         assertThatThrownBy(() -> AuthService.normalisePhone(typed)).isInstanceOf(BadRequestException.class);
     }

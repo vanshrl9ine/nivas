@@ -1,5 +1,7 @@
 package com.nivas.common.exception;
 
+import java.util.List;
+
 import org.springframework.http.HttpStatus;
 
 /**
@@ -14,11 +16,21 @@ public abstract class ApiException extends RuntimeException {
 
     private final HttpStatus status;
     private final String code;
+    private final List<FieldError> errors;
 
     protected ApiException(HttpStatus status, String code, String message) {
+        this(status, code, message, List.of());
+    }
+
+    /**
+     * @param errors per-field problems, rendered as the same {@code errors}
+     *               array a request-body validation failure carries
+     */
+    protected ApiException(HttpStatus status, String code, String message, List<FieldError> errors) {
         super(message);
         this.status = status;
         this.code = code;
+        this.errors = List.copyOf(errors);
     }
 
     public HttpStatus getStatus() {
@@ -27,5 +39,13 @@ public abstract class ApiException extends RuntimeException {
 
     public String getCode() {
         return code;
+    }
+
+    public List<FieldError> getErrors() {
+        return errors;
+    }
+
+    /** One problem with one field, in the shape clients already parse. */
+    public record FieldError(String field, String message) {
     }
 }

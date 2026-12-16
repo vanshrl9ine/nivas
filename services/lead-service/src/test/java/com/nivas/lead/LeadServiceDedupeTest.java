@@ -101,11 +101,43 @@ class LeadServiceDedupeTest {
 
     @Test
     void idempotencyKeyReplayShortCircuitsBeforeListingCheck() {
-        Lead existing = lead("p:1");
-        when(leads.findByIdempotencyKey("key-1")).thenReturn(Optional.of(existing));
+        Lead existing = lead("p:9876543210");
+        when(leads.findByListingIdAndDedupeKeyAndIdempotencyKey(listingId, "p:9876543210", "key-1"))
+                .thenReturn(Optional.of(existing));
 
         assertThat(service.create(listingId, request("9876543210"), null, "key-1")).isSameAs(existing);
         verifyNoInteractions(directory, events);
+    }
+
+    /** API-6: the same key from someone else, or for another listing, is a different request. */
+    @Test
+    void idempotencyKeyIsScopedToTheCallerAndListing() {
+        Lead someoneElses = lead("u:" + UUID.randomUUID());
+        when(leads.findByListingIdAndDedupeKeyAndIdempotencyKey(any(), anyString(), eq("key-1")))
+                .thenAnswer(inv -> inv.getArgument(1).equals(someoneElses.getDedupeKey())
+                        ? Optional.of(someoneElses) : Optional.empty());
+        when(leads.findFirstByListingIdAndDedupeKeyAndCreatedAtAfterOrderByCreatedAtDesc(any(), anyString(), any()))
+                .thenReturn(Optional.empty());
+
+        Lead result = service.create(listingId, request("9876543210"), null, "key-1");
+
+        assertThat(result).isNotSameAs(someoneElses);
+        assertThat(result.getDedupeKey()).isEqualTo("p:9876543210");
+        verify(events).created(result);
+    }
+
+    /** API-21: a seller asking about their own listing only inflates their own numbers. */
+    @Test
+    void ownersCannotEnquireAboutTheirOwnListing() {
+        UUID owner = UUID.randomUUID();
+        when(listing.isOwnedBy(owner)).thenReturn(true);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.create(listingId, request("9000000000"),
+                        AppUserPrincipal.fromClaims(owner, "o@example.test", Role.OWNER), null))
+                .isInstanceOf(com.nivas.common.exception.BadRequestException.class)
+                .hasMessageContaining("your own listing");
+        verify(leads, never()).saveAndFlush(any());
+        verifyNoInteractions(events);
     }
 
     private Lead lead(String dedupeKey) {

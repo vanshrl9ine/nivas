@@ -362,6 +362,124 @@ class BillingFlowIT {
                 Map.of("packageCode", "LISTING_5", "couponCode", code)).getStatusCode().value()).isEqualTo(201);
     }
 
+    // -- sweep findings ------------------------------------------------------
+
+    /** API-3: a forged or unsigned delivery must not use up the event id. */
+    @Test
+    void anUnverifiedDeliveryDoesNotBlockTheGenuineOne() {
+        UUID seller = UUID.randomUUID();
+        JsonNode checkout = checkout(seller, Map.of("packageCode", "LISTING_5"));
+        String event = "evt_" + UUID.randomUUID();
+        String body = capturedBody(event, checkout.path("gatewayOrderId").asString());
+
+        var forged = rawWebhook(body, "0".repeat(64));
+        assertThat(forged.getBody().path("fulfilled").asBoolean()).isFalse();
+        var unsigned = rawWebhook(body, null);
+        assertThat(unsigned.getBody().path("fulfilled").asBoolean()).isFalse();
+
+        var genuine = rawWebhook(body, gateway.signForTesting(body));
+        assertThat(genuine.getBody().path("fulfilled").asBoolean()).as("genuine: %s", genuine.getBody()).isTrue();
+        assertThat(get("/api/v1/me/entitlements", seller).getBody().path("packageCode").asString())
+                .isEqualTo("LISTING_5");
+        // Every delivery is still on record for inspection, and the replay guard still holds.
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM payment_events WHERE event_id = ?", Long.class, event))
+                .isEqualTo(3);
+        assertThat(rawWebhook(body, gateway.signForTesting(body)).getBody().path("fulfilled").asBoolean()).isFalse();
+        assertThat(outboxCount(EventTypes.ORDER_PAID, seller)).isEqualTo(1);
+    }
+
+    /** API-4: a capture that follows a declined attempt on the same order is fulfilled. */
+    @Test
+    void aCaptureAfterAFailedAttemptIsFulfilled() {
+        UUID seller = UUID.randomUUID();
+        JsonNode checkout = checkout(seller, Map.of("packageCode", "LISTING_5"));
+        String gatewayOrderId = checkout.path("gatewayOrderId").asString();
+        String failed = """
+                {"id":"evt_fail_%s","event":"payment.failed","payload":{"payment":{"entity":\
+                {"id":"pay_x","order_id":"%s","error_description":"card declined"}}}}"""
+                .formatted(UUID.randomUUID(), gatewayOrderId);
+        assertThat(rawWebhook(failed, gateway.signForTesting(failed)).getStatusCode().value()).isEqualTo(200);
+        assertThat(get("/api/v1/orders/" + checkout.path("orderId").asString(), seller).getBody()
+                .path("status").asString()).isEqualTo("FAILED");
+
+        JsonNode paid = pay(gatewayOrderId, "evt_" + UUID.randomUUID());
+        assertThat(paid.path("fulfilled").asBoolean()).isTrue();
+        assertThat(get("/api/v1/orders/" + checkout.path("orderId").asString(), seller).getBody()
+                .path("status").asString()).isEqualTo("PAID");
+        assertThat(get("/api/v1/me/entitlements", seller).getBody().path("packageCode").asString())
+                .isEqualTo("LISTING_5");
+    }
+
+    /** API-7: a dashboard loading several widgets at once on first sign-in. */
+    @Test
+    void firstEntitlementReadsDoNotRace() throws Exception {
+        // A few rounds: one round of a race can pass by luck.
+        for (int round = 0; round < 5; round++) {
+            UUID seller = UUID.randomUUID();
+            List<Callable<ResponseEntity<JsonNode>>> reads = new ArrayList<>();
+            for (int i = 0; i < 8; i++) {
+                reads.add(() -> get("/api/v1/me/entitlements", seller));
+            }
+            assertThat(runTogether(reads)).allSatisfy(r -> assertThat(r.getStatusCode().value())
+                    .as("%s", r.getBody()).isEqualTo(200));
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM subscriptions WHERE user_id = ?", Long.class,
+                    seller)).isEqualTo(1);
+        }
+    }
+
+    /** API-8: a city slot promotes a listing on its own city's page, nowhere else. */
+    @Test
+    void aCityPlacementMustBeForTheListingsOwnCity() {
+        UUID seller = UUID.randomUUID();
+        UUID listing = UUID.randomUUID();
+        String city = "Scopepur-" + UUID.randomUUID().toString().substring(0, 8);
+        publishListing(listing, seller, 1, PropertyStatus.ACTIVE, city);
+        await().atMost(Duration.ofSeconds(30)).until(() -> listingStatus(listing) != null);
+
+        var elsewhere = post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "BOOST_CITY_HOME",
+                "propertyId", listing.toString(), "city", "Nowhere-" + UUID.randomUUID()));
+        assertThat(elsewhere.getStatusCode().value()).isEqualTo(400);
+        assertThat(elsewhere.getBody().path("detail").asString()).contains(city);
+
+        // The listing's own city, however it is cased, is fine.
+        var own = post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "BOOST_CITY_HOME",
+                "propertyId", listing.toString(), "city", " " + city.toUpperCase() + " "));
+        assertThat(own.getStatusCode().value()).as("%s", own.getBody()).isEqualTo(201);
+    }
+
+    /** API-9 / PM-8: a smaller pack that would strand live listings is refused before payment. */
+    @Test
+    void aDowngradeThatWouldStrandLiveListingsIsRefused() {
+        UUID seller = UUID.randomUUID();
+        JsonNode big = checkout(seller, Map.of("packageCode", "LISTING_25"));
+        assertThat(pay(big.path("gatewayOrderId").asString(), "evt_" + UUID.randomUUID())
+                .path("fulfilled").asBoolean()).isTrue();
+        List<UUID> live = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            UUID listing = UUID.randomUUID();
+            publishListing(listing, seller, 1, PropertyStatus.ACTIVE, "Packpur");
+            live.add(listing);
+        }
+        await().atMost(Duration.ofSeconds(30)).until(() -> live.stream().allMatch(id -> listingStatus(id) != null));
+
+        var refused = post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "LISTING_5"));
+        assertThat(refused.getStatusCode().value()).isEqualTo(409);
+        assertThat(refused.getBody().path("detail").asString())
+                .isEqualTo("You have 6 live listings; this pack allows 5. Archive some first or choose a bigger pack.");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM orders WHERE user_id = ?", Long.class, seller))
+                .isEqualTo(1);
+        assertThat(get("/api/v1/me/entitlements", seller).getBody().path("packageCode").asString())
+                .isEqualTo("LISTING_25");
+
+        // Renewing the same pack, or anything that still fits, is unaffected.
+        assertThat(post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "LISTING_25"))
+                .getStatusCode().value()).isEqualTo(201);
+        publishListing(live.getFirst(), seller, 2, PropertyStatus.ARCHIVED, "Packpur");
+        await().atMost(Duration.ofSeconds(30)).until(() -> "ARCHIVED".equals(listingStatus(live.getFirst())));
+        assertThat(post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "LISTING_5"))
+                .getStatusCode().value()).isEqualTo(201);
+    }
+
     // -- expiry --------------------------------------------------------------
 
     @Test
@@ -398,15 +516,23 @@ class BillingFlowIT {
     }
 
     private ResponseEntity<JsonNode> webhook(String gatewayOrderId, String eventId) {
-        String body = """
+        String body = capturedBody(eventId, gatewayOrderId);
+        return rawWebhook(body, gateway.signForTesting(body));
+    }
+
+    private static String capturedBody(String eventId, String gatewayOrderId) {
+        return """
                 {"id":"%s","event":"payment.captured","payload":{"payment":{"entity":\
                 {"id":"pay_%s","order_id":"%s"}}}}"""
                 .formatted(eventId, UUID.randomUUID().toString().substring(0, 12), gatewayOrderId);
-        return http.post().uri("/api/v1/payments/webhook")
-                .contentType(MediaType.APPLICATION_JSON)
-                .header("X-Nivas-Signature", gateway.signForTesting(body))
-                .body(body)
-                .retrieve().toEntity(JsonNode.class);
+    }
+
+    private ResponseEntity<JsonNode> rawWebhook(String body, String signature) {
+        var request = http.post().uri("/api/v1/payments/webhook").contentType(MediaType.APPLICATION_JSON);
+        if (signature != null) {
+            request = request.header("X-Nivas-Signature", signature);
+        }
+        return request.body(body).retrieve().toEntity(JsonNode.class);
     }
 
     private ResponseEntity<JsonNode> post(String path, UUID user, Role role, Object body) {

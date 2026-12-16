@@ -18,8 +18,13 @@ import com.nivas.lead.domain.LeadStatus;
 
 public interface LeadRepository extends JpaRepository<Lead, UUID> {
 
+    /**
+     * A retry of the same request: same key, from the same person, about the
+     * same listing. Backed by {@code uq_leads_idempotency} (V2).
+     */
     @EntityGraph(attributePaths = { "listing" })
-    Optional<Lead> findByIdempotencyKey(String idempotencyKey);
+    Optional<Lead> findByListingIdAndDedupeKeyAndIdempotencyKey(UUID listingId, String dedupeKey,
+            String idempotencyKey);
 
     @EntityGraph(attributePaths = { "listing" })
     @Query("SELECT l FROM Lead l WHERE l.id = :id")
@@ -38,6 +43,16 @@ public interface LeadRepository extends JpaRepository<Lead, UUID> {
     @Query(value = "SELECT l FROM Lead l WHERE l.listing.ownerId = :ownerId ORDER BY l.createdAt DESC, l.id",
             countQuery = "SELECT count(l) FROM Lead l WHERE l.listing.ownerId = :ownerId")
     Page<Lead> findByOwnerId(@Param("ownerId") UUID ownerId, Pageable pageable);
+
+    /**
+     * The enquiries a signed-in user has sent, newest first. Anonymous enquiries
+     * are not matched by email or phone: anyone can type someone else's address,
+     * and this list must only show what the account itself sent.
+     */
+    @EntityGraph(attributePaths = { "listing" })
+    @Query(value = "SELECT l FROM Lead l WHERE l.seekerId = :seekerId ORDER BY l.createdAt DESC, l.id",
+            countQuery = "SELECT count(l) FROM Lead l WHERE l.seekerId = :seekerId")
+    Page<Lead> findBySeekerId(@Param("seekerId") UUID seekerId, Pageable pageable);
 
     /** Follow-ups that are due, soonest-overdue first. */
     @EntityGraph(attributePaths = { "listing" })

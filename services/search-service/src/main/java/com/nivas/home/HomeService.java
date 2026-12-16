@@ -107,8 +107,10 @@ public class HomeService {
                     "Featured in " + label, "PROMOTED", hero));
             // Deliberately short. The advertiser bought the page; this exists so
             // the page is still navigable, not to compete with them.
+            // Without the advertiser: repeating it under "also available" would
+            // present a paid listing as an organic one.
             sections.add(new HomeSection("also-here", "Also available in " + label, "ORGANIC",
-                    recentlyListed(display, 4)));
+                    recentlyListed(display, 4, heroSlots.listingIds())));
             return new HomePage(display, true, sections);
         }
 
@@ -174,8 +176,16 @@ public class HomeService {
     }
 
     private List<PropertySummary> recentlyListed(String city, int limit) {
+        return recentlyListed(city, limit, List.of());
+    }
+
+    private List<PropertySummary> recentlyListed(String city, int limit, List<UUID> excluded) {
+        List<FieldValue> excludedIds = excluded.stream().map(id -> FieldValue.of(id.toString())).toList();
         Query query = Query.of(q -> q.bool(b -> {
             b.filter(f -> f.term(t -> t.field("status").value(PropertyStatus.ACTIVE.name())));
+            if (!excludedIds.isEmpty()) {
+                b.mustNot(m -> m.terms(t -> t.field("id").terms(tv -> tv.value(excludedIds))));
+            }
             if (city != null && !city.isBlank()) {
                 b.filter(f -> f.term(t -> t.field("city").value(city.trim().toLowerCase())));
             }

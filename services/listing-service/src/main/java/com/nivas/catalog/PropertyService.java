@@ -21,11 +21,14 @@ import com.nivas.catalog.domain.Property;
 import com.nivas.catalog.domain.PropertyImage;
 import com.nivas.catalog.domain.PropertyPriceChange;
 import com.nivas.catalog.dto.PropertyDtos.ImagePayload;
+import com.nivas.catalog.lifecycle.ListingExpiryNotices;
 import com.nivas.catalog.dto.PropertyDtos.OwnerListingResponse;
 import com.nivas.catalog.dto.PropertyDtos.PropertyDetailResponse;
 import com.nivas.catalog.dto.PropertyDtos.UpsertPropertyRequest;
 import com.nivas.catalog.snapshot.ListingQuality;
 import com.nivas.catalog.snapshot.ListingSnapshots;
+import com.nivas.common.exception.ApiException;
+import com.nivas.common.exception.ValidationException;
 import com.nivas.common.PageResponse;
 import com.nivas.common.exception.BadRequestException;
 import com.nivas.common.exception.ConflictException;
@@ -59,6 +62,9 @@ public class PropertyService {
 
     private static final Logger log = LoggerFactory.getLogger(PropertyService.class);
 
+    /** How far a listing may sit from its city's nearest known locality (PM-21). */
+    static final int MAX_KM_FROM_CITY = 60;
+
     private final PropertyRepository propertyRepository;
     private final PropertyPriceChangeRepository priceChanges;
     private final LocalityRepository localityRepository;
@@ -66,11 +72,13 @@ public class PropertyService {
     private final ListingQuota quota;
     private final ListingSnapshots snapshots;
     private final ListingProperties settings;
+    private final ListingExpiryNotices expiryNotices;
     private final Clock clock;
 
     public PropertyService(PropertyRepository propertyRepository, PropertyPriceChangeRepository priceChanges,
             LocalityRepository localityRepository, SellerProfileRepository sellers, ListingQuota quota,
-            ListingSnapshots snapshots, ListingProperties settings, Clock clock) {
+            ListingSnapshots snapshots, ListingProperties settings, ListingExpiryNotices expiryNotices,
+            Clock clock) {
         this.propertyRepository = propertyRepository;
         this.priceChanges = priceChanges;
         this.localityRepository = localityRepository;
@@ -78,6 +86,7 @@ public class PropertyService {
         this.quota = quota;
         this.snapshots = snapshots;
         this.settings = settings;
+        this.expiryNotices = expiryNotices;
         this.clock = clock;
     }
 
@@ -127,6 +136,7 @@ public class PropertyService {
 
     @Transactional
     public PropertyDetailResponse create(UpsertPropertyRequest request, AppUserPrincipal principal) {
+        requireConsistentAreas(request);
         Property property = new Property(principal.getId(), request.title().trim(), request.listingType(),
                 request.propertyType(), request.price(), request.city().trim(), request.state().trim());
         apply(property, request);
@@ -143,6 +153,7 @@ public class PropertyService {
     @CacheEvict(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#propertyId")
     public PropertyDetailResponse update(UUID propertyId, UpsertPropertyRequest request,
             AppUserPrincipal principal) {
+        requireConsistentAreas(request);
         Property property = load(propertyId);
         requireCanManage(property, principal);
         apply(property, request);
@@ -171,6 +182,12 @@ public class PropertyService {
             goLive(property);
         } else if (target == PropertyStatus.EXPIRED) {
             throw new BadRequestException("Listings expire on their own; archive it instead");
+        } else if (target == PropertyStatus.PENDING_REVIEW && property.getStatus() != PropertyStatus.PENDING_REVIEW) {
+            if (!property.getStatus().canTransitionTo(target)) {
+                property.transitionTo(target); // the state machine's own message
+            }
+            property.requireComplete(locationProblems(property));
+            property.submitForReview();
         } else {
             property.close(target, reason);
         }
@@ -247,8 +264,10 @@ public class PropertyService {
                 || property.getExpiresAt() == null || property.getExpiresAt().isAfter(clock.instant())) {
             return false; // refreshed or closed since the job picked it
         }
+        java.time.Instant expiredAt = property.getExpiresAt();
         property.expire();
         saveAndPublish(property);
+        expiryNotices.expired(property, expiredAt);
         return true;
     }
 
@@ -264,11 +283,48 @@ public class PropertyService {
         ListingQuota.Quota current = property.getStatus() == PropertyStatus.ACTIVE
                 ? quota.of(property.getOwnerId())
                 : quota.requireCapacity(property.getOwnerId());
+        property.requireComplete(locationProblems(property));
         property.publish(settings.activePeriod());
         // Paid plans carry a verified badge; the free one does not.
         if (current.autoVerify() && !property.isVerified()) {
             property.verify();
         }
+    }
+
+    /**
+     * Coordinates more than {@link #MAX_KM_FROM_CITY} from every known locality
+     * of the listing's city put a Mumbai flat on Bengaluru's map, and into
+     * Bengaluru's radius searches (PM-21). A city with no known localities
+     * cannot be checked, so it is not.
+     */
+    private List<Property.Completeness> locationProblems(Property property) {
+        if (property.getLatitude() == null || property.getLongitude() == null) {
+            return List.of(); // reported as missing by the aggregate itself
+        }
+        List<Locality> known = localityRepository.findByCityIgnoreCaseOrderByNameAsc(property.getCity()).stream()
+                .filter(l -> l.getLatitude() != null && l.getLongitude() != null)
+                .toList();
+        if (known.isEmpty()) {
+            return List.of();
+        }
+        boolean near = known.stream().anyMatch(l -> distanceKm(property.getLatitude(), property.getLongitude(),
+                l.getLatitude(), l.getLongitude()) <= MAX_KM_FROM_CITY);
+        if (near) {
+            return List.of();
+        }
+        String message = "is more than %d km from %s".formatted(MAX_KM_FROM_CITY, property.getCity());
+        return List.of(new Property.Completeness("latitude", message,
+                "coordinates in " + property.getCity() + " (these are more than " + MAX_KM_FROM_CITY
+                        + " km from it)"));
+    }
+
+    /** Great-circle distance; plenty accurate at city scale. */
+    static double distanceKm(double lat1, double lon1, double lat2, double lon2) {
+        double dLat = Math.toRadians(lat2 - lat1);
+        double dLon = Math.toRadians(lon2 - lon1);
+        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(Math.toRadians(lat1))
+                * Math.cos(Math.toRadians(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        return 6371.0 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     }
 
     private PropertyDetailResponse saveAndPublish(Property property) {
@@ -285,6 +341,16 @@ public class PropertyService {
 
     private PropertyDetailResponse detail(Property property) {
         return PropertyDetailResponse.from(property, sellers.findById(property.getOwnerId()).orElse(null));
+    }
+
+    /** Built-up area includes the carpet area, so it cannot be smaller. */
+    static void requireConsistentAreas(UpsertPropertyRequest request) {
+        if (request.carpetAreaSqft() != null && request.builtUpAreaSqft() != null
+                && request.builtUpAreaSqft() < request.carpetAreaSqft()) {
+            throw new ValidationException("Built-up area cannot be smaller than the carpet area",
+                    List.of(new ApiException.FieldError("builtUpAreaSqft",
+                            "must be at least the carpet area (" + request.carpetAreaSqft() + " sq ft)")));
+        }
     }
 
     private void apply(Property property, UpsertPropertyRequest request) {

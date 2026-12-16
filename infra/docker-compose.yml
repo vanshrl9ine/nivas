@@ -385,6 +385,10 @@ services:
       NIVAS_JWKS_URI: "http://identity-service:8081/.well-known/jwks.json"
       NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
       NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/notification"
+      # Local testing only: print phone sign-in codes in this service's log
+      # (docker logs nivas-notification-service). Opt in with
+      # NIVAS_LOG_OTP_CODES=true on the compose command; never in production.
+      NIVAS_LOG_OTP_CODES: "${NIVAS_LOG_OTP_CODES:-false}"
     ports:
       - "127.0.0.1:8088:8088"
     depends_on:

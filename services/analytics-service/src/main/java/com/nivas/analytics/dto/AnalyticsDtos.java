@@ -36,7 +36,10 @@ public final class AnalyticsDtos {
             long leadsInPeriod,
             long leadsInPreviousPeriod,
             Double leadsChangePercent,
-            /** Leads per hundred views. The number that actually measures a listing. */
+            /**
+             * Leads per hundred views. The number that actually measures a listing.
+             * Null with no views, or when leads outnumber recorded views.
+             */
             Double conversionPer100Views,
             List<DailyPoint> viewSeries,
             List<ListingPerformance> topListings,

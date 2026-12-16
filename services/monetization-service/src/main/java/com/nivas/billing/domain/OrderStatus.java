@@ -9,6 +9,11 @@ public enum OrderStatus {
     /** Money confirmed by a signed webhook — never by the client's callback. */
     PAID,
 
+    /**
+     * The last attempt was declined, or the checkout was abandoned. Not final:
+     * a buyer who retries a declined card on the same provider order produces
+     * a capture afterwards, and money taken must be honoured.
+     */
     FAILED,
 
     /**
@@ -24,13 +29,18 @@ public enum OrderStatus {
         return this != CREATED;
     }
 
-    /** Only a CREATED order may be fulfilled, which is what makes replay safe. */
+    /**
+     * Only an unpaid order (CREATED, or FAILED by an earlier declined attempt)
+     * may be fulfilled, and PAID is never re-entered, which is what makes
+     * replay safe.
+     */
     public boolean canTransitionTo(OrderStatus target) {
         return switch (this) {
             case CREATED -> target != CREATED;
+            case FAILED -> target == PAID;
             case PAID -> target == REFUND_DUE || target == REFUNDED;
             case REFUND_DUE -> target == REFUNDED;
-            case FAILED, REFUNDED -> false;
+            case REFUNDED -> false;
         };
     }
 }

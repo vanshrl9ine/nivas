@@ -23,6 +23,7 @@ import com.nivas.lead.dto.LeadDtos.CreateLeadRequest;
 import com.nivas.lead.dto.LeadDtos.LeadAcceptedResponse;
 import com.nivas.lead.dto.LeadDtos.LeadResponse;
 import com.nivas.lead.dto.LeadDtos.LeadStatusUpdate;
+import com.nivas.lead.dto.LeadDtos.SentEnquiryResponse;
 import com.nivas.security.AppUserPrincipal;
 import com.nivas.security.CurrentUser;
 
@@ -88,6 +89,13 @@ public class LeadController {
     public PageResponse<LeadResponse> inbox(@CurrentUser AppUserPrincipal principal,
             @PageableDefault(size = 20) Pageable pageable) {
         return leadService.listForOwner(principal.getId(), pageable);
+    }
+
+    @GetMapping("/me/enquiries")
+    @Operation(summary = "Enquiries the caller has sent, newest first")
+    public PageResponse<SentEnquiryResponse> sent(@CurrentUser AppUserPrincipal principal,
+            @PageableDefault(size = 20) Pageable pageable) {
+        return leadService.listSentBy(principal.getId(), pageable);
     }
 
     @PatchMapping("/leads/{leadId}")

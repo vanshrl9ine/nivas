@@ -20,14 +20,17 @@ import com.nivas.notification.NotificationChannel;
  * short templates, and a typo in a map key fails a unit test, not a send.
  *
  * <p>Placeholders are {@code {{name}}}. A missing parameter renders as empty
- * rather than as a literal "{{name}}" in front of a user.
+ * rather than as a literal "{{name}}" in front of a user. A count's noun is
+ * {@code {{count|home|homes}}}: the singular when the parameter is 1, otherwise
+ * the plural.
  */
 @Component
 public class TemplateRegistry {
 
     private static final Logger log = LoggerFactory.getLogger(TemplateRegistry.class);
 
-    private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{\\s*([A-Za-z0-9_.-]+)\\s*}}");
+    private static final Pattern PLACEHOLDER = Pattern
+            .compile("\\{\\{\\s*([A-Za-z0-9_.-]+)\\s*(?:\\|([^|{}]*)\\|([^|{}]*))?}}");
 
     /** The parameter that, when present, becomes the message's link. */
     static final String LINK_PARAM = "url";
@@ -68,8 +71,9 @@ public class TemplateRegistry {
                     "Follow up: {{listingTitle}}",
                     "Reminder to follow up on the enquiry for \"{{listingTitle}}\". {{note}}"),
             "saved-search.alert", new Template(
-                    "{{matchCount}} new homes for \"{{savedSearchName}}\"",
-                    "{{matchCount}} new listings match your saved search \"{{savedSearchName}}\". "
+                    "{{matchCount}} new {{matchCount|home|homes}} for \"{{savedSearchName}}\"",
+                    "{{matchCount}} new {{matchCount|listing matches|listings match}} your saved search "
+                            + "\"{{savedSearchName}}\". "
                             + "Have a look before someone else does."),
             "billing.receipt", new Template(
                     "Receipt: {{packageName}}",
@@ -79,7 +83,15 @@ public class TemplateRegistry {
                     "Refund: {{packageName}}",
                     "We could not deliver {{packageName}}: {{reason}}. "
                             + "Your payment of {{currency}} {{amount}} is being refunded in full and should "
-                            + "reach you within 5–7 working days. Order reference: {{orderId}}."));
+                            + "reach you within 5–7 working days. Order reference: {{orderId}}."),
+            "listing.expiring", new Template(
+                    "\"{{listingTitle}}\" expires on {{expiresOn}}",
+                    "Your listing \"{{listingTitle}}\" in {{city}} stops being shown in search on {{expiresOn}}. "
+                            + "If it is still available, Refresh it to keep it live."),
+            "listing.expired", new Template(
+                    "\"{{listingTitle}}\" has expired",
+                    "Your listing \"{{listingTitle}}\" in {{city}} is no longer shown in search. "
+                            + "If it is still available, Repost it in one step, with its details and photos intact."));
 
     public boolean knows(String templateId) {
         return templateId != null && TEMPLATES.containsKey(templateId);
@@ -115,6 +127,12 @@ public class TemplateRegistry {
             String value = values.getOrDefault(matcher.group(1), "");
             if (value == null) {
                 value = "";
+            }
+            if (matcher.group(2) != null) {
+                // Template text, not a user's value: nothing to escape.
+                matcher.appendReplacement(out, Matcher.quoteReplacement(
+                        "1".equals(value.strip()) ? matcher.group(2) : matcher.group(3)));
+                continue;
             }
             if (html) {
                 value = HtmlUtils.htmlEscape(value);

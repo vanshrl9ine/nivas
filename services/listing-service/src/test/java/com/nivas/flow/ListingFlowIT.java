@@ -65,6 +65,12 @@ class ListingFlowIT {
     @Autowired
     EventCodec codec;
 
+    @Autowired
+    com.nivas.catalog.lifecycle.ListingExpiryNotices expiryNotices;
+
+    @Autowired
+    com.nivas.catalog.PropertyService propertyService;
+
     RestClient http;
     UUID owner;
     String ownerToken;
@@ -171,18 +177,210 @@ class ListingFlowIT {
                 .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
+    /** PM-11: the seller hears once, three days before, and once when the listing has expired. */
+    @Test
+    void sellersAreToldBeforeAndWhenAListingExpires() {
+        UUID id = create();
+        assertThat(goLive(id).getStatusCode()).isEqualTo(HttpStatus.OK);
+        UUID other = UUID.randomUUID();
+
+        // Not yet due: still more than three days to go.
+        jdbc.update("UPDATE properties SET expires_at = now() + interval '10 days' WHERE id = ?", id);
+        expiryNotices.remindExpiring();
+        assertThat(notifications(id, "listing.expiring")).isEmpty();
+
+        jdbc.update("UPDATE properties SET expires_at = now() + interval '2 days' WHERE id = ?", id);
+        expiryNotices.remindExpiring();
+        expiryNotices.remindExpiring();
+        List<JsonNode> expiring = notifications(id, "listing.expiring");
+        assertThat(expiring).singleElement().satisfies(n -> {
+            assertThat(n.get("recipientId").asString()).isEqualTo(owner.toString());
+            assertThat(n.get("channel").asString()).isEqualTo("IN_APP");
+            assertThat(n.get("params").get("url").asString()).isEqualTo("/dashboard/listings/" + id);
+            assertThat(n.get("params").get("listingTitle").asString()).isEqualTo("Bright 2 BHK near the metro");
+            assertThat(n.get("params").get("expiresOn").asString()).isNotBlank();
+        });
+
+        jdbc.update("UPDATE properties SET expires_at = now() - interval '1 minute' WHERE id = ?", id);
+        assertThat(propertyService.expire(id)).isTrue();
+        assertThat(propertyService.expire(id)).isFalse();
+        assertThat(notifications(id, "listing.expired")).singleElement()
+                .satisfies(n -> assertThat(n.get("params").get("url").asString())
+                        .isEqualTo("/dashboard/listings/" + id));
+        assertThat(notifications(other, "listing.expiring")).isEmpty();
+    }
+
+    private List<JsonNode> notifications(UUID listing, String template) {
+        return jdbc.queryForList("""
+                SELECT payload FROM outbox_events
+                WHERE topic = 'nivas.notification.v1' AND aggregate_id = ? ORDER BY id
+                """, Object.class, listing.toString()).stream()
+                .map(row -> codec.read(json(row)).payload())
+                .filter(payload -> template.equals(payload.get("template").asString()))
+                .toList();
+    }
+
+    /** PM-7: an incomplete draft cannot be submitted for review, and one answer lists everything missing. */
+    @Test
+    void submittingAnIncompleteDraftListsEverythingMissing() {
+        Map<String, Object> body = listingBody(List.of());
+        body.remove("latitude");
+        body.remove("longitude");
+        body.remove("bedrooms");
+        JsonNode created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken).body(body)
+                .retrieve().body(JsonNode.class);
+        UUID id = UUID.fromString(created.get("id").asString());
+
+        var refused = http.patch().uri("/api/v1/properties/{id}/status", id).header("Authorization", ownerToken)
+                .body(Map.of("status", "PENDING_REVIEW")).retrieve().toEntity(JsonNode.class);
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(refused.getBody().get("code").asString()).isEqualTo("validation_failed");
+        assertThat(refused.getBody().get("errors").valueStream().map(e -> e.get("field").asString()))
+                .containsExactlyInAnyOrder("latitude", "longitude", "images", "bedrooms");
+        assertThat(refused.getBody().get("detail").asString())
+                .contains("coordinates").contains("photo").contains("bedroom");
+        assertThat(jdbc.queryForObject("SELECT status FROM properties WHERE id = ?", String.class, id))
+                .isEqualTo("DRAFT");
+    }
+
+    /** PM-21: coordinates must be in the listing's city when the city's localities are known. */
+    @Test
+    void coordinatesFarFromTheCityAreRefused() {
+        JsonNode created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), Map.of("city", "Mumbai", "state", "Maharashtra")))
+                .retrieve().body(JsonNode.class);
+        UUID id = UUID.fromString(created.get("id").asString());
+
+        var refused = http.patch().uri("/api/v1/properties/{id}/status", id).header("Authorization", ownerToken)
+                .body(Map.of("status", "PENDING_REVIEW")).retrieve().toEntity(JsonNode.class);
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(refused.getBody().get("detail").asString()).contains("Mumbai");
+
+        // Bengaluru coordinates in Bengaluru, as everywhere else in this test, are fine.
+        assertThat(goLive(create()).getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    /** API-17: a price too large for the column is a validation error, not a conflict. */
+    @Test
+    void oversizedAmountsAreValidationErrors() {
+        for (Map.Entry<String, Object> bad : List.<Map.Entry<String, Object>>of(
+                Map.entry("price", 1e30), Map.entry("securityDeposit", new java.math.BigDecimal("1000000000000")),
+                Map.entry("maintenanceMonthly", new java.math.BigDecimal("10000000000")),
+                Map.entry("price", new java.math.BigDecimal("40000.123")))) {
+            var refused = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                    .body(listingBody(List.of(), Map.of(bad.getKey(), bad.getValue())))
+                    .retrieve().toEntity(JsonNode.class);
+            assertThat(refused.getStatusCode()).as(bad.toString()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(refused.getBody().get("errors").valueStream().map(e -> e.get("field").asString()))
+                    .as(bad.toString()).containsExactly(bad.getKey());
+        }
+    }
+
+    /** API-18: unsafe image links and impossible details are refused on create and update. */
+    @Test
+    void implausibleListingDetailsAreRefused() {
+        List<Map.Entry<Map<String, Object>, String>> cases = List.of(
+                Map.entry(Map.of("images", List.of(Map.of("url", "javascript:alert(1)"))), "images[0].url"),
+                Map.entry(Map.of("images", List.of(Map.of("url", "data:text/html,hi"))), "images[0].url"),
+                Map.entry(Map.of("pincode", "abcdef"), "pincode"),
+                Map.entry(Map.of("pincode", "5600"), "pincode"),
+                Map.entry(Map.of("floorNumber", -5), "floorNumber"),
+                Map.entry(Map.of("totalFloors", 0), "totalFloors"),
+                Map.entry(Map.of("builtUpAreaSqft", 100, "carpetAreaSqft", 2000), "builtUpAreaSqft"));
+        UUID existing = create();
+        for (var c : cases) {
+            var created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                    .body(listingBody(List.of(), c.getKey())).retrieve().toEntity(JsonNode.class);
+            var updated = http.put().uri("/api/v1/properties/{id}", existing).header("Authorization", ownerToken)
+                    .body(listingBody(List.of(), c.getKey())).retrieve().toEntity(JsonNode.class);
+            for (var response : List.of(created, updated)) {
+                assertThat(response.getStatusCode()).as(c.toString()).isEqualTo(HttpStatus.BAD_REQUEST);
+                assertThat(response.getBody().get("errors").valueStream().map(e -> e.get("field").asString()))
+                        .as(c.toString()).contains(c.getValue());
+            }
+        }
+        // Plausible values still go through: a basement floor, a PIN code, equal areas.
+        var fine = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("HTTPS://cdn.test/a.jpg"), Map.of("floorNumber", -1, "totalFloors", 4,
+                        "pincode", "560095", "builtUpAreaSqft", 900, "carpetAreaSqft", 900)))
+                .retrieve().toEntity(JsonNode.class);
+        assertThat(fine.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+    }
+
+    /** API-2: concurrent publishes must not take a seller past their plan's limit. */
+    @Test
+    void concurrentPublishesRespectTheQuota() throws Exception {
+        List<UUID> drafts = new java.util.ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            UUID id = create();
+            http.patch().uri("/api/v1/properties/{id}/status", id).header("Authorization", ownerToken)
+                    .body(Map.of("status", "PENDING_REVIEW")).retrieve().toBodilessEntity();
+            drafts.add(id);
+        }
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(drafts.size())) {
+            List<java.util.concurrent.Future<HttpStatusCode>> results = drafts.stream()
+                    .map(id -> pool.submit(() -> {
+                        start.await();
+                        return http.patch().uri("/api/v1/properties/{id}/status", id)
+                                .header("Authorization", ownerToken).body(Map.of("status", "ACTIVE"))
+                                .retrieve().toBodilessEntity().getStatusCode();
+                    }))
+                    .toList();
+            start.countDown();
+            List<HttpStatusCode> statuses = new java.util.ArrayList<>();
+            for (var result : results) {
+                statuses.add(result.get());
+            }
+            assertThat(statuses).filteredOn(s -> s.value() == 200).hasSize(1);
+            assertThat(statuses).filteredOn(s -> s.value() == 409).hasSize(5);
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM properties WHERE owner_id = ? AND status = 'ACTIVE'",
+                Long.class, owner)).isEqualTo(1L);
+    }
+
+    /** API-1: replacing photos on a listing that already has some used to fail with 409. */
+    @Test
+    void photosCanBeReplacedRepeatedly() {
+        UUID id = create();
+        for (List<String> urls : List.of(
+                List.of("https://cdn.test/1.jpg", "https://cdn.test/2.jpg"),
+                List.of("https://cdn.test/1.jpg", "https://cdn.test/2.jpg"),
+                List.of("https://cdn.test/3.jpg", "https://cdn.test/1.jpg", "https://cdn.test/2.jpg"),
+                List.of("https://cdn.test/2.jpg"))) {
+            var updated = http.put().uri("/api/v1/properties/{id}", id).header("Authorization", ownerToken)
+                    .body(listingBody(urls)).retrieve().toEntity(JsonNode.class);
+            assertThat(updated.getStatusCode()).as("PUT %s: %s", urls, updated.getBody()).isEqualTo(HttpStatus.OK);
+            assertThat(updated.getBody().get("images").valueStream().map(n -> n.get("url").asString()))
+                    .containsExactlyElementsOf(urls);
+        }
+        JsonNode persisted = http.get().uri("/api/v1/properties/{id}/manage", id).header("Authorization", ownerToken)
+                .retrieve().body(JsonNode.class);
+        assertThat(persisted.get("images").valueStream().map(n -> n.get("url").asString()))
+                .containsExactly("https://cdn.test/2.jpg");
+    }
+
     private UUID create() {
-        Map<String, Object> body = Map.ofEntries(
+        JsonNode created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"))).retrieve().body(JsonNode.class);
+        return UUID.fromString(created.get("id").asString());
+    }
+
+    private static Map<String, Object> listingBody(List<String> imageUrls) {
+        return listingBody(imageUrls, Map.of());
+    }
+
+    private static Map<String, Object> listingBody(List<String> imageUrls, Map<String, Object> overrides) {
+        Map<String, Object> body = new java.util.HashMap<>(Map.ofEntries(
                 Map.entry("title", "Bright 2 BHK near the metro"),
                 Map.entry("description", "Sunny flat, quiet street, five minutes from the station."),
                 Map.entry("listingType", "RENT"), Map.entry("propertyType", "APARTMENT"),
                 Map.entry("price", 40000), Map.entry("bedrooms", 2), Map.entry("bathrooms", 2),
                 Map.entry("carpetAreaSqft", 900), Map.entry("city", "Bengaluru"), Map.entry("state", "Karnataka"),
                 Map.entry("latitude", 12.97), Map.entry("longitude", 77.59),
-                Map.entry("images", List.of(Map.of("url", "https://cdn.test/1.jpg"))));
-        JsonNode created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken).body(body)
-                .retrieve().body(JsonNode.class);
-        return UUID.fromString(created.get("id").asString());
+                Map.entry("images", imageUrls.stream().map(url -> Map.of("url", url)).toList())));
+        body.putAll(overrides);
+        return body;
     }
 
     private org.springframework.http.ResponseEntity<String> goLive(UUID id) {

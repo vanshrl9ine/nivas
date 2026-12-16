@@ -20,7 +20,10 @@ public class CorsConfig {
         CorsConfiguration cors = new CorsConfiguration();
         cors.setAllowedOrigins(properties.allowedOrigins());
         cors.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id"));
+        // X-Viewer-Id: an anonymous visitor's own random id, which keeps their
+        // "recently viewed" trail apart from others behind the same address.
+        cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id",
+                "X-Viewer-Id"));
         // Content-Disposition: so a fetched download (the leads CSV) can use the
         // file name the server chose.
         cors.setExposedHeaders(List.of("X-Request-Id", "Retry-After", "Content-Disposition"));

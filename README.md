@@ -101,7 +101,10 @@ flowchart LR
 
 **One listing free, and the gate is on publish.** The quota counts what is *live*,
 not what was ever created, so archiving frees a slot. Publishing past the limit
-returns a 409 whose message says what to do about it.
+returns a 409 whose message says what to do about it. Buying a smaller listing pack
+while a paid plan is running replaces that plan when paid for, so checkout
+refuses one with a 409 if it would leave more listings live than the new pack
+allows.
 
 **An Audience Maximizer is not a special case.** It buys *every* slot on a city's
 home page. Exclusivity therefore needs no code — once the slots are gone there is
@@ -211,6 +214,11 @@ splits the listings between them.
 
 It prints demo credentials when it finishes. `python3 scripts/demo-billing.py`
 then walks the paid flows: quota, upgrade, a city takeover and webhook replay.
+
+Phone sign-in codes are masked in the logs. To test phone sign-in locally,
+start the stack with `NIVAS_LOG_OTP_CODES=true docker compose ...` (or export
+it before `spring-boot:run`) and read the code from the notification
+service's log, e.g. `docker logs nivas-notification-service | grep sign-in`.
 
 ## Testing
 
@@ -322,9 +330,10 @@ system working, so those are excluded from the failure rate.
 | `GET` | `/api/v1/search` | Filters, facets, geo, sorting |
 | `GET` | `/api/v1/properties/{id}` | Cached; records a de-duplicated view |
 | `POST` | `/api/v1/properties` | Creates a draft |
-| `PATCH` | `/api/v1/properties/{id}/status` | Publish / sold / rented |
+| `PATCH` | `/api/v1/properties/{id}/status` | Submit / publish / sold / rented. Submitting or publishing an incomplete listing is a 400 `validation_failed` listing every missing field |
 | `POST` | `/api/v1/properties/{id}/leads` | Anonymous, rate limited, idempotent |
 | `GET` | `/api/v1/leads` | The owner's enquiry inbox |
+| `GET` | `/api/v1/me/enquiries` | Enquiries the signed-in user has sent (listing, title, date) |
 | `GET` | `/api/v1/saved-searches` | Stored filters, each with a new-match count |
 | `POST` | `/api/v1/saved-searches` | Saves criteria; optional alerting |
 | `GET` | `/api/v1/search/suggest` | Type-ahead from the completion suggester |
@@ -339,7 +348,7 @@ system working, so those are excluded from the failure rate.
 | `GET` | `/api/v1/analytics/overview` | Portfolio views, enquiries, conversion |
 | `GET` | `/api/v1/analytics/listings/{id}` | One listing, with its price against the market |
 | `POST` | `/api/v1/properties/{id}/refresh` | Moves a live listing back up; once a day |
-| `POST` | `/api/v1/properties/{id}/repost` | Brings an expired listing straight back to live, details intact |
+| `POST` | `/api/v1/properties/{id}/repost` | Brings an expired listing straight back to live, details intact. Sellers get an in-app `listing.expiring` notice 3 days before expiry and `listing.expired` when it lapses |
 | `GET` | `/api/v1/properties/{id}/quality` | Score out of 100 and the tips worth the most points |
 | `PATCH` | `/api/v1/leads/{id}` | Lead status in the seller CRM |
 | `POST` | `/api/v1/leads/{id}/notes` | Private notes on an enquiry |
@@ -348,6 +357,7 @@ system working, so those are excluded from the failure rate.
 | `GET` | `/api/v1/orders/{id}/invoice` | GST invoice with a financial-year number |
 | `GET` | `/api/v1/notifications` | The in-app inbox; `unread-count`, `read-all` |
 | `POST` | `/api/v1/admin/index/rebuild` | Rebuilds the index from listing snapshots, then swaps the alias |
+| `POST` | `/api/v1/admin/subscriptions/{id}/cancel` | Admin: ends a paid plan now (refund, abuse); the seller drops to the free tier |
 
 A search combining most of it:
 

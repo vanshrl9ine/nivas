@@ -75,10 +75,11 @@ public class PropertyDocumentMapper {
             doc.setLocalityName(s.localityName());
         }
 
-        // The city facet and filter are lowercased at index time to match the
-        // keyword normaliser in the mapping.
-        doc.setCity(s.city() == null ? null : s.city().toLowerCase());
-        doc.setState(s.state() == null ? null : s.state().toLowerCase());
+        // Stored as the seller wrote it: results and cards show it. Filters,
+        // facets and the suggester's city context still see it lowercased,
+        // because the mapping's keyword normaliser applies to the indexed term.
+        doc.setCity(s.city());
+        doc.setState(s.state());
         doc.setPincode(s.pincode());
         doc.setAddressLine(s.addressLine());
 

@@ -37,6 +37,7 @@ public class LeadCrmService {
     static final int EXPORT_PAGE_SIZE = 500;
     /** Far enough to cover any real plan, near enough to catch a mistyped year. */
     static final java.time.Duration MAX_FOLLOW_UP_AHEAD = java.time.Duration.ofDays(366);
+    private static final java.time.Duration FOLLOW_UP_GRACE = java.time.Duration.ofMinutes(5);
 
     private final LeadRepository leads;
     private final LeadNoteRepository notes;
@@ -81,8 +82,12 @@ public class LeadCrmService {
         if (at != null && at.isAfter(clock.instant().plus(MAX_FOLLOW_UP_AHEAD))) {
             throw new BadRequestException("A follow-up can be at most a year ahead");
         }
-        // A time in the past is allowed: "remind me now" is a legitimate ask, and
-        // the job picks it up on its next run.
+        // A moment ago is allowed: "remind me now" is a legitimate ask, sent with
+        // the client's clock, and the job picks it up on its next run. A date
+        // further back is a mistake that would only ever show as overdue.
+        if (at != null && at.isBefore(clock.instant().minus(FOLLOW_UP_GRACE))) {
+            throw new BadRequestException("A follow-up cannot be in the past");
+        }
         lead.scheduleFollowUp(at);
         return LeadResponse.from(leads.saveAndFlush(lead));
     }
