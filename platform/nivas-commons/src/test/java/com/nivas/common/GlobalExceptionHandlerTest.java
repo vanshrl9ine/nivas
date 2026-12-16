@@ -78,6 +78,13 @@ class GlobalExceptionHandlerTest {
                     new com.nivas.common.exception.ApiException.FieldError("price", "must be above zero")));
         }
 
+        @GetMapping("/unknown-city")
+        String unknownCity() {
+            throw new com.nivas.common.exception.ValidationException("Unknown city", List.of(
+                    new com.nivas.common.exception.ApiException.FieldError("city", "unknown_city",
+                            "is not a city we list yet")));
+        }
+
         @GetMapping("/overflow")
         String overflow() {
             throw new org.springframework.dao.DataIntegrityViolationException("could not execute statement",
@@ -159,6 +166,18 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.detail").value("Needs a photo and a price"))
                 .andExpect(jsonPath("$.errors[0].field").value("images"))
                 .andExpect(jsonPath("$.errors[1].message").value("must be above zero"));
+    }
+
+    @Test
+    @DisplayName("a field error with a code carries it; one without has no code member")
+    void fieldErrorCodes() throws Exception {
+        mvc.perform(get("/unknown-city")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("validation_failed"))
+                .andExpect(jsonPath("$.errors[0].field").value("city"))
+                .andExpect(jsonPath("$.errors[0].code").value("unknown_city"))
+                .andExpect(jsonPath("$.errors[0].message").value("is not a city we list yet"));
+        mvc.perform(get("/incomplete"))
+                .andExpect(jsonPath("$.errors[0].code").doesNotExist());
     }
 
     @Test

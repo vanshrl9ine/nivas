@@ -50,7 +50,8 @@ public class ReplicaListeners {
         }
         UserChanged user = codec.payload(event, UserChanged.class);
         SellerProfile profile = profiles.findById(user.userId()).orElseGet(() -> new SellerProfile(user.userId()));
-        if (profile.apply(user.fullName(), user.phone(), user.role().name(), event.aggregateVersion())) {
+        if (profile.apply(user.fullName(), user.phone(), user.role().name(), event.aggregateVersion(),
+                user.phoneVerified(), user.agencyName(), user.agentReraNumber(), user.agentReraState())) {
             profiles.save(profile);
         }
     }

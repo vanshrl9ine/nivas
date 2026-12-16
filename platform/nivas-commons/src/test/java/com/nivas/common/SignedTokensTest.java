@@ -240,6 +240,57 @@ class SignedTokensTest {
     }
 
     @Test
+    @DisplayName("production, secret unset: no dev fallback, the purpose is absent and sign/verify throw (B1-W0-1)")
+    void productionUnsetSecretFailsClosed() {
+        for (String env : new String[] { "production", " Production ", "PRODUCTION" }) {
+            SignedTokens t = SignedTokens.fromEnvironment(
+                    Map.of("NIVAS_ENV", env, "NIVAS_PROMOTION_TOKEN_SECRET", SECRET_A)::get, clock);
+
+            assertThat(t.purposes()).containsExactly("promo");
+            String forged = SignedTokens.withDevSecrets(clock).sign(SignedTokens.LEAD_VERIFY, Map.of(),
+                    Duration.ofMinutes(1));
+            assertThatThrownBy(() -> t.verify(SignedTokens.LEAD_VERIFY, forged))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> t.sign(SignedTokens.UNSUBSCRIBE, Map.of(), Duration.ofMinutes(1)))
+                    .isInstanceOf(IllegalArgumentException.class);
+            // A dev-signed promo token is not accepted either.
+            String devPromo = SignedTokens.withDevSecrets(clock).sign(SignedTokens.PROMO, Map.of(),
+                    Duration.ofMinutes(1));
+            assertThat(t.verify(SignedTokens.PROMO, devPromo)).isEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("production, dev-only or change-me value (current or previous): start-up refused, variable named, value not")
+    void productionDevelopmentValueRefused() {
+        String dev = SignedTokens.devSecret(SignedTokens.PROMO);
+        assertThatThrownBy(() -> SignedTokens.fromEnvironment(
+                Map.of("NIVAS_ENV", "production", "NIVAS_PROMOTION_TOKEN_SECRET", dev)::get, clock))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("NIVAS_PROMOTION_TOKEN_SECRET")
+                .hasMessageNotContaining(dev);
+        String placeholder = "please-change-me-0123456789-0123456789";
+        assertThatThrownBy(() -> SignedTokens.fromEnvironment(Map.of("NIVAS_ENV", "production",
+                "NIVAS_LEAD_VERIFY_SECRET", SECRET_A, "NIVAS_LEAD_VERIFY_SECRET_PREVIOUS", placeholder)::get, clock))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("NIVAS_LEAD_VERIFY_SECRET_PREVIOUS")
+                .hasMessageNotContaining(placeholder);
+    }
+
+    @Test
+    @DisplayName("outside production nothing changes: unset falls back to dev-only, dev values are accepted")
+    void nonProductionUnchanged() {
+        for (String env : new String[] { "local", "ci", "staging", "" }) {
+            SignedTokens t = SignedTokens.fromEnvironment(Map.of("NIVAS_ENV", env,
+                    "NIVAS_SMS_CALLBACK_SECRET", SignedTokens.devSecret(SignedTokens.SMS_CALLBACK))::get, clock);
+            assertThat(t.purposes()).containsExactlyInAnyOrder("promo", "unsub", "smscb", "leadverify");
+        }
+        assertThat(SignedTokens.isDevelopmentSecret(SECRET_A)).isFalse();
+        assertThat(SignedTokens.isDevelopmentSecret(null)).isFalse();
+        assertThat(SignedTokens.isDevelopmentSecret("DEV-ONLY-x")).isTrue();
+    }
+
+    @Test
     @DisplayName("the comparison is constant-time: MessageDigest.isEqual over the canonical encoding")
     void constantTimeComparison() throws Exception {
         // Timing cannot be asserted reliably in a unit test, so pin the implementation instead.

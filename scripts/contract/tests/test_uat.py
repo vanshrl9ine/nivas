@@ -1,0 +1,123 @@
+"""scripts/uat: placements.py (QA1-J) and vendors.py (QA1-K) wiring, without a stack."""
+import importlib.util
+import json
+import pathlib
+import subprocess
+import sys
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[3]
+UAT = ROOT / "scripts" / "uat"
+sys.path.insert(0, str(UAT))
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, UAT / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+placements = load("placements")
+vendors = load("vendors")
+runner = placements.runner
+
+
+class PendingFilesTest(unittest.TestCase):
+    def test_every_pending_line_names_a_real_row_and_a_ticket(self):
+        ids = {c.id for c in placements.CHECKS} | {"uat.placements.UAT-141"}
+        data = json.loads((UAT / "placements-pending.json").read_text())
+        for key, value in data.items():
+            if key.startswith("_"):
+                continue
+            with self.subTest(key=key):
+                self.assertIn(key, ids)
+                self.assertRegex(value, r"BE\d-\d+")
+
+    def test_vendor_pending_lines_name_real_rows(self):
+        ids = {c.id for c in vendors.CHECKS}
+        data = json.loads((UAT / "vendors-pending.json").read_text())
+        for key, value in data.items():
+            if not key.startswith("_"):
+                with self.subTest(key=key):
+                    self.assertIn(key, ids)
+                    self.assertRegex(value, r"BE\d-\d+")
+
+    def test_row_ids_are_unique_and_name_their_uat_row(self):
+        ids = [c.id for c in placements.CHECKS]
+        self.assertEqual(len(ids), len(set(ids)))
+        for c in placements.CHECKS:
+            self.assertTrue(c.title.startswith(c.id.rsplit(".", 1)[-1].split(".")[0]) or "UAT" in c.title
+                            or c.id.endswith("snapshot") or "PL-" in c.title, c.id)
+
+
+class ReleaseGateTest(unittest.TestCase):
+    def results(self, passed):
+        return [runner.Result(runner.LiveCheck(f"uat.placements.{row}", row, None), "PASS") for row in passed]
+
+    def test_a_package_on_sale_needs_its_surface_rows(self):
+        gate = placements.release_gate(self.results(["UAT-142", "UAT-143"]), {"BOOST_SEARCH", "BOOST_CITY_HOME"})
+        self.assertEqual(gate.status, "FAIL")
+        self.assertIn("UAT-144", gate.detail)
+        self.assertIn("SEARCH_TOP out of NIVAS_PLACEMENT_SURFACES_LIVE", gate.detail)
+
+    def test_passing_rows_or_gated_packages_pass(self):
+        gate = placements.release_gate(self.results(["UAT-142", "UAT-143", "UAT-144"]), {"BOOST_SEARCH"})
+        self.assertEqual(gate.status, "PASS")
+        self.assertEqual(placements.release_gate([], {"LISTING_5"}).status, "PASS")
+
+    def test_rows_owned_by_another_suite_are_named(self):
+        gate = placements.release_gate([], {"ALERT_SPONSOR"})
+        self.assertEqual(gate.status, "PASS")
+        self.assertIn("UAT-162", gate.detail)
+
+
+class MailHelpersTest(unittest.TestCase):
+    MAIL = {"From": {"Address": "Hello@Nivas.in"}, "To": [{"Address": "e2e+qa1uat-r-seeker@nivas.test"}],
+            "Subject": "3 new homes for your search",
+            "Text": "See https://nivas.example/properties/sunny-2-bhk-k7m2x9qa?utm_source=saved_search_alert "
+                    "and https://nivas.example/alerts/unsubscribe?t=v1.abc",
+            "HTML": "<a href=\"https://nivas.example/search?city=bengaluru\">all</a>",
+            "_headers": {"List-Unsubscribe": ["<https://nivas.example/u?t=1>"], "Message-Id": ["<x@y>"]}}
+
+    def test_headers_are_case_insensitive_and_links_are_collected(self):
+        self.assertEqual(vendors.header(self.MAIL, "message-id"), "<x@y>")
+        self.assertIsNone(vendors.header(self.MAIL, "List-Unsubscribe-Post"))
+        self.assertEqual(len(vendors.links(self.MAIL)), 3)
+        self.assertEqual(vendors.address(self.MAIL["From"]), "hello@nivas.in")
+        self.assertEqual(vendors.address(self.MAIL["To"]), "e2e+qa1uat-r-seeker@nivas.test")
+
+    def test_developer_words_are_whole_words(self):
+        self.assertTrue(vendors.DEVELOPER_WORDS.search("Paid via the mock gateway"))
+        self.assertFalse(vendors.DEVELOPER_WORDS.search("Stubborn mockingbird providers"))
+
+
+class GuardTest(unittest.TestCase):
+    def run_script(self, *args, env=None):
+        import os
+        return subprocess.run([sys.executable, *args], capture_output=True, text=True, timeout=60,
+                              env=dict(os.environ, **(env or {})))
+
+    def test_remote_and_production_are_refused(self):
+        p = self.run_script(str(UAT / "placements.py"), "--base-url", "https://uat.example.org")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("--allow-remote", p.stderr)
+        p = self.run_script(str(UAT / "placements.py"), "--base-url", "https://api.nivas.in", "--allow-remote",
+                            "--read-only", env={"NIVAS_PROD_HOST": "api.nivas.in"})
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("production", p.stderr)
+
+    def test_vendor_script_is_guarded_too(self):
+        p = self.run_script(str(UAT / "vendors.py"), "--base-url", "https://uat.example.org")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("--allow-remote", p.stderr)
+
+    def test_list_needs_no_stack(self):
+        p = self.run_script(str(UAT / "placements.py"), "--list")
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("uat.placements.UAT-238", p.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

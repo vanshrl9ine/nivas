@@ -2,12 +2,25 @@
 #
 #   docker compose -f infra/docker-compose.yml up -d                 # backing services only
 #   docker compose -f infra/docker-compose.yml --profile apps up -d --build   # + all ten services
+#   docker compose -f infra/docker-compose.yml --env-file infra/local.env --profile apps up -d --build
+#                                                  # the same, with the local vendor stand-ins switched on
 #
 # Without the apps profile, run services on the host (./mvnw -pl services/<name>
 # spring-boot:run); their defaults point at localhost and these ports.
+# `source scripts/env.sh stack` exports the same local values as infra/local.env
+# for services run on the host.
+#
+# Vendor stand-ins (backlog BE1-13): MinIO is the S3-compatible photo store
+# (API :9000, console :9001; buckets nivas-uploads, private, and nivas-media,
+# public read, created by the one-shot "mc" job) and Mailpit catches all email
+# (SMTP :1025, UI and API :8025). Every adapter variable below is passed through
+# only when it is set (in the shell or an --env-file); without infra/local.env
+# nothing is set and every service keeps its own default, which is "off"
+# (logging email, uploads disabled, paid plans off, the mock gateway).
 #
 # Everything binds to localhost only. Credentials here are development
-# defaults and are deliberately committed — never reuse them anywhere real.
+# defaults (all dev-only-…) and are deliberately committed — never reuse them
+# anywhere real.
 
 name: nivas
 
@@ -174,6 +187,63 @@ services:
     profiles: ["observability"]
     restart: unless-stopped
 
+  # S3-compatible object storage for listing photos (DEC-13). The browser PUTs
+  # originals straight here with presigned URLs, so the web origins are allowed
+  # by CORS. NIVAS_MINIO_IMAGE / NIVAS_MC_IMAGE override the images.
+  minio:
+    image: ${NIVAS_MINIO_IMAGE:-minio/minio:RELEASE.2025-04-22T22-12-26Z}
+    container_name: nivas-minio
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: dev-only-minio-root
+      MINIO_ROOT_PASSWORD: dev-only-minio-root-password-change-me
+      MINIO_API_CORS_ALLOW_ORIGIN: "${NIVAS_MINIO_CORS_ORIGINS:-http://localhost:3000,http://localhost:3100,http://localhost:3101,http://localhost:3102,http://localhost:3103,http://localhost:3104,http://localhost:3105,http://localhost:3106,http://localhost:3107,http://localhost:3108,http://localhost:3109,http://localhost:3110}"
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # One-shot: buckets, the public-read policy on nivas-media, the 7-day
+  # lifecycle on nivas-uploads/incoming/, and the service's own access key
+  # (limited to the two buckets). Safe to run again.
+  mc:
+    image: ${NIVAS_MC_IMAGE:-minio/mc:RELEASE.2025-04-16T18-13-26Z}
+    container_name: nivas-minio-init
+    entrypoint: ["/bin/sh", "/init/init-buckets.sh"]
+    environment:
+      MINIO_URL: http://minio:9000
+      MINIO_ROOT_USER: dev-only-minio-root
+      MINIO_ROOT_PASSWORD: dev-only-minio-root-password-change-me
+      NIVAS_MEDIA_S3_ACCESS_KEY: dev-only-nivas-media-key
+      NIVAS_MEDIA_S3_SECRET_KEY: dev-only-nivas-media-secret-change-me
+    volumes:
+      - ./minio:/init:ro
+    depends_on:
+      minio:
+        condition: service_healthy
+    restart: "no"
+
+  # Catches every email the stack sends; nothing leaves the machine.
+  # UI http://localhost:8025, API GET http://localhost:8025/api/v1/messages.
+  mailpit:
+    image: ${NIVAS_MAILPIT_IMAGE:-axllent/mailpit:v1.27}
+    container_name: nivas-mailpit
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+      MP_MAX_MESSAGES: "5000"
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+    restart: unless-stopped
+
   identity-service:
     <<: *service
     build:
@@ -189,6 +259,11 @@ services:
       NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
       NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/identity"
       NIVAS_OTP_URL: "http://otp-service:8089"
+      # Passed through only when set (shell or --env-file); unset keeps the service default.
+      NIVAS_ENV:
+      NIVAS_ADMIN_EMAILS:
+      NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL:
+      NIVAS_CLIENT_OTP:
     ports:
       - "127.0.0.1:8081:8081"
     depends_on:
@@ -213,6 +288,11 @@ services:
       NIVAS_JWKS_URI: "http://identity-service:8081/.well-known/jwks.json"
       NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
       NIVAS_OTP_PEPPER: "dev-only-otp-pepper-change-me-0123456789"
+      # SMS codes are handed to notification-service synchronously (§3.17.1).
+      NIVAS_NOTIFICATION_URL: "http://notification-service:8088"
+      # Passed through only when set (shell or --env-file); unset keeps the service default.
+      NIVAS_ENV:
+      NIVAS_CLIENT_SECRET:
     ports:
       - "127.0.0.1:8089:8089"
     depends_on:
@@ -235,6 +315,26 @@ services:
       NIVAS_JWKS_URI: "http://identity-service:8081/.well-known/jwks.json"
       NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
       NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/listing"
+      # Passed through only when set (shell or --env-file); unset keeps the service default.
+      NIVAS_ENV:
+      NIVAS_MEDIA_UPLOADS_ENABLED:
+      NIVAS_MEDIA_S3_ENDPOINT:
+      NIVAS_MEDIA_S3_PRESIGN_ENDPOINT:
+      NIVAS_MEDIA_S3_REGION:
+      NIVAS_MEDIA_S3_PATH_STYLE:
+      NIVAS_MEDIA_S3_ACCESS_KEY:
+      NIVAS_MEDIA_S3_SECRET_KEY:
+      NIVAS_MEDIA_BUCKET_UPLOADS:
+      NIVAS_MEDIA_BUCKET_PUBLIC:
+      NIVAS_MEDIA_BASE_URL:
+      NIVAS_MEDIA_ORPHAN_TTL:
+      NIVAS_IMAGE_URL_HOSTS:
+      NIVAS_RERA_REQUIRED_STATES:
+      NIVAS_REPORT_ACK_SLA:
+      NIVAS_GA_MP_ENABLED:
+      NIVAS_GA_MEASUREMENT_ID:
+      NIVAS_GA_API_SECRET:
+      NIVAS_GA_MP_BASE_URL:
     ports:
       - "127.0.0.1:8082:8082"
     depends_on:
@@ -262,6 +362,12 @@ services:
       NIVAS_LISTING_URL: "http://listing-service:8082"
       NIVAS_MONETIZATION_URL: "http://monetization-service:8086"
       NIVAS_CLIENT_SECRET: "dev-search-secret"
+      # Passed through only when set (shell or --env-file); unset keeps the service default.
+      NIVAS_ENV:
+      NIVAS_PROMOTION_TOKEN_SECRET:
+      NIVAS_PROMOTION_TOKEN_SECRET_PREVIOUS:
+      NIVAS_TRENDING_MIN_VIEWS:
+      NIVAS_TRENDING_MIN_LISTINGS:
     ports:
       - "127.0.0.1:8083:8083"
     depends_on:
@@ -288,6 +394,11 @@ services:
       NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/lead"
       NIVAS_LISTING_URL: "http://listing-service:8082"
       NIVAS_CLIENT_SECRET: "dev-lead-secret"
+      # Passed through only when set (shell or --env-file); unset keeps the service default.
+      NIVAS_ENV:
+      NIVAS_LEAD_VERIFY_SECRET:
+      NIVAS_LEAD_VERIFY_SECRET_PREVIOUS:
+      NIVAS_LEAD_OTP_REQUIRED:
     ports:
       - "127.0.0.1:8084:8084"
     depends_on:
@@ -315,6 +426,11 @@ services:
       NIVAS_LISTING_URL: "http://listing-service:8082"
       NIVAS_SEARCH_URL: "http://search-service:8083"
       NIVAS_CLIENT_SECRET: "dev-engagement-secret"
+      # Passed through only when set (shell or --env-file); unset keeps the service default.
+      NIVAS_ENV:
+      NIVAS_UNSUBSCRIBE_TOKEN_SECRET:
+      NIVAS_UNSUBSCRIBE_TOKEN_SECRET_PREVIOUS:
+      NIVAS_ALERT_DIGEST_CRON:
     ports:
       - "127.0.0.1:8085:8085"
     depends_on:
@@ -341,6 +457,26 @@ services:
       NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/monetization"
       NIVAS_LISTING_URL: "http://listing-service:8082"
       NIVAS_CLIENT_SECRET: "dev-monetization-secret"
+      # Passed through only when set (shell or --env-file); unset keeps the service default.
+      NIVAS_ENV:
+      NIVAS_PAID_PLANS_ENABLED:
+      NIVAS_PLACEMENT_SURFACES_LIVE:
+      NIVAS_EMAIL_PROVIDER:
+      NIVAS_ORDER_PENDING_TTL:
+      NIVAS_PAYMENT_GATEWAY:
+      NIVAS_WEBHOOK_SECRET:
+      NIVAS_RAZORPAY_KEY_ID:
+      NIVAS_RAZORPAY_KEY_SECRET:
+      NIVAS_RAZORPAY_WEBHOOK_SECRET:
+      NIVAS_RAZORPAY_BASE_URL:
+      NIVAS_GSTIN:
+      NIVAS_GST_STATE_CODE:
+      NIVAS_LEGAL_NAME:
+      NIVAS_REGISTERED_ADDRESS:
+      NIVAS_GA_MP_ENABLED:
+      NIVAS_GA_MEASUREMENT_ID:
+      NIVAS_GA_API_SECRET:
+      NIVAS_GA_MP_BASE_URL:
     ports:
       - "127.0.0.1:8086:8086"
     depends_on:
@@ -363,6 +499,10 @@ services:
       NIVAS_JWKS_URI: "http://identity-service:8081/.well-known/jwks.json"
       NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
       NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/analytics"
+      # Passed through only when set (shell or --env-file); unset keeps the service default.
+      NIVAS_ENV:
+      NIVAS_PROMOTION_TOKEN_SECRET:
+      NIVAS_PROMOTION_TOKEN_SECRET_PREVIOUS:
     ports:
       - "127.0.0.1:8087:8087"
     depends_on:
@@ -389,6 +529,39 @@ services:
       # (docker logs nivas-notification-service). Opt in with
       # NIVAS_LOG_OTP_CODES=true on the compose command; never in production.
       NIVAS_LOG_OTP_CODES: "${NIVAS_LOG_OTP_CODES:-false}"
+      # Passed through only when set (shell or --env-file); unset keeps the service default.
+      NIVAS_ENV:
+      NIVAS_SITE_URL:
+      NIVAS_POSTAL_ADDRESS:
+      NIVAS_UNSUBSCRIBE_TOKEN_SECRET:
+      NIVAS_UNSUBSCRIBE_TOKEN_SECRET_PREVIOUS:
+      NIVAS_SMS_CALLBACK_SECRET:
+      NIVAS_SMS_CALLBACK_SECRET_PREVIOUS:
+      NIVAS_EMAIL_PROVIDER:
+      NIVAS_SMTP_HOST:
+      NIVAS_SMTP_PORT:
+      NIVAS_SMTP_USERNAME:
+      NIVAS_SMTP_PASSWORD:
+      NIVAS_SMTP_STARTTLS:
+      NIVAS_EMAIL_FROM:
+      NIVAS_EMAIL_REPLY_TO:
+      NIVAS_NOTIFY_MAX_ATTEMPTS:
+      NIVAS_SMS_PROVIDER:
+      NIVAS_SMS_BASE_URL:
+      NIVAS_SMS_ACCOUNT_SID:
+      NIVAS_SMS_API_KEY:
+      NIVAS_SMS_API_TOKEN:
+      NIVAS_SMS_SENDER_ID:
+      NIVAS_SMS_DLT_ENTITY_ID:
+      NIVAS_SMS_DLT_TEMPLATE_IDS:
+      NIVAS_SMS_DAILY_CAP:
+      NIVAS_PUBLIC_API_URL:
+      NIVAS_WHATSAPP_ENABLED:
+      NIVAS_WHATSAPP_API_BASE:
+      NIVAS_WHATSAPP_PHONE_NUMBER_ID:
+      NIVAS_WHATSAPP_TOKEN:
+      NIVAS_WHATSAPP_APP_SECRET:
+      NIVAS_WHATSAPP_TEMPLATES:
     ports:
       - "127.0.0.1:8088:8088"
     depends_on:
@@ -415,6 +588,14 @@ services:
       NIVAS_MONETIZATION_URL: "http://monetization-service:8086"
       NIVAS_ANALYTICS_URL: "http://analytics-service:8087"
       NIVAS_NOTIFICATION_URL: "http://notification-service:8088"
+      # Passed through only when set (shell or --env-file); unset keeps the service default.
+      NIVAS_ENV:
+      NIVAS_ALLOWED_ORIGINS:
+      NIVAS_EDGE_PERMITS:
+      NIVAS_EDGE_TRUSTED_KEY:
+      NIVAS_EDGE_TRUSTED_PERMITS:
+      NIVAS_MANAGEMENT_PORT:
+      NIVAS_LB_CIDR_REGEX:
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
@@ -422,6 +603,7 @@ services:
         condition: service_healthy
 
 volumes:
+  minio-data:
   postgres-data:
   redis-data:
   elasticsearch-data:

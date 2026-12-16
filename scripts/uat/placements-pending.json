@@ -1,0 +1,21 @@
+{
+  "_comment": "Placement UAT rows (scripts/uat/placements.py) whose ticket has not reached the target stack: they run and report PENDING, not FAIL. A listed row that passes reports FIXED: delete its line. Never add a line to hide a regression. Baseline: integration after wave 1 (round2/qa1, 2026-12-16); the shared stack still runs main 7eaa5d8.",
+  "uat.placements.UAT-139": "BE2-13 (merged; on the shared stack after the next redeploy)",
+  "uat.placements.UAT-142": "BE2-15 (+BE2-14 placement ids, BE2-18 order placements)",
+  "uat.placements.UAT-142.close": "BE2-15, BE2-04",
+  "uat.placements.UAT-143": "BE2-15",
+  "uat.placements.UAT-144": "BE2-15",
+  "uat.placements.PL-6": "BE2-15",
+  "uat.placements.UAT-156": "BE2-14, BE2-20 (scope preview)",
+  "uat.placements.UAT-157": "BE2-15",
+  "uat.placements.UAT-159": "BE2-15",
+  "uat.placements.UAT-149": "BE2-16, BE2-18 (delivery report)",
+  "uat.placements.UAT-166": "BE2-16, BE2-18, BE3-09 (promotionToken on enquiries)",
+  "uat.placements.UAT-167": "BE2-18",
+  "uat.placements.UAT-169": "BE2-20",
+  "uat.placements.UAT-170": "BE2-20",
+  "uat.placements.UAT-171": "BE2-04",
+  "uat.placements.UAT-165": "BE2-13, BE2-14 (national ALERT_SPONSOR capacity)",
+  "uat.placements.UAT-238": "BE2-04 (admin placement cancel)",
+  "uat.placements.UAT-141": "BE2-13 to BE2-18 (every surface row)"
+}

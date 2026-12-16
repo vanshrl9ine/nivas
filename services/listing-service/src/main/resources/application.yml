@@ -71,7 +71,7 @@ nivas:
   cache:
     default-ttl: 60s
     ttls:
-      property-detail: 10m
+      property-public: 10m
       localities: 6h
   listing:
     active-period: 60d
