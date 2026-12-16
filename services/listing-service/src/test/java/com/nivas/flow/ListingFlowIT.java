@@ -348,11 +348,14 @@ class ListingFlowIT {
                 Map.entry(Map.of("floorNumber", -5), "floorNumber"),
                 Map.entry(Map.of("totalFloors", 0), "totalFloors"),
                 Map.entry(Map.of("builtUpAreaSqft", 100, "carpetAreaSqft", 2000), "builtUpAreaSqft"),
-                // Wave-2 privacy gate: a RERA id is a registration number, never free text.
+                // Wave-2 privacy gate (DEC-82/82a): a RERA id is a registration number, never free text.
                 Map.entry(Map.of("reraId", "call 9876543210"), "reraId"),
                 Map.entry(Map.of("reraId", "PRM/KA/RERA/9876543210"), "reraId"),
+                Map.entry(Map.of("reraId", "RERA 1 98765 43210"), "reraId"),
+                Map.entry(Map.of("reraId", "RERA 98765  43210"), "reraId"),
                 Map.entry(Map.of("reraId", "rera@seller.in"), "reraId"),
                 Map.entry(Map.of("reraId", "123456789"), "reraId"),
+                Map.entry(Map.of("reraId", "letters only"), "reraId"),
                 Map.entry(Map.of("reraId", "P51"), "reraId"),
                 // ...and a pasted photo link carries no seller-chosen query or fragment.
                 Map.entry(Map.of("images", List.of(Map.of("url", "https://cdn.test/1.jpg?c=9876543210"))),
@@ -379,7 +382,12 @@ class ListingFlowIT {
                 .retrieve().toEntity(JsonNode.class);
         assertThat(fine.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         assertThat(fine.getBody().get("reraId").asString()).isEqualTo("PRM/KA/RERA/1251/309/PR/180209/001539");
-        for (String rera : List.of("P51800012345", "UPRERAPRJ12345", "RAJ-P-2019-1234")) {
+        var refusedRera = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of(), Map.of("reraId", "RERA 98765 43210"))).retrieve().toEntity(JsonNode.class);
+        assertThat(refusedRera.getBody().get("code").asString()).isEqualTo("invalid_parameter");
+        assertThat(refusedRera.getBody().get("errors").get(0).get("code").asString()).isEqualTo("invalid_parameter");
+        for (String rera : List.of("P51800012345", "PRM/KA/RERA/1251/309/PR/171014/000287", "UPRERAPRJ12345",
+                "RAJ-P-2019-1234")) {
             assertThat(put(existing, Map.of("reraId", rera)).get("reraId").asString()).isEqualTo(rera);
         }
         // An empty RERA field means none.

@@ -92,10 +92,8 @@ public final class PropertyDtos {
             @Min(-90) @Max(90) Double latitude,
             @Min(-180) @Max(180) Double longitude,
 
-            /** A RERA registration number ({@link com.nivas.catalog.ReraIds}); never free text. */
-            @Size(max = 64)
-            @Pattern(regexp = com.nivas.catalog.ReraIds.OPTIONAL_PATTERN, message = com.nivas.catalog.ReraIds.MESSAGE)
-            String reraId,
+            /** A RERA registration number, checked against {@link com.nivas.catalog.ReraIds} (DEC-82). */
+            @Size(max = 64) String reraId,
 
             /** Defaults to READY_TO_MOVE when a seller does not say. */
             PossessionStatus possessionStatus,

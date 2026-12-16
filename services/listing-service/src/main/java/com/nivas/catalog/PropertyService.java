@@ -521,7 +521,7 @@ public class PropertyService {
                 city.state(), request.pincode(), request.latitude(), request.longitude());
 
         property.setAvailableFrom(request.availableFrom());
-        property.setReraId(request.reraId() == null || request.reraId().isBlank() ? null : request.reraId().trim());
+        property.setReraId(reraId(request.reraId()));
         property.updateAttributes(request.possessionStatus(), request.tenantPreference(), request.facing());
 
         Set<Amenity> amenities = request.amenities() == null ? EnumSet.noneOf(Amenity.class) : request.amenities();
@@ -540,5 +540,21 @@ public class PropertyService {
             return;
         }
         throw new ForbiddenException("You can only manage your own listings");
+    }
+
+    /**
+     * A blank RERA id means none; anything else must pass the public RERA rule
+     * (DEC-82/82a) and is stored as the website shows it, normalised.
+     */
+    static String reraId(String requested) {
+        if (requested == null || requested.isBlank()) {
+            return null;
+        }
+        String value = ReraIds.publicValue(requested);
+        if (value == null) {
+            throw new com.nivas.common.exception.InvalidParameterException("reraId is not a RERA registration number",
+                    List.of(new ApiException.FieldError("reraId", "invalid_parameter", ReraIds.MESSAGE)));
+        }
+        return value;
     }
 }

@@ -27,7 +27,7 @@ public record SellerSummary(String displayName, SellerType type, boolean phoneVe
         boolean agent = type == SellerType.AGENT;
         return new SellerSummary(displayName(profile.getFullName(), type), type, profile.isPhoneVerified(),
                 agent ? profile.getAgencyName() : null,
-                agent && ReraIds.isValid(profile.getAgentReraNumber()) ? profile.getAgentReraNumber() : null,
+                agent ? ReraIds.publicValue(profile.getAgentReraNumber()) : null,
                 agent ? profile.getAgentReraState() : null);
     }
 
