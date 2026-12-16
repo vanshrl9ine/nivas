@@ -1,0 +1,44 @@
+package com.nivas.auth;
+
+import org.springframework.http.HttpStatus;
+
+import com.nivas.common.exception.ApiException;
+
+/**
+ * The identity errors the website branches on, each with its own stable
+ * {@code code} (backlog §3.7).
+ */
+public final class AuthErrors {
+
+    private AuthErrors() {
+    }
+
+    /** No code could be sent by text message right now: the provider is off, failing or out of budget. */
+    public static class SmsUnavailable extends ApiException {
+        public SmsUnavailable() {
+            super(HttpStatus.SERVICE_UNAVAILABLE, "sms_unavailable",
+                    "We couldn't send a code right now. Try again in a few minutes.");
+        }
+    }
+
+    /** A reset link or code that is unknown, used, replaced or expired. Never says which. */
+    public static class InvalidToken extends ApiException {
+        public InvalidToken(String message) {
+            super(HttpStatus.BAD_REQUEST, "invalid_token", message);
+        }
+    }
+
+    /** A phone verification code that is wrong or has expired. */
+    public static class InvalidCode extends ApiException {
+        public InvalidCode() {
+            super(HttpStatus.BAD_REQUEST, "invalid_code", "That code is wrong or has expired");
+        }
+    }
+
+    /** The number is already the verified phone of another account. */
+    public static class PhoneInUse extends ApiException {
+        public PhoneInUse() {
+            super(HttpStatus.CONFLICT, "phone_in_use", "This number is already used by another account");
+        }
+    }
+}

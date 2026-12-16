@@ -33,7 +33,6 @@ import com.nivas.billing.invoice.InvoiceRepository;
 import com.nivas.billing.invoice.InvoiceService;
 import com.nivas.common.PageResponse;
 import com.nivas.common.exception.BadRequestException;
-import com.nivas.common.exception.ConflictException;
 import com.nivas.common.exception.ForbiddenException;
 import com.nivas.common.exception.NotFoundException;
 import com.nivas.contracts.events.EventTypes;
@@ -215,13 +214,16 @@ public class OrderService {
     }
 
     /**
-     * Scoped surfaces need a key, and it is always the listing's own city, or
-     * for locality inventory the listing's own locality — selling a locality
-     * slot keyed by a city name would book a partition nobody ever reads.
+     * Scoped surfaces need a key, and it is always the listing's own city slug,
+     * or for locality inventory the listing's own global locality slug
+     * ({@code bengaluru-koramangala}), both read from the listing replica
+     * (BE2-14, T-05). Selling a locality slot keyed by a city would book a
+     * partition nobody ever reads.
      *
-     * <p>A client may still send {@code city}, but only to restate that scope:
+     * <p>Whatever scope a client sends is ignored, not trusted and not checked:
      * taken unchecked, a seller could promote a listing on another city's home
-     * page, or pay for inventory in a city that does not exist (API-8).
+     * page, or pay for inventory in a city that does not exist (API-8), and the
+     * contract (§3.14) has no scope field at all.
      */
     private String requireScopeFor(SalesPackage salesPackage, String requested, ListingRef listing) {
         boolean needsScope = salesPackage.getSlotsPerSurface().keySet().stream()
@@ -231,16 +233,14 @@ public class OrderService {
         }
         boolean locality = salesPackage.getSlotsPerSurface().keySet().stream()
                 .anyMatch(surface -> surface.getScopeType() == Surface.ScopeType.LOCALITY);
-        String own = locality ? listing.getLocalitySlug() : listing.getCity();
+        String own = locality ? listing.getLocalitySlug() : listing.getCitySlug();
         if (own == null || own.isBlank()) {
             throw new BadRequestException(locality
                     ? "This package promotes a listing in its locality, and this listing has none"
                     : "This package needs a city");
         }
-        if (requested != null && !requested.isBlank() && !requested.trim().equalsIgnoreCase(own.trim())) {
-            throw new BadRequestException(locality
-                    ? "This package promotes a listing in its own locality (" + own + "), not " + requested.trim()
-                    : "This package promotes a listing in its own city (" + own + "), not " + requested.trim());
+        if (requested != null && !requested.isBlank()) {
+            log.debug("Checkout scope sent by the client ignored; the listing's own scope is used");
         }
         return own;
     }
@@ -252,7 +252,7 @@ public class OrderService {
         salesPackage.getSlotsPerSurface().forEach((surface, wanted) -> {
             var availability = placementService.availability(surface, city, from, to);
             if (availability.freeCount() < wanted) {
-                throw new ConflictException(
+                throw new BillingConflictException(BillingConflictException.SOLD_OUT,
                         ("%s is not available for those dates — %d of %d slots free on %s. "
                                 + "Try a later start date.")
                                 .formatted(salesPackage.getName(), availability.freeCount(), wanted, surface));

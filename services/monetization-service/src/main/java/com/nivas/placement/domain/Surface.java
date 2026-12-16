@@ -1,5 +1,7 @@
 package com.nivas.placement.domain;
 
+import com.nivas.common.Slugs;
+
 /**
  * The places a listing can be promoted into.
  *
@@ -99,6 +101,8 @@ public enum Surface {
         if (!isScoped()) {
             return "";
         }
-        return scope == null ? "" : scope.trim().toLowerCase();
+        // Slugs, so "Bengaluru", " bengaluru " and "bengaluru" are one
+        // partition, and so are "New Delhi" and "new-delhi" (BE2-14).
+        return scope == null ? "" : Slugs.slugify(scope);
     }
 }

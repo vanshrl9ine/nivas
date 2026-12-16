@@ -4,6 +4,7 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.JwtException;
@@ -15,11 +16,14 @@ import com.nivas.auth.domain.User;
 import com.nivas.auth.dto.AuthDtos.LoginRequest;
 import com.nivas.auth.dto.AuthDtos.OtpRequestedResponse;
 import com.nivas.auth.dto.AuthDtos.OtpVerifyRequest;
+import com.nivas.auth.dto.AuthDtos.PhoneVerifyRequest;
 import com.nivas.auth.dto.AuthDtos.RegisterRequest;
 import com.nivas.auth.dto.AuthDtos.TokenResponse;
 import com.nivas.auth.dto.AuthDtos.UserResponse;
 import com.nivas.auth.jwt.JwtService;
+import com.nivas.common.exception.ApiException.FieldError;
 import com.nivas.common.exception.ConflictException;
+import com.nivas.common.exception.ValidationException;
 import com.nivas.contracts.events.EventTypes;
 import com.nivas.contracts.identity.Role;
 
@@ -193,6 +197,66 @@ public class AuthService {
                 // The token verified, so the user existed when it was issued.
                 // Reaching here means the account was deleted mid-session.
                 .orElseThrow(() -> new BadCredentialsException("This account no longer exists"));
+    }
+
+    /**
+     * Step one of confirming a number for a signed-in account: texts a
+     * {@code VERIFY_PHONE} code. Refused up front when the number is already
+     * another account's verified phone, so no code is spent on it.
+     */
+    public void requestPhoneVerification(UUID userId, String rawPhone) {
+        String phone = normalisePhone(rawPhone);
+        refuseIfAnotherAccountHas(phone, userId);
+        otpClient.send(phone, OtpClient.PURPOSE_VERIFY_PHONE);
+    }
+
+    /**
+     * Step two: a correct code makes the number this account's verified phone
+     * (replacing any earlier one) and tells the other services, whose seller
+     * and contact replicas read {@code phoneVerified} (DEC-01 reveal rule).
+     */
+    @Transactional
+    public UserResponse verifyPhone(UUID userId, PhoneVerifyRequest request) {
+        String phone = normalisePhone(request.phone());
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new BadCredentialsException("This account no longer exists"));
+        refuseIfAnotherAccountHas(phone, userId);
+        if (!otpClient.verify(phone, request.code(), OtpClient.PURPOSE_VERIFY_PHONE)) {
+            throw new AuthErrors.InvalidCode();
+        }
+        if (user.isPhoneVerified() && phone.equals(user.getPhone())) {
+            return UserResponse.from(user);
+        }
+        user.markPhoneVerified(phone);
+        User saved;
+        try {
+            saved = userRepository.saveAndFlush(user);
+        } catch (DataIntegrityViolationException ex) {
+            // Another account verified the same number between our check and
+            // this write; the partial unique index decided.
+            throw new AuthErrors.PhoneInUse();
+        }
+        publish(saved, EventTypes.USER_UPDATED);
+        log.info("User {} verified a phone number", saved.getId());
+        return UserResponse.from(saved);
+    }
+
+    private void refuseIfAnotherAccountHas(String phone, UUID userId) {
+        if (userRepository.findByPhoneAndPhoneVerifiedTrue(phone).filter(other -> !other.getId().equals(userId))
+                .isPresent()) {
+            throw new AuthErrors.PhoneInUse();
+        }
+    }
+
+    /**
+     * BCrypt reads 72 bytes at most; bean validation counts characters. Bytes,
+     * not characters: 25 "€" are 75 bytes.
+     */
+    static void checkPasswordBytes(String password, String field) {
+        if (password != null && password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
+            throw new ValidationException("Some fields need attention", java.util.List.of(new FieldError(field,
+                    "Password is too long; use at most 72 characters (fewer if it has non-Latin characters)")));
+        }
     }
 
     /**

@@ -39,6 +39,13 @@ class PropertyMappingResourceTest {
     }
 
     @Test
+    @DisplayName("the mapping carries the version the code expects (bump both together)")
+    void mappingVersionMatchesTheCode() {
+        assertThat(load("elasticsearch/property-mapping.json").path("_meta").path("mappingVersion").asInt())
+                .isEqualTo(PropertyDocument.MAPPING_VERSION);
+    }
+
+    @Test
     @DisplayName("the mapping is strict, so unknown fields fail loudly")
     void mappingIsStrict() {
         assertThat(load("elasticsearch/property-mapping.json").path("dynamic").asText())

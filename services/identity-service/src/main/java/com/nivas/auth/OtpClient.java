@@ -21,7 +21,9 @@ import tools.jackson.databind.JsonNode;
 @Component
 public class OtpClient {
 
+    /** otp-service's purposes; part of its keys, so a code for one never verifies another. */
     static final String PURPOSE_LOGIN = "LOGIN";
+    static final String PURPOSE_VERIFY_PHONE = "VERIFY_PHONE";
 
     private final ServiceClients clients;
 
@@ -30,10 +32,19 @@ public class OtpClient {
     }
 
     public Sent send(String phone) {
+        return send(phone, PURPOSE_LOGIN);
+    }
+
+    /**
+     * Asks otp-service to text a code. It answers only once the SMS provider has
+     * taken the message (BE3-07), so any failure here means no code was sent,
+     * and the caller is told {@code sms_unavailable} rather than "code sent".
+     */
+    public Sent send(String phone, String purpose) {
         try {
             JsonNode body = clients.call("otp", () -> clients.forService("otp").post()
                     .uri("/internal/otp/send")
-                    .body(Map.of("purpose", PURPOSE_LOGIN, "address", phone, "channel", "SMS"))
+                    .body(Map.of("purpose", purpose, "address", phone, "channel", "SMS"))
                     .retrieve()
                     .body(JsonNode.class));
             return new Sent(body.path("resendAfterSeconds").asLong(30), body.path("expiresInSeconds").asLong(600));
@@ -45,15 +56,21 @@ public class OtpClient {
         } catch (HttpClientErrorException ex) {
             throw ex;
         } catch (RuntimeException ex) {
-            throw new ServiceUnavailableException("Codes cannot be sent right now. Try again shortly.");
+            // otp-service's own 503 sms_unavailable, its timeout, or it being
+            // down: in every case nothing was sent.
+            throw new AuthErrors.SmsUnavailable();
         }
     }
 
     public boolean verify(String phone, String code) {
+        return verify(phone, code, PURPOSE_LOGIN);
+    }
+
+    public boolean verify(String phone, String code, String purpose) {
         try {
             JsonNode body = clients.call("otp", () -> clients.forService("otp").post()
                     .uri("/internal/otp/verify")
-                    .body(Map.of("purpose", PURPOSE_LOGIN, "address", phone, "code", code))
+                    .body(Map.of("purpose", purpose, "address", phone, "code", code))
                     .retrieve()
                     .body(JsonNode.class));
             return body != null && body.path("verified").asBoolean(false);

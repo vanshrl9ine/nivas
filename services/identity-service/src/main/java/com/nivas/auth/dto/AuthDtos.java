@@ -86,6 +86,38 @@ public final class AuthDtos {
     }
 
     /**
+     * Exactly one of {@code email} or {@code phone}. The answer is the same
+     * whether or not an account matches.
+     */
+    public record ForgotPasswordRequest(
+            @Email @Size(max = 254) String email,
+            @Pattern(regexp = "^\\+?[0-9 ]{10,18}$", message = "Enter a valid mobile number") String phone) {
+    }
+
+    /**
+     * Either {@code token} (from the emailed link) or {@code phone} and
+     * {@code code} (from the text message), plus the new password, which follows
+     * the registration rules.
+     */
+    public record ResetPasswordRequest(
+            @Size(max = 200) String token,
+            @Pattern(regexp = "^\\+?[0-9 ]{10,18}$", message = "Enter a valid mobile number") String phone,
+            @Pattern(regexp = "^[0-9]{6}$", message = "The code is 6 digits") String code,
+            @NotBlank @Size(min = 12, max = 72,
+                    message = "Password must be between 12 and 72 characters") String newPassword) {
+    }
+
+    /** A number the signed-in user wants to confirm as theirs. */
+    public record PhoneRequest(
+            @NotBlank @Pattern(regexp = "^\\+?[0-9 ]{10,18}$", message = "Enter a valid mobile number") String phone) {
+    }
+
+    public record PhoneVerifyRequest(
+            @NotBlank @Pattern(regexp = "^\\+?[0-9 ]{10,18}$", message = "Enter a valid mobile number") String phone,
+            @NotBlank @Pattern(regexp = "^[0-9]{6}$", message = "The code is 6 digits") String code) {
+    }
+
+    /**
      * The same body whether or not the number has an account, so the endpoint
      * cannot be used to find out who is registered.
      */

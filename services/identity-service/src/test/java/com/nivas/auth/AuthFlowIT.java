@@ -26,6 +26,9 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -508,7 +511,285 @@ class AuthFlowIT {
                 .toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
     }
 
+    // ---- password reset (BE3-02) -------------------------------------------------------------
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void anEmailedResetLinkWorksOnceRevokesSessionsAndVerifiesTheAddress(CapturedOutput output) {
+        String email = uniqueEmail();
+        String userId = register(email, PASSWORD, "OWNER").getBody().get("user").get("id").asString();
+        String oldRefresh = login(email, PASSWORD).getBody().get("refreshToken").asString();
+
+        ResponseEntity<JsonNode> known = forgot(Map.of("email", email.toUpperCase()), randomIp());
+        ResponseEntity<JsonNode> unknown = forgot(Map.of("email", uniqueEmail()), randomIp());
+        assertThat(known.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(unknown.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(known.getBody().toString()).isEqualTo("{}").isEqualTo(unknown.getBody().toString());
+
+        JsonNode request = resetRequest(userId);
+        assertThat(request.get("template").asString()).isEqualTo("auth.password_reset_email");
+        assertThat(request.get("channel").asString()).isEqualTo("EMAIL");
+        assertThat(request.get("recipientId").asString()).isEqualTo(userId);
+        String token = request.get("params").get("token").asString();
+        assertThat(request.get("params").get("url").asString()).isEqualTo("/reset-password?token=" + token);
+        assertThat(request.get("params").get("expiresInMinutes").asString()).isEqualTo("30");
+        assertThat(jdbc.queryForObject("SELECT secret_hash FROM password_reset_tokens WHERE user_id = ?::uuid",
+                String.class, userId)).as("only a hash is stored").doesNotContain(token);
+
+        String newPassword = "a brand new passphrase";
+        assertThat(reset(Map.of("token", token, "newPassword", newPassword)).getStatusCode())
+                .isEqualTo(HttpStatus.NO_CONTENT);
+
+        assertThat(refresh(oldRefresh).getStatusCode()).as("sessions from before the reset")
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(login(email, PASSWORD).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        JsonNode signedIn = login(email, newPassword).getBody();
+        assertThat(signedIn.get("user").get("emailVerified").asBoolean())
+                .as("reading the reset mail proves the address").isTrue();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM outbox_events WHERE aggregate_id = ? AND event_type = 'user.updated'
+                  AND (payload -> 'payload' ->> 'emailVerified')::boolean""", Long.class, userId)).isEqualTo(1L);
+
+        ResponseEntity<JsonNode> again = reset(Map.of("token", token, "newPassword", "yet another passphrase"));
+        assertThat(again.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(again.getBody().get("code").asString()).isEqualTo("invalid_token");
+
+        assertThat(output.getAll()).as("the link token is never logged").doesNotContain(token);
+    }
+
+    @Test
+    void aResetLinkExpiresAfterThirtyMinutesAndOnlyTheNewestWorks() {
+        String email = uniqueEmail();
+        String userId = register(email, PASSWORD, null).getBody().get("user").get("id").asString();
+
+        forgot(Map.of("email", email), randomIp());
+        String first = resetRequest(userId).get("params").get("token").asString();
+        Long minutes = jdbc.queryForObject("""
+                SELECT round(extract(epoch FROM expires_at - created_at) / 60) FROM password_reset_tokens
+                WHERE user_id = ?::uuid""", Long.class, userId);
+        assertThat(minutes).isEqualTo(30L);
+
+        forgot(Map.of("email", email), randomIp());
+        String second = latestResetRequest(userId).get("params").get("token").asString();
+        assertThat(second).isNotEqualTo(first);
+        assertThat(reset(Map.of("token", first, "newPassword", "replaced link passphrase")).getBody()
+                .get("code").asString()).as("superseded by the newer request").isEqualTo("invalid_token");
+
+        jdbc.update("UPDATE password_reset_tokens SET expires_at = now() - interval '1 second' WHERE user_id = ?::uuid",
+                userId);
+        assertThat(reset(Map.of("token", second, "newPassword", "expired link passphrase")).getBody()
+                .get("code").asString()).isEqualTo("invalid_token");
+        assertThat(login(email, PASSWORD).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        ResponseEntity<JsonNode> weak = reset(Map.of("token", second, "newPassword", "short"));
+        assertThat(weak.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(weak.getBody().get("code").asString()).isEqualTo("validation_failed");
+        assertThat(weak.getBody().get("errors").get(0).get("field").asString()).isEqualTo("newPassword");
+
+        ResponseEntity<JsonNode> both = forgot(Map.of("email", email, "phone", "9876543210"), randomIp());
+        assertThat(both.getBody().get("code").asString()).isEqualTo("validation_failed");
+    }
+
+    @Test
+    void knownAndUnknownAddressesTakeTheSameTime() {
+        String email = uniqueEmail();
+        register(email, PASSWORD, null);
+        // Warm both paths (JIT, connection pool, prepared statements) before timing.
+        for (int i = 0; i < 3; i++) {
+            forgot(Map.of("email", uniqueEmail()), randomIp());
+        }
+        forgot(Map.of("email", email), randomIp());
+
+        List<Long> known = new ArrayList<>();
+        List<Long> unknown = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            known.add(timed(() -> forgot(Map.of("email", email), randomIp())));
+            unknown.add(timed(() -> forgot(Map.of("email", uniqueEmail()), randomIp())));
+        }
+        long gap = Math.abs(median(known) - median(unknown));
+        assertThat(gap).as("median known %s ms vs unknown %s ms", known, unknown).isLessThan(50);
+    }
+
+    @Test
+    void aTextedResetCodeDiesAfterFiveWrongGuesses() {
+        String digits = randomMobile();
+        String userId = verifyOtp(digits, VALID_CODE, "Phone Person").getBody().get("user").get("id").asString();
+
+        assertThat(forgot(Map.of("phone", digits), randomIp()).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        JsonNode request = resetRequest(userId);
+        assertThat(request.get("template").asString()).isEqualTo("auth.password_reset_sms");
+        assertThat(request.get("channel").asString()).isEqualTo("SMS");
+        assertThat(request.get("address").asString()).isEqualTo("+91" + digits);
+        String code = request.get("params").get("code").asString();
+        String wrong = code.equals("000000") ? "111111" : "000000";
+
+        for (int i = 0; i < 5; i++) {
+            ResponseEntity<JsonNode> miss = reset(Map.of("phone", digits, "code", wrong,
+                    "newPassword", "guessing passphrase"));
+            assertThat(miss.getBody().get("code").asString()).isEqualTo("invalid_token");
+        }
+        assertThat(reset(Map.of("phone", digits, "code", code, "newPassword", "too late passphrase"))
+                .getStatusCode()).as("locked out after five wrong codes").isEqualTo(HttpStatus.BAD_REQUEST);
+
+        forgot(Map.of("phone", "+91 " + digits), randomIp());
+        String fresh = latestResetRequest(userId).get("params").get("code").asString();
+        assertThat(reset(Map.of("phone", digits, "code", fresh, "newPassword", "texted code passphrase"))
+                .getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(jdbc.queryForObject("SELECT password_hash IS NOT NULL FROM users WHERE id = ?::uuid",
+                Boolean.class, userId)).isTrue();
+
+        // An unknown number answers like a known one, and its "code" never works.
+        assertThat(forgot(Map.of("phone", randomMobile()), randomIp()).getStatusCode())
+                .isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(reset(Map.of("phone", randomMobile(), "code", "123456", "newPassword", "nobody passphrase"))
+                .getBody().get("code").asString()).isEqualTo("invalid_token");
+    }
+
+    @Test
+    void forgotPasswordIsLimitedPerAddressAndPerIp() {
+        String email = uniqueEmail();
+        for (int i = 0; i < 5; i++) {
+            assertThat(forgot(Map.of("email", email), randomIp()).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        }
+        ResponseEntity<JsonNode> sixth = forgot(Map.of("email", email.toUpperCase()), randomIp());
+        assertThat(sixth.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(sixth.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isNotBlank();
+
+        String ip = randomIp();
+        for (int i = 0; i < 5; i++) {
+            forgot(Map.of("email", uniqueEmail()), ip);
+        }
+        assertThat(forgot(Map.of("email", uniqueEmail()), ip).getStatusCode())
+                .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    // ---- phone verification for signed-in accounts (BE3-02) ----------------------------------
+
+    @Test
+    void aSignedInAccountVerifiesItsPhoneAndOtherServicesHearOfIt() {
+        String email = uniqueEmail();
+        JsonNode registered = register(email, PASSWORD, "OWNER").getBody();
+        String userId = registered.get("user").get("id").asString();
+        String access = registered.get("accessToken").asString();
+        String digits = randomMobile();
+
+        assertThat(phoneRequest(access, digits).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        OtpCall send = OTP_CALLS.getFirst();
+        assertThat(send.path()).isEqualTo("/internal/otp/send");
+        assertThat(send.body().get("purpose").asString()).isEqualTo("VERIFY_PHONE");
+        assertThat(send.body().get("address").asString()).isEqualTo("+91" + digits);
+
+        ResponseEntity<JsonNode> wrong = phoneVerify(access, digits, "000000");
+        assertThat(wrong.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(wrong.getBody().get("code").asString()).isEqualTo("invalid_code");
+
+        ResponseEntity<JsonNode> verified = phoneVerify(access, digits, VALID_CODE);
+        assertThat(verified.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(verified.getBody().get("phone").asString()).isEqualTo("+91" + digits);
+        assertThat(verified.getBody().get("phoneVerified").asBoolean()).isTrue();
+        assertThat(OTP_CALLS.getLast().body().get("purpose").asString()).isEqualTo("VERIFY_PHONE");
+        assertThat(me(access).getBody().get("phoneVerified").asBoolean()).isTrue();
+
+        // Listing and lead keep seller replicas from nivas.user.v1: the change goes out as user.updated.
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM outbox_events WHERE aggregate_id = ? AND event_type = 'user.updated'
+                  AND status = 'PUBLISHED' AND (payload -> 'payload' ->> 'phoneVerified')::boolean""",
+                Long.class, userId)).isEqualTo(1L));
+
+        // The number now signs this same account in by phone.
+        assertThat(verifyOtp(digits, VALID_CODE, null).getBody().get("user").get("id").asString())
+                .isEqualTo(userId);
+
+        // Nobody else can claim it.
+        String other = register(uniqueEmail(), PASSWORD, null).getBody().get("accessToken").asString();
+        int callsBefore = OTP_CALLS.size();
+        ResponseEntity<JsonNode> taken = phoneRequest(other, "+91 " + digits);
+        assertThat(taken.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(taken.getBody().get("code").asString()).isEqualTo("phone_in_use");
+        assertThat(OTP_CALLS).as("no code is spent on a taken number").hasSize(callsBefore);
+        assertThat(phoneVerify(other, digits, VALID_CODE).getBody().get("code").asString())
+                .isEqualTo("phone_in_use");
+
+        // Anonymous callers and service tokens are not a person.
+        assertThat(http.post().uri("/api/v1/auth/me/phone/request").body(Map.of("phone", digits)).retrieve()
+                .toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        String service = token("client_credentials", "lead-service", "dev-lead-secret", null).getBody()
+                .get("access_token").asString();
+        assertThat(phoneRequest(service, digits).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
+    void phoneCodesThatCannotBeSentAreReportedAsSmsUnavailable() {
+        String access = register(uniqueEmail(), PASSWORD, null).getBody().get("accessToken").asString();
+        otpSendStatus = 503;
+        ResponseEntity<JsonNode> refused = phoneRequest(access, randomMobile());
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(refused.getBody().get("code").asString()).isEqualTo("sms_unavailable");
+
+        ResponseEntity<JsonNode> signIn = http.post().uri("/api/v1/auth/otp/request")
+                .body(Map.of("phone", randomMobile())).retrieve().toEntity(JsonNode.class);
+        assertThat(signIn.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(signIn.getBody().get("code").asString()).isEqualTo("sms_unavailable");
+    }
+
     // ---- helpers -----------------------------------------------------------------------------
+
+    private ResponseEntity<JsonNode> forgot(Map<String, String> body, String ip) {
+        return http.post().uri("/api/v1/auth/password/forgot").header("X-Forwarded-For", ip).body(body)
+                .retrieve().toEntity(JsonNode.class);
+    }
+
+    private ResponseEntity<JsonNode> reset(Map<String, String> body) {
+        return http.post().uri("/api/v1/auth/password/reset").header("X-Forwarded-For", randomIp()).body(body)
+                .retrieve().toEntity(JsonNode.class);
+    }
+
+    private ResponseEntity<JsonNode> phoneRequest(String access, String phone) {
+        return http.post().uri("/api/v1/auth/me/phone/request").header("Authorization", "Bearer " + access)
+                .body(Map.of("phone", phone)).retrieve().toEntity(JsonNode.class);
+    }
+
+    private ResponseEntity<JsonNode> phoneVerify(String access, String phone, String code) {
+        return http.post().uri("/api/v1/auth/me/phone/verify").header("Authorization", "Bearer " + access)
+                .body(Map.of("phone", phone, "code", code)).retrieve().toEntity(JsonNode.class);
+    }
+
+    /** The one password-reset notification request recorded for the account. */
+    private JsonNode resetRequest(String userId) {
+        List<String> payloads = resetRequests(userId);
+        assertThat(payloads).hasSize(1);
+        return JSON.readTree(payloads.getFirst()).get("payload");
+    }
+
+    private JsonNode latestResetRequest(String userId) {
+        return JSON.readTree(resetRequests(userId).getLast()).get("payload");
+    }
+
+    private List<String> resetRequests(String userId) {
+        return jdbc.queryForList("""
+                SELECT payload::text FROM outbox_events
+                WHERE aggregate_id = ? AND topic = 'nivas.notification.v1' ORDER BY id""", String.class, userId);
+    }
+
+    private static String randomIp() {
+        ThreadLocalRandom r = ThreadLocalRandom.current();
+        return "10." + r.nextInt(256) + "." + r.nextInt(256) + "." + r.nextInt(1, 255);
+    }
+
+    private static String randomMobile() {
+        return "9" + String.format("%09d", ThreadLocalRandom.current().nextInt(1_000_000_000));
+    }
+
+    private static long timed(Runnable call) {
+        long start = System.nanoTime();
+        call.run();
+        return (System.nanoTime() - start) / 1_000_000;
+    }
+
+    private static long median(List<Long> values) {
+        List<Long> sorted = values.stream().sorted().toList();
+        return (sorted.get((sorted.size() - 1) / 2) + sorted.get(sorted.size() / 2)) / 2;
+    }
 
     private List<Map<String, Object>> adminAudit(String userId) {
         return jdbc.queryForList("""
@@ -638,6 +919,7 @@ class AuthFlowIT {
                     exchange.getResponseHeaders().add("Retry-After", "42");
                     yield "{\"title\":\"Too Many Requests\"}";
                 }
+                case 503 -> "{\"code\":\"sms_unavailable\"}";
                 default -> "{\"title\":\"boom\"}";
             };
         } else {

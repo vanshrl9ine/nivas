@@ -267,10 +267,11 @@ class Ctx:
                       "(the seeded closed listing arrives with QA1-D)")
 
 
-def load_pending() -> dict:
-    if not PENDING_FILE.exists():
+def load_pending(path: Path | None = None) -> dict:
+    path = path or PENDING_FILE
+    if not path.exists():
         return {}
-    data = json.loads(PENDING_FILE.read_text())
+    data = json.loads(path.read_text())
     return {k: v for k, v in data.items() if not k.startswith("_")}
 
 
@@ -322,7 +323,7 @@ def run_checks(ctx: Ctx, checks: list[LiveCheck], pending: dict) -> list[Result]
     return results
 
 
-def report(results: list[Result], out=None, verbose: bool = False) -> dict:
+def report(results: list[Result], out=None, verbose: bool = False, pending_name: str = "pending.json") -> dict:
     import sys
     out = out or sys.stdout
     counts: dict[str, int] = {}
@@ -333,7 +334,7 @@ def report(results: list[Result], out=None, verbose: bool = False) -> dict:
         if r.status == "PENDING":
             line += f"  [waiting on {r.waiting_on}]"
         if r.status == "FIXED":
-            line += f"  [listed as waiting on {r.waiting_on}: now passes, remove it from pending.json]"
+            line += f"  [listed as waiting on {r.waiting_on}: now passes, remove it from {pending_name}]"
         if r.detail and (r.status != "PASS" or verbose):
             d = r.detail if verbose else r.detail[:400]
             line += f"\n          {d}"
@@ -344,7 +345,7 @@ def report(results: list[Result], out=None, verbose: bool = False) -> dict:
     return counts
 
 
-def write_junit(results: list[Result], path: str) -> None:
+def write_junit(results: list[Result], path: str, suite: str = "nivas-contract") -> None:
     cases = []
     fails = sum(1 for r in results if r.status == "FAIL")
     skipped = sum(1 for r in results if r.status in ("PENDING", "NOTRUN"))
@@ -361,6 +362,6 @@ def write_junit(results: list[Result], path: str) -> None:
         elif r.status == "FIXED":
             inner = f"<system-out>{escape('passes but listed in pending.json as waiting on ' + str(r.waiting_on))}</system-out>"
         cases.append(f'  <testcase classname={cls} name={name} time="{r.ms / 1000:.3f}">{inner}</testcase>')
-    xml = (f'<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="nivas-contract" tests="{len(results)}" '
+    xml = (f'<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="{suite}" tests="{len(results)}" '
            f'failures="{fails}" skipped="{skipped}">\n' + "\n".join(cases) + "\n</testsuite>\n")
     Path(path).write_text(xml)

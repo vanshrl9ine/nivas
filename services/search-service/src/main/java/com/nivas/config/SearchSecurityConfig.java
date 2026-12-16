@@ -17,7 +17,7 @@ public class SearchSecurityConfig {
     AuthorizationRules searchRoutes() {
         return auth -> auth
                 .requestMatchers(HttpMethod.GET, "/api/v1/search/**", "/api/v1/home/**",
-                        "/api/v1/properties/*/similar").permitAll()
+                        "/api/v1/properties/*/similar", "/api/v1/seo/sitemap/buckets").permitAll()
                 // POST only because criteria and messages belong in a body.
                 .requestMatchers(HttpMethod.POST, "/api/v1/assistant/search").permitAll()
                 .requestMatchers(HttpMethod.DELETE, "/api/v1/assistant/conversation").permitAll();

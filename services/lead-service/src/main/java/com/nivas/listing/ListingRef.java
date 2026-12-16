@@ -44,6 +44,10 @@ public class ListingRef {
     @Column(name = "version", nullable = false)
     private long version;
 
+    /** {@code OWNER} or {@code AGENT} as published; null until an event carries it. */
+    @Column(name = "seller_type", length = 16)
+    private String sellerType;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
@@ -73,6 +77,10 @@ public class ListingRef {
 
     public long getVersion() {
         return version;
+    }
+
+    public String getSellerType() {
+        return sellerType;
     }
 
     public boolean isOwnedBy(UUID userId) {

@@ -39,6 +39,15 @@
 			<groupId>com.nivas</groupId>
 			<artifactId>nivas-messaging</artifactId>
 		</dependency>
+		<!-- SMS cost and abuse caps (per destination, platform-wide per day). -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-data-redis</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.apache.commons</groupId>
+			<artifactId>commons-pool2</artifactId>
+		</dependency>
 		<dependency>
 			<groupId>com.nivas</groupId>
 			<artifactId>nivas-test-support</artifactId>
@@ -67,6 +76,11 @@
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-kafka-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-data-redis-test</artifactId>
 			<scope>test</scope>
 		</dependency>
 	</dependencies>

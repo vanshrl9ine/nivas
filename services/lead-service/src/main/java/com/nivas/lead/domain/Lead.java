@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import com.nivas.common.exception.BadRequestException;
 import com.nivas.common.AuditableEntity;
+import com.nivas.contracts.events.LeadEvent;
 import com.nivas.listing.ListingRef;
 
 import jakarta.persistence.Column;
@@ -33,6 +34,9 @@ import jakarta.persistence.Table;
 @Table(name = "leads")
 public class Lead extends AuditableEntity {
 
+    /** Longest promotion token accepted (F-08); anything longer is refused, not cut. */
+    public static final int MAX_PROMOTION_TOKEN = 512;
+
     @Id
     @GeneratedValue
     @Column(name = "id", nullable = false, updatable = false)
@@ -49,8 +53,8 @@ public class Lead extends AuditableEntity {
     @Column(name = "name", nullable = false, length = 120)
     private String name;
 
-    /** citext, so Hibernate needs the explicit definition. */
-    @Column(name = "email", nullable = false, columnDefinition = "citext")
+    /** citext, so Hibernate needs the explicit definition. Null only on a reveal by a phone-only account. */
+    @Column(name = "email", columnDefinition = "citext")
     private String email;
 
     @Column(name = "phone", nullable = false, length = 20)
@@ -63,8 +67,20 @@ public class Lead extends AuditableEntity {
     @Column(name = "status", nullable = false, length = 16)
     private LeadStatus status = LeadStatus.NEW;
 
-    @Column(name = "source", nullable = false, length = 32)
-    private String source = "WEB";
+    /** A free label the client may send ("WEB", "app"); informational only. */
+    @Column(name = "client_label", nullable = false, length = 32)
+    private String clientLabel = "WEB";
+
+    /** What kind of lead this is; set by lead-service only. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "source", nullable = false, length = 16, updatable = false)
+    private LeadEvent.Source source = LeadEvent.Source.ENQUIRY;
+
+    @Column(name = "phone_verified", nullable = false, updatable = false)
+    private boolean phoneVerified;
+
+    @Column(name = "promotion_token", length = MAX_PROMOTION_TOKEN, updatable = false)
+    private String promotionToken;
 
     @Column(name = "idempotency_key", length = 80, updatable = false)
     private String idempotencyKey;
@@ -88,14 +104,14 @@ public class Lead extends AuditableEntity {
     }
 
     public Lead(ListingRef listing, UUID seekerId, String name, String email, String phone, String message,
-            String source, String idempotencyKey, String dedupeKey) {
+            String clientLabel, String idempotencyKey, String dedupeKey) {
         this.listing = listing;
         this.seekerId = seekerId;
         this.name = name;
         this.email = email;
         this.phone = phone;
         this.message = message;
-        this.source = source == null ? "WEB" : source;
+        this.clientLabel = clientLabel == null ? "WEB" : clientLabel;
         this.idempotencyKey = idempotencyKey;
         this.dedupeKey = dedupeKey;
     }
@@ -173,8 +189,39 @@ public class Lead extends AuditableEntity {
         return status;
     }
 
-    public String getSource() {
+    /**
+     * Sets where the lead came from; only before it is first saved.
+     *
+     * @param promotionToken stored as given (at most {@link #MAX_PROMOTION_TOKEN} characters)
+     */
+    public Lead attributed(LeadEvent.Source source, boolean phoneVerified, String promotionToken) {
+        if (promotionToken != null && promotionToken.length() > MAX_PROMOTION_TOKEN) {
+            throw new IllegalArgumentException("promotion token longer than " + MAX_PROMOTION_TOKEN);
+        }
+        this.source = source == null ? LeadEvent.Source.ENQUIRY : source;
+        this.phoneVerified = phoneVerified;
+        this.promotionToken = promotionToken;
+        return this;
+    }
+
+    public String getClientLabel() {
+        return clientLabel;
+    }
+
+    public LeadEvent.Source getSource() {
         return source;
+    }
+
+    public boolean isContactReveal() {
+        return source == LeadEvent.Source.CONTACT_REVEAL;
+    }
+
+    public boolean isPhoneVerified() {
+        return phoneVerified;
+    }
+
+    public String getPromotionToken() {
+        return promotionToken;
     }
 
     public String getIdempotencyKey() {

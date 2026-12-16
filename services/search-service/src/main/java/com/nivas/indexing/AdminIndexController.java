@@ -1,9 +1,12 @@
 package com.nivas.indexing;
 
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import com.nivas.search.document.PropertyDocument;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -19,9 +22,26 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 public class AdminIndexController {
 
     private final IndexRebuilder rebuilder;
+    private final SearchIndexInitializer initializer;
 
-    public AdminIndexController(IndexRebuilder rebuilder) {
+    public AdminIndexController(IndexRebuilder rebuilder, SearchIndexInitializer initializer) {
         this.rebuilder = rebuilder;
+        this.initializer = initializer;
+    }
+
+    /**
+     * Whether the live index was built with the mapping this code uses. After a
+     * release that adds fields, {@code rebuildRecommended} stays true until a
+     * rebuild, because documents written earlier lack the new fields.
+     */
+    @GetMapping
+    @Operation(summary = "Mapping version of the live index against the code's")
+    public IndexStatus status() {
+        int live = initializer.liveMappingVersion();
+        return new IndexStatus(live, PropertyDocument.MAPPING_VERSION, live < PropertyDocument.MAPPING_VERSION);
+    }
+
+    public record IndexStatus(int liveMappingVersion, int codeMappingVersion, boolean rebuildRecommended) {
     }
 
     /**

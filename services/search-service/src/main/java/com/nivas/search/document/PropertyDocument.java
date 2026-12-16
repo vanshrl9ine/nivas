@@ -66,6 +66,19 @@ public class PropertyDocument {
      */
     public static final String INDEX_NAME = "properties";
 
+    /**
+     * Version of {@code elasticsearch/property-mapping.json}, kept in the
+     * mapping's {@code _meta.mappingVersion}. Bump it with every mapping change.
+     * Start-up pushes additive changes into the live index but leaves the live
+     * index's {@code _meta} alone, so a live index older than this tells an
+     * operator that documents written before the change lack the new fields
+     * until {@code POST /api/v1/admin/index/rebuild} (runbook search-reindex).
+     *
+     * <p>2: round-2 identity and place fields (ref, slug, citySlug,
+     * localityUrlSlug, sellerType, addressVisibility, conquestOptOut).
+     */
+    public static final int MAPPING_VERSION = 2;
+
     @Id
     private String id;
 
@@ -216,6 +229,37 @@ public class PropertyDocument {
 
     @Field(type = FieldType.Date, format = DateFormat.date_optional_time)
     private Instant updatedAt;
+
+    /** Permanent 8-character public reference; null until listing-service sends it (BE1-02). */
+    @Field(type = FieldType.Keyword)
+    private String ref;
+
+    /** Computed URL slug; the web URL is {@code /properties/{slug}-{ref}}. */
+    @Field(type = FieldType.Keyword)
+    private String slug;
+
+    /**
+     * Canonical city slug. Filters, facets, sitemap buckets and placement scopes
+     * key on this rather than on the display name.
+     */
+    @Field(type = FieldType.Keyword)
+    private String citySlug;
+
+    /** The short, city-relative locality slug ({@code koramangala}). */
+    @Field(type = FieldType.Keyword)
+    private String localityUrlSlug;
+
+    /** OWNER or AGENT; null for a listing indexed before the producer sent it. */
+    @Field(type = FieldType.Keyword)
+    private String sellerType;
+
+    /** PUBLIC or PRIVATE; for PRIVATE the coordinates are already rounded by the producer. */
+    @Field(type = FieldType.Keyword)
+    private String addressVisibility;
+
+    /** The seller opted out of competitors' promoted homes on this listing's page. */
+    @Field(type = FieldType.Boolean)
+    private Boolean conquestOptOut;
 
     /** Feeds the type-ahead endpoint; the city context lets it be scoped per city. */
     @Field(type = FieldType.Auto)
@@ -575,6 +619,62 @@ public class PropertyDocument {
 
     public void setPriceDropPercent(BigDecimal priceDropPercent) {
         this.priceDropPercent = priceDropPercent;
+    }
+
+    public String getRef() {
+        return ref;
+    }
+
+    public void setRef(String ref) {
+        this.ref = ref;
+    }
+
+    public String getSlug() {
+        return slug;
+    }
+
+    public void setSlug(String slug) {
+        this.slug = slug;
+    }
+
+    public String getCitySlug() {
+        return citySlug;
+    }
+
+    public void setCitySlug(String citySlug) {
+        this.citySlug = citySlug;
+    }
+
+    public String getLocalityUrlSlug() {
+        return localityUrlSlug;
+    }
+
+    public void setLocalityUrlSlug(String localityUrlSlug) {
+        this.localityUrlSlug = localityUrlSlug;
+    }
+
+    public String getSellerType() {
+        return sellerType;
+    }
+
+    public void setSellerType(String sellerType) {
+        this.sellerType = sellerType;
+    }
+
+    public String getAddressVisibility() {
+        return addressVisibility;
+    }
+
+    public void setAddressVisibility(String addressVisibility) {
+        this.addressVisibility = addressVisibility;
+    }
+
+    public Boolean getConquestOptOut() {
+        return conquestOptOut;
+    }
+
+    public void setConquestOptOut(Boolean conquestOptOut) {
+        this.conquestOptOut = conquestOptOut;
     }
 
 }

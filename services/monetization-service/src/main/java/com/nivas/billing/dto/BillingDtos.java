@@ -67,7 +67,7 @@ public final class BillingDtos {
             @NotBlank @Size(max = 48) String packageCode,
             /** Required for BOOST and AUDIENCE_MAXIMIZER; ignored otherwise. */
             UUID propertyId,
-            /** Optional: the listing's own city (or locality, for locality surfaces). Anything else is a 400. */
+            /** Ignored: the scope always comes from the listing replica (BE2-14). Kept so old clients still parse. */
             @Size(max = 80) String city,
             /** Optional discount code. */
             @Size(max = 32) String couponCode,

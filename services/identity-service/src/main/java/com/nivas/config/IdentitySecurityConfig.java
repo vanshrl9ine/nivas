@@ -31,7 +31,8 @@ public class IdentitySecurityConfig {
         return registry -> registry
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/register", "/api/v1/auth/login",
                         "/api/v1/auth/refresh", "/api/v1/auth/logout",
-                        "/api/v1/auth/otp/request", "/api/v1/auth/otp/verify")
+                        "/api/v1/auth/otp/request", "/api/v1/auth/otp/verify",
+                        "/api/v1/auth/password/forgot", "/api/v1/auth/password/reset")
                 .permitAll()
                 // Authenticates with client credentials in the body, not a bearer token.
                 .requestMatchers(HttpMethod.POST, "/oauth2/token").permitAll()
@@ -40,7 +41,7 @@ public class IdentitySecurityConfig {
                 // has no person behind it (its principal is not an AppUserPrincipal),
                 // so without this it reached the controller with a null principal
                 // and failed as a 500.
-                .requestMatchers("/api/v1/auth/me", "/api/v1/auth/logout-all")
+                .requestMatchers("/api/v1/auth/me", "/api/v1/auth/me/**", "/api/v1/auth/logout-all")
                 .hasAnyAuthority(java.util.Arrays.stream(com.nivas.contracts.identity.Role.values())
                         .map(com.nivas.contracts.identity.Role::authority).toArray(String[]::new));
     }

@@ -88,14 +88,19 @@ class AdminBootstrapTest {
 
     @Test
     void verificationCanBeWaivedOnALocalStackButNeverInProduction() {
-        User local = user(ADMIN_EMAIL, false, Role.SEEKER);
-        bootstrap("local", false, ADMIN_EMAIL).reconcile(local);
-        assertThat(local.getRole()).isEqualTo(Role.ADMIN);
+        for (String waivable : List.of("local", "ci", "test", " CI ")) {
+            User local = user(ADMIN_EMAIL, false, Role.SEEKER);
+            bootstrap(waivable, false, ADMIN_EMAIL).reconcile(local);
+            assertThat(local.getRole()).as(waivable).isEqualTo(Role.ADMIN);
+        }
 
-        for (String production : List.of("production", " Production ")) {
+        // Fail safe (review B3-W0-2): staging, UAT, any other name and an
+        // unset environment all require a verified email, waiver or not.
+        for (String production : java.util.Arrays.asList("production", " Production ", "staging", "uat", "",
+                null)) {
             User prod = user(ADMIN_EMAIL, false, Role.SEEKER);
             bootstrap(production, false, ADMIN_EMAIL).reconcile(prod);
-            assertThat(prod.getRole()).as(production).isEqualTo(Role.SEEKER);
+            assertThat(prod.getRole()).as(String.valueOf(production)).isEqualTo(Role.SEEKER);
         }
     }
 

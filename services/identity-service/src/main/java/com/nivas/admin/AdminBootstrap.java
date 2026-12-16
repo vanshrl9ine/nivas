@@ -34,8 +34,8 @@ import jakarta.persistence.LockModeType;
  * <li>A listed address whose account has verified its email is promoted to
  * ADMIN. Unverified accounts are not: anyone can register an address they do
  * not own, and must not be able to claim the admin's before the admin does.
- * Outside production the verification requirement can be switched off for
- * local stacks ({@code NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL=false}).</li>
+ * On local, CI and test stacks only ({@code NIVAS_ENV=local|ci|test}) the
+ * requirement can be switched off ({@code NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL=false}).</li>
  * <li>An account this bootstrap promoted, and which no longer qualifies, goes
  * back to the role it had before.</li>
  * <li>An ADMIN the bootstrap did not create (none exist today) is left alone;
@@ -57,22 +57,34 @@ public class AdminBootstrap {
 
     public AdminBootstrap(AdminBootstrapProperties properties,
             // The platform's environment name; NIVAS_ENV directly until the
-            // platform defines a shared property for it.
-            @Value("${nivas.env:${NIVAS_ENV:local}}") String environment,
+            // platform defines a shared property for it. Unset stays empty here
+            // (not "local"), so a stack that forgets it is treated as real.
+            @Value("${nivas.env:${NIVAS_ENV:}}") String environment,
             AdminAudit audit, UserEvents events, EntityManager entityManager) {
         this.adminEmails = properties.normalisedEmails();
-        boolean production = "production".equals(environment == null ? "" : environment.trim().toLowerCase(Locale.ROOT));
-        if (production && !properties.requireVerifiedEmail()) {
-            log.warn("NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL=false is ignored in production; "
+        boolean waivable = waiverAllowedIn(environment);
+        if (!waivable && !properties.requireVerifiedEmail()) {
+            log.warn("NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL=false is ignored unless NIVAS_ENV is local, ci or test; "
                     + "admin accounts must verify their email");
         }
-        this.requireVerifiedEmail = production || properties.requireVerifiedEmail();
+        this.requireVerifiedEmail = !waivable || properties.requireVerifiedEmail();
         this.audit = audit;
         this.events = events;
         this.entityManager = entityManager;
         // The count only: the addresses are personal data and stay out of logs.
         log.info("Admin bootstrap: {} address(es) configured, verified email {}", adminEmails.size(),
                 requireVerifiedEmail ? "required" : "not required");
+    }
+
+    /**
+     * Fail safe (review B3-W0-2, same rule as T-10): the verified-email waiver
+     * is honoured only on a stack that says it is local, CI or a test run.
+     * Staging, UAT, production, any other name and an unset NIVAS_ENV all
+     * require verification.
+     */
+    static boolean waiverAllowedIn(String environment) {
+        String env = environment == null ? "" : environment.trim().toLowerCase(Locale.ROOT);
+        return env.equals("local") || env.equals("ci") || env.equals("test");
     }
 
     /**
