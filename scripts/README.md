@@ -47,6 +47,24 @@ python3 scripts/smoke-api.py --list                           # checks and the t
 - Budgets: a run makes about 6 searches (the shared limit is 60 a minute per IP), no OTP and no anonymous
   enquiry. `--edge-key` (or `NIVAS_INTERNAL_API_KEY`) adds the edge-key half of the click-intake check.
 
+### Production read-only smoke (`--profile production`, QA1-M)
+
+```sh
+python3 scripts/smoke-api.py --profile production --read-only --base-url https://api.nivas.in \
+    --web-url https://www.nivas.in --paid-plans off --junit prod-smoke.xml
+python3 scripts/smoke-api.py --profile production --list      # the subset it runs
+```
+
+- Run after each deploy (UAT-237 checklist input). Only anonymous GET checks (services, cities, home and 304,
+  status codes, public detail without personal data, SEO detail and resolver, sitemap feeds, promoted serve,
+  media config, package gating, edge refusals, noindex on API responses, the personal-data scan) plus web checks:
+  `robots.txt` (sitemap named, `/admin` out, site not blocked), the sitemap index and children, one listing page
+  and one landing from the sitemap (200, no `X-Robots-Tag: noindex` or robots meta, a canonical link, JSON-LD
+  without contacts), the home page's security headers, and `--readiness-url` (monetization's readiness on its
+  private management port) reporting `payments: enabled` exactly when `--paid-plans on`.
+- Never signs in and never writes: `--write` with this profile exits 2 before any request, and a guard refuses
+  any method other than GET before it is sent. The test-data guard fails (as with `--rc`).
+
 ## Demo data and fixtures (`seed-demo.py`, `demo-billing.py`, QA1-D)
 
 ```sh

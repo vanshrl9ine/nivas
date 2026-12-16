@@ -16,5 +16,11 @@
   "smoke.packages.gating": "BE2-07, BE2-13 (merged in wave 0, not yet deployed on the shared stack)",
   "smoke.edge.prometheus": "BE1-07 (today the edge serves the full metrics page to anyone)",
   "smoke.edge.problem-json": "BE1-07",
-  "smoke.edge.noindex": "BE1-07"
+  "smoke.edge.noindex": "BE1-07",
+  "smoke.web.readiness": "BE1-08 (readiness reports email|sms|payments|media: enabled|disabled)",
+  "smoke.web.robots": "FE1-03 (robots, on the shared web after its next redeploy)",
+  "smoke.web.sitemap": "FE1-08 (sitemap index), BE1-06",
+  "smoke.web.listing": "FE1-04 (server-rendered detail), FE1-08",
+  "smoke.web.landing": "FE1-06 (landings), FE1-08",
+  "smoke.web.headers": "FE2-01 (security headers)"
 }
