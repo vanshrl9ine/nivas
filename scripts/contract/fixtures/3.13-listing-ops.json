@@ -1,0 +1,658 @@
+{
+  "formatVersion": 1,
+  "section": "3.13",
+  "title": "Media, reports, moderation, internal contact",
+  "ticket": "QA1-H",
+  "generatedBy": "python3 scripts/contract/run.py --build-fixtures",
+  "fixtures": {
+    "media.config": {
+      "shape": "MediaConfig",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/media/config"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=300"
+        },
+        "body": {
+          "enabled": false,
+          "maxBytes": 10485760,
+          "minWidth": 800,
+          "minHeight": 600,
+          "maxPerListing": 20,
+          "types": [
+            "image/jpeg",
+            "image/png",
+            "image/webp"
+          ]
+        }
+      }
+    },
+    "media.config.enabled": {
+      "shape": "MediaConfig",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/media/config"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=300"
+        },
+        "body": {
+          "enabled": true,
+          "maxBytes": 10485760,
+          "minWidth": 800,
+          "minHeight": 600,
+          "maxPerListing": 20,
+          "types": [
+            "image/jpeg",
+            "image/png",
+            "image/webp"
+          ]
+        }
+      },
+      "state": "MEDIA_ENABLED",
+      "scenario": "media.config.enabled"
+    },
+    "media.upload": {
+      "shape": "UploadCreated",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/media/uploads",
+        "body": {
+          "contentType": "image/jpeg",
+          "sizeBytes": 2400000
+        },
+        "auth": "S"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "uploadId": "3ed1a000-0000-4000-8000-000000000001",
+          "upload": {
+            "method": "PUT",
+            "url": "http://localhost:9000/nivas-uploads/incoming/3ed1a000-0000-4000-8000-000000000001?X-Amz-Signature=…",
+            "headers": {
+              "Content-Type": "image/jpeg"
+            }
+          },
+          "expiresAt": "2026-12-16T15:05:00Z"
+        }
+      }
+    },
+    "media.upload.unsupported_type": {
+      "shape": "problem:unsupported_type:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/media/uploads",
+        "auth": "S"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "unsupported type",
+          "code": "unsupported_type",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "media.upload.file_too_large": {
+      "shape": "problem:file_too_large:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/media/uploads",
+        "auth": "S"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "file too large",
+          "code": "file_too_large",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "media.upload.file_too_large"
+    },
+    "media.upload.upload_quota": {
+      "shape": "problem:upload_quota:429",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/media/uploads",
+        "auth": "S"
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Too Many Requests",
+          "status": 429,
+          "detail": "upload quota",
+          "code": "upload_quota",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "media.upload.upload_quota"
+    },
+    "media.upload.uploads_disabled": {
+      "shape": "problem:uploads_disabled:503",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/media/uploads",
+        "auth": "S"
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Service Unavailable",
+          "status": 503,
+          "detail": "uploads disabled",
+          "code": "uploads_disabled",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "media.upload.uploads_disabled"
+    },
+    "media.complete": {
+      "shape": "UploadQueued",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/media/uploads/3ed1a000-0000-4000-8000-000000000001/complete",
+        "auth": "owner"
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "status": "QUEUED"
+        }
+      }
+    },
+    "media.complete.upload_missing": {
+      "shape": "problem:upload_missing:409",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/media/uploads/3ed1a000-0000-4000-8000-000000000001/complete",
+        "auth": "owner"
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Conflict",
+          "status": 409,
+          "detail": "Nothing was uploaded",
+          "code": "upload_missing",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "media.complete.upload_missing"
+    },
+    "media.status.ready": {
+      "shape": "UploadStatus",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/media/uploads/3ed1a000-0000-4000-8000-000000000001",
+        "auth": "owner"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "status": "READY",
+          "reason": null,
+          "width": 4000,
+          "height": 3000,
+          "image": {
+            "url": "https://img.nivas.example/m/3ed1a000-0000-4000-8000-000000000001/1600.jpg",
+            "srcset": {
+              "320": "https://img.nivas.example/m/3ed1a000-0000-4000-8000-000000000001/320.jpg",
+              "640": "https://img.nivas.example/m/3ed1a000-0000-4000-8000-000000000001/640.jpg",
+              "1024": "https://img.nivas.example/m/3ed1a000-0000-4000-8000-000000000001/1024.jpg",
+              "1600": "https://img.nivas.example/m/3ed1a000-0000-4000-8000-000000000001/1600.jpg"
+            },
+            "og": "https://img.nivas.example/m/3ed1a000-0000-4000-8000-000000000001/og.jpg"
+          }
+        }
+      }
+    },
+    "media.status.rejected": {
+      "shape": "UploadStatus",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/media/uploads/3ed1a000-0000-4000-8000-000000000002",
+        "auth": "owner"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "status": "REJECTED",
+          "reason": "too_small",
+          "width": 640,
+          "height": 480,
+          "image": null
+        }
+      }
+    },
+    "report.accepted": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/19574e64-c30e-413e-8464-0b9e785fc5af/reports",
+        "body": {
+          "reason": "FRAUD_ADVANCE_PAYMENT",
+          "details": "Asked for a deposit before a visit",
+          "reporterId": "2e90a7c1-5b8d-4e3f-a1c2-d3e4f5a6b7c8"
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {},
+        "body": null
+      },
+      "requestShape": "ReportRequest"
+    },
+    "report.already_reported": {
+      "shape": "problem:already_reported:409",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/19574e64-c30e-413e-8464-0b9e785fc5af/reports"
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Conflict",
+          "status": 409,
+          "detail": "You reported this listing already",
+          "code": "already_reported",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "report.rate_limited": {
+      "shape": "problem:rate_limited:429",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/19574e64-c30e-413e-8464-0b9e785fc5af/reports"
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "Content-Type": "application/problem+json",
+          "Retry-After": "3600"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Too Many Requests",
+          "status": 429,
+          "detail": "Too many reports",
+          "code": "rate_limited",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "report.rate_limited"
+    },
+    "report.unknown": {
+      "shape": "problem:listing_not_found:404",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/00000000-0000-4000-8000-000000000000/reports"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "detail": "This listing is no longer available",
+          "code": "listing_not_found",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "report.not_active": {
+      "shape": "problem:listing_not_found:404",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/5f1e0000-0000-4000-8000-000000000006/reports"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "detail": "This listing is no longer available",
+          "code": "listing_not_found",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "admin.listing-reports": {
+      "shape": "ListingReportsPage",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/listing-reports",
+        "query": {
+          "status": "OPEN",
+          "page": 0
+        },
+        "auth": "A"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "content": [
+            {
+              "id": "4e90a000-0000-4000-8000-000000000001",
+              "listingId": "19574e64-c30e-413e-8464-0b9e785fc5af",
+              "reason": "FRAUD_ADVANCE_PAYMENT",
+              "status": "OPEN",
+              "createdAt": "2026-12-16T12:00:00Z",
+              "details": "Asked for a deposit before a visit"
+            }
+          ],
+          "page": 0,
+          "size": 20,
+          "totalElements": 1,
+          "totalPages": 1,
+          "hasNext": false
+        }
+      }
+    },
+    "moderation.queue": {
+      "shape": "ModerationQueue",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/moderation/queue",
+        "query": {
+          "type": "REPORTS",
+          "page": 0
+        },
+        "auth": "A"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "content": [
+            {
+              "listing": {
+                "id": "19574e64-c30e-413e-8464-0b9e785fc5af",
+                "ref": "k7m2x9qa",
+                "title": "Sunlit 3 BHK near the metro in Koramangala",
+                "status": "ACTIVE",
+                "city": "Bengaluru"
+              },
+              "openReports": 2,
+              "reasons": [
+                {
+                  "reason": "FRAUD_ADVANCE_PAYMENT",
+                  "count": 2
+                }
+              ],
+              "oldestReportAt": "2026-12-15T09:00:00Z",
+              "acknowledgedAt": null,
+              "overdue": true,
+              "flags": [
+                {
+                  "code": "PRICE_OUTLIER",
+                  "detail": "Median 1.2 crore"
+                }
+              ],
+              "dueBy": {
+                "ack24h": "2026-12-16T09:00:00Z",
+                "resolve15d": "2026-12-30T09:00:00Z"
+              }
+            }
+          ],
+          "page": 0,
+          "size": 20,
+          "totalElements": 1,
+          "totalPages": 1,
+          "hasNext": false
+        }
+      }
+    },
+    "moderation.queue.forbidden": {
+      "shape": "problem:forbidden:403",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/moderation/queue",
+        "query": {
+          "type": "REPORTS"
+        },
+        "auth": "U"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "You do not have access to this resource",
+          "code": "forbidden",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "moderation.acknowledge": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/listings/19574e64-c30e-413e-8464-0b9e785fc5af/acknowledge",
+        "auth": "A"
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      }
+    },
+    "moderation.takedown": {
+      "shape": "AdminListing",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/listings/19574e64-c30e-413e-8464-0b9e785fc5af/takedown",
+        "body": {
+          "reasonCode": "FRAUD",
+          "note": "Deposit before visit, confirmed"
+        },
+        "auth": "A"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "19574e64-c30e-413e-8464-0b9e785fc5af",
+          "status": "ARCHIVED"
+        }
+      },
+      "notes": "200 body is not spelled out in §3.13; {id, status} is qa1's reading",
+      "requestShape": "TakedownRequest"
+    },
+    "moderation.restore": {
+      "shape": "AdminListing",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/listings/19574e64-c30e-413e-8464-0b9e785fc5af/restore",
+        "auth": "A"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "19574e64-c30e-413e-8464-0b9e785fc5af",
+          "status": "ACTIVE"
+        }
+      }
+    },
+    "moderation.dismiss": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/listings/19574e64-c30e-413e-8464-0b9e785fc5af/reports/dismiss",
+        "body": {
+          "note": "Checked: price is right"
+        },
+        "auth": "A"
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      }
+    },
+    "moderation.audit": {
+      "shape": "ModerationAudit",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/moderation/audit",
+        "query": {
+          "listingId": "19574e64-c30e-413e-8464-0b9e785fc5af",
+          "page": 0
+        },
+        "auth": "A"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": [
+          {
+            "at": "2026-12-16T10:00:00Z",
+            "adminId": "ad410000-0000-4000-8000-000000000001",
+            "action": "ACKNOWLEDGE",
+            "reasonCode": null,
+            "note": null
+          },
+          {
+            "at": "2026-12-16T11:00:00Z",
+            "adminId": "ad410000-0000-4000-8000-000000000001",
+            "action": "TAKEDOWN",
+            "reasonCode": "FRAUD",
+            "note": "Deposit before visit, confirmed"
+          }
+        ]
+      }
+    },
+    "admin.expiry-job": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/listings/jobs/expiry/run",
+        "auth": "A"
+      },
+      "response": {
+        "status": 202,
+        "headers": {},
+        "body": null
+      },
+      "notes": "404 when NIVAS_ENV=production"
+    },
+    "internal.listing-contact": {
+      "shape": "InternalListingContact",
+      "request": {
+        "method": "GET",
+        "path": "/internal/listings/19574e64-c30e-413e-8464-0b9e785fc5af/contact",
+        "auth": "service"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "ownerId": "0a4e0000-0000-4000-8000-000000000001",
+          "status": "ACTIVE",
+          "contactPreference": "PHONE_AND_ENQUIRY",
+          "addressVisibility": "PRIVATE",
+          "addressLine": "188, 5th Cross, 6th Block",
+          "pincode": "560034"
+        }
+      },
+      "private": true
+    },
+    "internal.listing-contact.unknown": {
+      "shape": "problem:not_found:404",
+      "request": {
+        "method": "GET",
+        "path": "/internal/listings/00000000-0000-4000-8000-000000000000/contact",
+        "auth": "service"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "detail": "No such listing",
+          "code": "not_found",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    }
+  }
+}

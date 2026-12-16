@@ -33,7 +33,7 @@ def all_fixtures():
 class FixtureFiles(unittest.TestCase):
     def test_every_fixture_validates(self):
         n, errs = fixtures.validate_all(DOCS)
-        self.assertGreater(n, 100)
+        self.assertGreater(n, 200)
         self.assertEqual(errs, [])
 
     def test_committed_json_is_up_to_date(self):
@@ -145,6 +145,17 @@ class Tokens(unittest.TestCase):
         self.assertEqual(tokens.b64url(mac), sig)
         self.assertNotIn("=", t)
 
+    def test_published_examples(self):
+        ex = DOCS["3.10-placements.json"]["examples"]["tokens"]
+        self.assertIsNotNone(tokens.verify("promo", ex["webValid"], check_expiry=False))
+        self.assertIsNone(tokens.verify("promo", ex["webExpired"], now=ex["iat"]))
+        self.assertIsNotNone(tokens.verify("promo", ex["webExpired"], check_expiry=False))
+        for bad in ("forgedSignature", "wrongSecret", "wrongPurpose"):
+            with self.subTest(bad):
+                self.assertIsNone(tokens.verify("promo", ex[bad], check_expiry=False))
+        for channel in ("email", "inApp"):
+            self.assertIsNotNone(tokens.verify("promo", ex[channel], check_expiry=False))
+
 
 class Oracles(unittest.TestCase):
     def test_listing_slugs(self):
@@ -210,7 +221,7 @@ class MockPassesTheChecks(unittest.TestCase):
                or (r.status == "NOTRUN" and r.check.id not in allowed_notrun)]
         self.assertEqual(bad, [], out.getvalue())
         self.assertEqual(len(results), len(all_checks()))
-        self.assertGreater(sum(r.status in ("PASS", "FIXED") for r in results), 50)
+        self.assertGreater(sum(r.status in ("PASS", "FIXED") for r in results), 100)
 
     def test_a_broken_mock_fails_the_checks(self):
         from http.server import ThreadingHTTPServer
@@ -238,6 +249,8 @@ class MockPassesTheChecks(unittest.TestCase):
         r = c.request("GET", "/internal/places")
         self.assertEqual(r.status, 404)
         self.assertEqual(r.headers.get("X-Robots-Tag"), "noindex")
+        r = c.request("POST", "/api/v1/analytics/promotion-clicks", body={"token": "x"})
+        self.assertEqual(r.status, 401)
         r = c.request("GET", "/api/v1/auth/me")
         self.assertEqual(r.status, 401)
         r = c.request("GET", "/api/v1/auth/me", headers={"X-Nivas-Fixture": "auth.me.agent",
