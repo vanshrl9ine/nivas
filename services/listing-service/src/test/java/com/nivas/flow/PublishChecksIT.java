@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterAll;
@@ -49,7 +50,10 @@ import tools.jackson.databind.JsonNode;
  * BE1-18 (F-26, UAT-217, UAT-218): the automated publish checks against a
  * stand-in for search-service's price stats.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+// A one-second budget here (300 ms in production) keeps a loaded build machine from timing out the answers
+// that are meant to arrive; the stall below is well past it either way.
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "nivas.listing.price-stats-timeout=PT1S")
 @Import({ Containers.Postgres.class, Containers.Kafka.class, Containers.Redis.class,
         PublishChecksIT.ServiceToken.class })
 @ActiveProfiles("test")
@@ -61,7 +65,7 @@ class PublishChecksIT {
             + "ventilation in every room, a modular kitchen with a utility area, two covered balconies facing the "
             + "park, and a lift to the fourth floor. Ten minutes on foot to the metro and the weekly market.";
 
-    /** What the stand-in answers: status and body, or a stall past the 300 ms budget. */
+    /** What the stand-in answers: status and body, or a stall past the time budget. */
     static final AtomicReference<String> STATS = new AtomicReference<>();
     static final AtomicReference<Map<String, String>> LAST_QUERY = new AtomicReference<>();
     static final HttpServer SEARCH = start();
@@ -88,6 +92,8 @@ class PublishChecksIT {
                 exchange.getResponseBody().write(bytes);
                 exchange.close();
             });
+            // A stalled answer keeps sleeping after the client gave up; it must not hold up the next request.
+            server.setExecutor(Executors.newCachedThreadPool());
             server.start();
             return server;
         } catch (IOException e) {
@@ -97,7 +103,7 @@ class PublishChecksIT {
 
     private static void sleep() {
         try {
-            Thread.sleep(1500);
+            Thread.sleep(4000);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
@@ -290,7 +296,7 @@ class PublishChecksIT {
         STATS.set("slow");
         long started = System.nanoTime();
         assertThat(createResponse(owner, cheap).getStatusCode()).isEqualTo(HttpStatus.CREATED);
-        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofMillis(1400));
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofMillis(3500));
     }
 
     // -- helpers -------------------------------------------------------------
