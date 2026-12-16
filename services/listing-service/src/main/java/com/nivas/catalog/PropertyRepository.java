@@ -39,6 +39,17 @@ public interface PropertyRepository extends JpaRepository<Property, UUID> {
     @Query("SELECT p FROM Property p WHERE p.id = :id")
     Optional<Property> findByIdWithDetail(@Param("id") UUID id);
 
+    /** The few columns a view beacon needs, without loading the aggregate. */
+    interface ViewTargetRow {
+        UUID getOwnerId();
+
+        String getCity();
+
+        PropertyStatus getStatus();
+    }
+
+    Optional<ViewTargetRow> findViewTargetById(UUID id);
+
     @EntityGraph(attributePaths = { "locality" })
     @Query("SELECT p FROM Property p WHERE p.publicRef = :ref")
     Optional<Property> findByPublicRef(@Param("ref") String ref);

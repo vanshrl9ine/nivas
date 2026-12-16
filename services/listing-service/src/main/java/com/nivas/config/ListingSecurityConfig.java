@@ -17,8 +17,10 @@ public class ListingSecurityConfig {
                 // matched BEFORE the wildcard below, or an owner's dashboard and
                 // draft listings would be world-readable.
                 .requestMatchers(HttpMethod.GET, "/api/v1/properties/mine", "/api/v1/properties/*/manage",
-                        "/api/v1/properties/*/quality")
+                        "/api/v1/properties/*/quality", "/api/v1/properties/*/viewer")
                 .authenticated()
+                // The browser's view beacon: anonymous visitors count too.
+                .requestMatchers(HttpMethod.POST, "/api/v1/properties/*/views").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/properties/**", "/api/v1/localities/**", "/api/v1/places/**",
                         "/api/v1/seo/**")
                 .permitAll();

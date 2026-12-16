@@ -108,7 +108,29 @@ public class PropertyService {
         if (!property.getStatus().isSearchable()) {
             throw NotFoundException.of("Listing", propertyId);
         }
-        return detail(property);
+        return PropertyDetailResponse.from(property, sellers.findById(property.getOwnerId()).orElse(null),
+                ListingSlugs.identity(property, places), true);
+    }
+
+    /** Who a view beacon is about: an ACTIVE listing's owner and city. */
+    public record ViewTarget(UUID ownerId, String city) {
+    }
+
+    /** @throws ListingNotFoundException unless the listing is live */
+    @Transactional(readOnly = true)
+    public ViewTarget viewTarget(UUID propertyId) {
+        return propertyRepository.findViewTargetById(propertyId)
+                .filter(target -> target.getStatus() == PropertyStatus.ACTIVE)
+                .map(target -> new ViewTarget(target.getOwnerId(), target.getCity()))
+                .orElseThrow(() -> new ListingNotFoundException("Listing was not found"));
+    }
+
+    /** Whether the caller owns the listing, whatever its status. */
+    @Transactional(readOnly = true)
+    public boolean isOwnedBy(UUID propertyId, UUID userId) {
+        return propertyRepository.findViewTargetById(propertyId)
+                .map(target -> target.getOwnerId().equals(userId))
+                .orElseThrow(() -> new ListingNotFoundException("Listing was not found"));
     }
 
     /** The owner's own view, which unlike the public one includes drafts. */
