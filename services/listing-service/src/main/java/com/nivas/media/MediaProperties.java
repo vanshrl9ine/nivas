@@ -59,20 +59,89 @@ public record MediaProperties(
         return baseUrl.endsWith("/") ? baseUrl + key : baseUrl + "/" + key;
     }
 
-    /** Whether a pasted image link may be stored: https, from an allowed host or our own media host. */
+    /**
+     * Whether a pasted image link from another site may be stored (review
+     * B1-W2-4): parsed, not prefix-matched. https, no user info, no query or
+     * fragment, the default port, and a host equal (ignoring case) to one of
+     * {@code imageUrlHosts}. Links on our own media host are not "pasted": see
+     * {@link #mediaIdOf}.
+     */
     public boolean isAllowedImageUrl(String url) {
-        URI uri;
-        try {
-            uri = URI.create(url.trim());
-        } catch (IllegalArgumentException e) {
+        URI uri = parse(url);
+        if (uri == null || !"https".equalsIgnoreCase(uri.getScheme()) || uri.getRawUserInfo() != null
+                || uri.getRawQuery() != null || uri.getRawFragment() != null || uri.getHost() == null
+                || (uri.getPort() != -1 && uri.getPort() != 443)) {
             return false;
         }
-        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
-        if (url.trim().regionMatches(true, 0, baseUrl, 0, baseUrl.length()) && !host.isEmpty()) {
-            return true;
-        }
-        return "https".equalsIgnoreCase(uri.getScheme()) && imageUrlHosts.stream()
+        String host = uri.getHost().toLowerCase(Locale.ROOT);
+        return imageUrlHosts.stream()
                 .map(allowed -> allowed.trim().toLowerCase(Locale.ROOT))
                 .anyMatch(allowed -> !allowed.isEmpty() && host.equals(allowed));
+    }
+
+    /** Whether the link points at our own media host (scheme, host and port of {@code baseUrl}). */
+    public boolean isOnMediaHost(String url) {
+        URI uri = parse(url);
+        URI base = parse(baseUrl);
+        return uri != null && base != null && uri.getHost() != null && base.getHost() != null
+                && base.getScheme().equalsIgnoreCase(uri.getScheme())
+                && base.getHost().equalsIgnoreCase(uri.getHost())
+                && effectivePort(base) == effectivePort(uri);
+    }
+
+    /**
+     * The upload behind a link on our media host, or null: the link must be
+     * exactly a derivative path {@code {basePath}/m/{uuid}/{file}} with no user
+     * info, query or fragment, so the ownership check always applies to it.
+     */
+    public java.util.UUID mediaIdOf(String url) {
+        if (!isOnMediaHost(url)) {
+            return null;
+        }
+        URI uri = parse(url);
+        if (uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            return null;
+        }
+        String basePath = stripTrailingSlash(parse(baseUrl).normalize().getRawPath());
+        String path = uri.normalize().getRawPath();
+        if (path == null || !path.startsWith(basePath + "/m/")) {
+            return null;
+        }
+        String[] rest = path.substring(basePath.length() + 3).split("/", -1);
+        if (rest.length != 2 || !rest[1].matches("[0-9a-z]+\\.jpg")) {
+            return null;
+        }
+        try {
+            java.util.UUID id = java.util.UUID.fromString(rest[0]);
+            return id.toString().equals(rest[0].toLowerCase(Locale.ROOT)) ? id : null;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static URI parse(String url) {
+        if (url == null) {
+            return null;
+        }
+        try {
+            URI uri = new URI(url.trim());
+            return uri.isAbsolute() && !uri.isOpaque() ? uri : null;
+        } catch (java.net.URISyntaxException e) {
+            return null;
+        }
+    }
+
+    private static int effectivePort(URI uri) {
+        if (uri.getPort() != -1) {
+            return uri.getPort();
+        }
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : "http".equalsIgnoreCase(uri.getScheme()) ? 80 : -1;
+    }
+
+    private static String stripTrailingSlash(String path) {
+        if (path == null) {
+            return "";
+        }
+        return path.endsWith("/") ? path.substring(0, path.length() - 1) : path;
     }
 }

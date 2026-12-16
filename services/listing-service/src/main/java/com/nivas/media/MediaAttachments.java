@@ -142,21 +142,7 @@ public class MediaAttachments {
         if (image.mediaId() != null) {
             return image.mediaId();
         }
-        if (image.url() == null) {
-            return null;
-        }
-        String prefix = properties.publicUrl("m/");
-        String url = image.url().trim();
-        if (!url.startsWith(prefix)) {
-            return null;
-        }
-        String rest = url.substring(prefix.length());
-        int slash = rest.indexOf('/');
-        try {
-            return slash == 36 ? UUID.fromString(rest.substring(0, slash)) : null;
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
+        return image.url() == null ? null : properties.mediaIdOf(image.url().trim());
     }
 
     private static boolean mayUse(MediaUpload upload, Property property, AppUserPrincipal principal) {

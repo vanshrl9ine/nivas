@@ -264,6 +264,21 @@ class MediaFlowIT {
                 .isEqualTo("images[0].mediaId:media_not_owned");
         assertThat(fieldError(createListing(seller, List.of(Map.of("mediaId", ready.get(0).toString())))))
                 .isEqualTo("images[0].mediaId:media_not_owned");
+        // B1-W2-4: the same photo sent back as a link, however the host is spelled, is still checked for owner.
+        String host = S3.endpoint().replace("http://", "");
+        for (String link : List.of(S3.endpoint() + "/nivas-media/m/" + ready.get(1) + "/1600.jpg",
+                "http://" + host.toUpperCase(java.util.Locale.ROOT) + "/nivas-media/m/" + ready.get(1) + "/1600.jpg",
+                S3.endpoint() + "/nivas-media/./m/" + ready.get(1) + "/1600.jpg")) {
+            assertThat(fieldError(createListing(stranger, List.of(Map.of("url", link))))).as(link)
+                    .isEqualTo("images[0].mediaId:media_not_owned");
+        }
+        // ...and a lookalike host or user info is not our media host at all.
+        for (String link : List.of("http://" + host.replace("localhost", "localhost.evil.example") + "/nivas-media/m/"
+                + ready.get(1) + "/1600.jpg", "http://" + host + "@evil.example/nivas-media/m/" + ready.get(1)
+                + "/1600.jpg", "http://user@" + host + "/nivas-media/m/" + ready.get(1) + "/1600.jpg")) {
+            assertThat(fieldError(createListing(stranger, List.of(Map.of("url", link))))).as(link)
+                    .isEqualTo("images[0].url:image_host_not_allowed");
+        }
         UUID pending = UUID.fromString(request(seller, "image/jpeg", 5000).getBody().get("uploadId").asString());
         assertThat(fieldError(createListing(seller, List.of(Map.of("url", "https://cdn.test/a.jpg"),
                 Map.of("mediaId", pending.toString()))))).isEqualTo("images[1].mediaId:media_not_ready");
