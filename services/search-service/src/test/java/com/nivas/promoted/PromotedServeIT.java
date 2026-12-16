@@ -136,6 +136,7 @@ class PromotedServeIT {
         city = "promoville" + ThreadLocalRandom.current().nextInt(1_000_000, 9_999_999);
         koramangala = city + "-koramangala";
         indiranagar = city + "-indiranagar";
+        registerLocalities(city, koramangala, indiranagar);
     }
 
     // -- PL-1 (UAT-142) ------------------------------------------------------------
@@ -258,6 +259,16 @@ class PromotedServeIT {
         assertThat(twoLocalities.path("top").valueStream().map(i -> i.path("surface").asString()))
                 .containsOnly("SEARCH_TOP");
         assertThat(twoLocalities.path("context").path("localitySlug").isNull()).isTrue();
+
+        // The context echoes the canonical slug: a locality's URL slug is read
+        // as the global one, and one the directory does not know is null (B2-W1-5).
+        JsonNode byUrlSlug = promoted(q -> q.queryParam("surfaces", "LOCALITY_TOP").queryParam("city", city)
+                .queryParam("localitySlugs", "koramangala"));
+        assertThat(byUrlSlug.path("context").path("localitySlug").asString()).isEqualTo(koramangala);
+        JsonNode unknown = promoted(q -> q.queryParam("surfaces", "LOCALITY_TOP").queryParam("city", city)
+                .queryParam("localitySlugs", city + "-<script>"));
+        assertThat(unknown.path("context").path("localitySlug").isNull()).isTrue();
+        assertThat(unknown.path("top").size()).isZero();
 
         // A locality hub asks without a listing type: LOCALITY_TOP still serves.
         JsonNode hub = promoted(q -> q.queryParam("surfaces", "LOCALITY_TOP").queryParam("city", city)
@@ -622,7 +633,21 @@ class PromotedServeIT {
         List<PlacesClient.City> cities = new ArrayList<>(current == null ? List.of() : current.cities());
         cities.add(new PlacesClient.City(slug, name, "Karnataka", true));
         places.replace(new PlacesClient.Directory(current == null ? 1 : current.version() + 1, cities,
-                current == null ? List.of() : current.localities()));
+                current == null ? List.of() : current.localities(),
+                current == null ? List.of() : current.aliases()));
+    }
+
+    /** Adds the test city's localities to the places directory, keeping what is there. */
+    private void registerLocalities(String citySlug, String... slugs) {
+        PlacesClient.Directory current = places.cached().orElse(null);
+        List<PlacesClient.Locality> localities = new ArrayList<>(current == null ? List.of() : current.localities());
+        for (String slug : slugs) {
+            String urlSlug = slug.substring(citySlug.length() + 1);
+            localities.add(new PlacesClient.Locality(slug, urlSlug, urlSlug, citySlug, null, null));
+        }
+        places.replace(new PlacesClient.Directory(current == null ? 1 : current.version() + 1,
+                current == null ? List.of() : current.cities(), localities,
+                current == null ? List.of() : current.aliases()));
     }
 
     private static List<String> listingIds(JsonNode items) {
