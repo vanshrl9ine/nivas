@@ -10,7 +10,8 @@ import com.nivas.searchclient.SearchDtos.PropertySummary;
  *
  * <p>Field names match search-service's {@code PropertySummary} so clients that
  * rendered the monolith's shortlist keep working; {@code status} and
- * {@code available} are the additions.
+ * {@code available} are the additions, and {@code ref} and {@code slug} for links
+ * (BE3-18). Nothing about the seller: no owner id, phone or email (F-38).
  *
  * <p>The monolith silently dropped a saved listing that had gone off the market.
  * Here it stays, greyed out: a buyer who saved a flat and comes back to find it
@@ -43,7 +44,10 @@ public record ListingCard(
         Integer imageCount,
         String coverImageUrl,
         Long viewCount,
-        Instant publishedAt) {
+        Instant publishedAt,
+        // BE3-18: what a link needs (/properties/{slug}-{ref}); null when not known yet.
+        String ref,
+        String slug) {
 
     static ListingCard of(ListingRef ref) {
         return new ListingCard(
@@ -69,7 +73,9 @@ public record ListingCard(
                 ref.getImageCount(),
                 ref.getCoverImageUrl(),
                 ref.getViewCount(),
-                ref.getPublishedAt());
+                ref.getPublishedAt(),
+                ref.getRef(),
+                ref.getSlug());
     }
 
     /**
@@ -80,12 +86,12 @@ public record ListingCard(
         return new ListingCard(s.id(), "ACTIVE", true, s.title(), s.listingType(), s.propertyType(), s.price(),
                 s.pricePerSqft(), s.bedrooms(), s.bathrooms(), s.areaSqft(), s.furnishing(), s.localityName(),
                 s.city(), s.latitude(), s.longitude(), s.verified(), s.possessionStatus(), s.priceDropPercent(),
-                s.imageCount(), s.coverImageUrl(), s.viewCount(), s.publishedAt());
+                s.imageCount(), s.coverImageUrl(), s.viewCount(), s.publishedAt(), null, null);
     }
 
     /** A listing this service has no snapshot of: an id and an honest "not available". */
     static ListingCard unknown(String id) {
         return new ListingCard(id, null, false, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null);
     }
 }

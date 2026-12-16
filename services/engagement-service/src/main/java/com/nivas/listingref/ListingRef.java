@@ -51,6 +51,8 @@ public class ListingRef {
 
     /** The public reference ({@code /properties/{ref}}); null until listing-service sends it. */
     private String ref;
+    /** The URL slug ({@code /properties/{slug}-{ref}}, BE3-18); null until a snapshot carries it. */
+    private String slug;
     private String listingType;
     private String propertyType;
     private String possessionStatus;
@@ -117,6 +119,7 @@ public class ListingRef {
         this.status = s.status();
         this.title = s.title();
         this.ref = s.ref();
+        this.slug = s.slug();
         this.listingType = name(s.listingType());
         this.propertyType = name(s.propertyType());
         this.possessionStatus = name(s.possessionStatus());
@@ -161,6 +164,10 @@ public class ListingRef {
 
     public String getRef() {
         return ref;
+    }
+
+    public String getSlug() {
+        return slug;
     }
 
     public boolean isActive() {
