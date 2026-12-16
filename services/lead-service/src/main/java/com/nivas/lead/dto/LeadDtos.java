@@ -26,12 +26,26 @@ public final class LeadDtos {
             @Size(max = 1000) String message,
             @Size(max = 32) String source,
             // Checked by PromotionTokens (400 invalid_parameter over 512 characters).
-            String promotionToken) {
+            String promotionToken,
+            // F-28 (BE3-13): the code texted by POST /properties/{id}/leads/otp, or the token an earlier
+            // verified enquiry returned.
+            @Size(max = 12) String otpCode,
+            @Size(max = 1024) String verificationToken) {
 
         /** Without a promotion token, as callers built it before BE3-09. */
         public CreateLeadRequest(String name, String email, String phone, String message, String source) {
-            this(name, email, phone, message, source, null);
+            this(name, email, phone, message, source, null, null, null);
         }
+
+        public CreateLeadRequest(String name, String email, String phone, String message, String source,
+                String promotionToken) {
+            this(name, email, phone, message, source, promotionToken, null, null);
+        }
+    }
+
+    /** {@code POST /properties/{id}/leads/otp} body. */
+    public record LeadOtpRequest(@NotBlank @Pattern(regexp = "^\\+?[0-9]{7,15}$",
+            message = "Phone must be 7-15 digits, optionally starting with +") String phone) {
     }
 
     public record LeadStatusUpdate(@NotNull LeadStatus status) {
@@ -119,7 +133,7 @@ public final class LeadDtos {
         public static LeadAcceptedResponse from(com.nivas.lead.LeadService.Accepted accepted) {
             Lead lead = accepted.lead();
             return new LeadAcceptedResponse(lead.getId(), lead.getStatus(), lead.getCreatedAt(),
-                    accepted.deduplicated() ? Boolean.TRUE : null, null);
+                    accepted.deduplicated() ? Boolean.TRUE : null, accepted.verificationToken());
         }
     }
 

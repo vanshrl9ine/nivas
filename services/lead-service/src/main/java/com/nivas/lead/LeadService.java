@@ -36,6 +36,7 @@ import com.nivas.lead.dto.LeadDtos.MyEnquiryListing;
 import com.nivas.contact.SellerCard;
 import com.nivas.listing.ListingDirectory;
 import com.nivas.users.UserContacts;
+import com.nivas.verify.LeadVerification;
 import com.nivas.listing.ListingRef;
 import com.nivas.listing.ListingRefRepository;
 import com.nivas.security.AppUserPrincipal;
@@ -80,13 +81,32 @@ public class LeadService {
     }
 
     /** What {@link #create} did: a new lead, a replay of the same request, or a repeat added to an earlier lead. */
-    public record Accepted(Lead lead, boolean created, boolean deduplicated) {
+    public record Accepted(Lead lead, boolean created, boolean deduplicated, String verificationToken) {
+
+        public Accepted(Lead lead, boolean created, boolean deduplicated) {
+            this(lead, created, deduplicated, null);
+        }
+
+        Accepted withToken(String token) {
+            return new Accepted(lead, created, deduplicated, token);
+        }
     }
 
     /** As {@link #create(UUID, CreateLeadRequest, AppUserPrincipal, String, Runnable)} with no budget to take. */
     public Lead create(UUID listingId, CreateLeadRequest request, AppUserPrincipal principal,
             String idempotencyKey) {
         return create(listingId, request, principal, idempotencyKey, () -> { }).lead();
+    }
+
+    /**
+     * @param takeBudget the enquiry rate limit, taken only when a new lead is
+     *                   about to be written (BE3-05): never for a replay, an
+     *                   unknown listing or a repeat enquiry; throws when spent
+     */
+    public Accepted create(UUID listingId, CreateLeadRequest request, AppUserPrincipal principal,
+            String idempotencyKey, Runnable takeBudget) {
+        return create(listingId, request, principal, idempotencyKey, takeBudget,
+                () -> LeadVerification.Result.UNVERIFIED);
     }
 
     /**
@@ -102,12 +122,13 @@ public class LeadService {
      * <p>Deliberately not {@code @Transactional}: the listing check may call
      * listing-service, and that must not happen while holding a connection.
      *
-     * @param takeBudget the enquiry rate limit, taken only when a new lead is
-     *                   about to be written (BE3-05): never for a replay, an
-     *                   unknown listing or a repeat enquiry; throws when spent
+     * @param verify F-28 (BE3-13): asked after a replay and an unknown listing are
+     *               ruled out and before anything is written, outside the
+     *               transaction (it may call otp-service); throws 400
+     *               {@code otp_required} / {@code invalid_code}
      */
     public Accepted create(UUID listingId, CreateLeadRequest request, AppUserPrincipal principal,
-            String idempotencyKey, Runnable takeBudget) {
+            String idempotencyKey, Runnable takeBudget, java.util.function.Supplier<LeadVerification.Result> verify) {
 
         // The key is scoped to (listing, person): the same key from someone
         // else, or about another listing, is a different request (API-6).
@@ -127,9 +148,11 @@ public class LeadService {
             throw new BadRequestException("You cannot send an enquiry about your own listing");
         }
 
+        LeadVerification.Result verified = verify.get();
         try {
             return transactions.execute(status -> insertUnlessDuplicate(listing, seekerId, naturalKey, request,
-                    idempotencyKey, takeBudget));
+                    idempotencyKey, takeBudget, verified.phoneVerified()))
+                    .withToken(verified.verificationToken());
         } catch (DataIntegrityViolationException ex) {
             // Lost the race against a concurrent retry with the same key. The
             // other request already created it, so return that one. Looked up
@@ -144,7 +167,7 @@ public class LeadService {
     }
 
     private Accepted insertUnlessDuplicate(ListingRef listing, UUID seekerId, String naturalKey,
-            CreateLeadRequest request, String idempotencyKey, Runnable takeBudget) {
+            CreateLeadRequest request, String idempotencyKey, Runnable takeBudget, boolean phoneVerified) {
         // Serialises submissions for this (listing, person) only, and is released
         // at commit, so the second of two simultaneous taps sees the first's row.
         jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", rs -> null,
@@ -164,8 +187,8 @@ public class LeadService {
         Lead lead = new Lead(current, seekerId, request.name().trim(), request.email().trim(),
                 request.phone().trim(), request.message(), clientLabel(request.source()), idempotencyKey,
                 naturalKey)
-                // phoneVerified for enquiries arrives with F-28 (BE3-13).
-                .attributed(LeadEvent.Source.ENQUIRY, false, PromotionTokens.check(request.promotionToken()));
+                // F-28 (BE3-13): a code, a leadverify token or the account's own verified number.
+                .attributed(LeadEvent.Source.ENQUIRY, phoneVerified, PromotionTokens.check(request.promotionToken()));
         Lead saved = leadRepository.saveAndFlush(lead);
         events.created(saved);
         log.info("Lead {} captured for listing {}", saved.getId(), listing.getId());

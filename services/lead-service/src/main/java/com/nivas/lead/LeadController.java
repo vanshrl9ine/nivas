@@ -27,11 +27,13 @@ import com.nivas.config.LeadProperties;
 import com.nivas.lead.dto.LeadDtos.CreateLeadRequest;
 import com.nivas.lead.dto.LeadDtos.LeadAcceptedResponse;
 import com.nivas.lead.dto.LeadDtos.LeadCount;
+import com.nivas.lead.dto.LeadDtos.LeadOtpRequest;
 import com.nivas.lead.dto.LeadDtos.LeadResponse;
 import com.nivas.lead.dto.LeadDtos.LeadStatusUpdate;
 import com.nivas.lead.dto.LeadDtos.MyEnquiry;
 import com.nivas.security.AppUserPrincipal;
 import com.nivas.security.CurrentUser;
+import com.nivas.verify.LeadVerification;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -49,11 +51,14 @@ public class LeadController {
     private final LeadService leadService;
     private final RateLimiter rateLimiter;
     private final LeadProperties properties;
+    private final LeadVerification verification;
 
-    public LeadController(LeadService leadService, RateLimiter rateLimiter, LeadProperties properties) {
+    public LeadController(LeadService leadService, RateLimiter rateLimiter, LeadProperties properties,
+            LeadVerification verification) {
         this.leadService = leadService;
         this.rateLimiter = rateLimiter;
         this.properties = properties;
+        this.verification = verification;
     }
 
     /**
@@ -65,6 +70,8 @@ public class LeadController {
      * <p>A repeat inside the dedupe window is added to the existing lead as a note
      * and answers 200 {@code deduplicated:true} (BE3-05, §3.6); it only ever
      * reaches the lead the same enquirer already made, so it reveals nothing new.
+     * When F-28 is active an anonymous enquiry also needs a code or a
+     * verification token (BE3-13).
      */
     @PostMapping("/properties/{propertyId}/leads")
     @Operation(summary = "Submit an enquiry about a listing")
@@ -81,10 +88,21 @@ public class LeadController {
         String subject = RateLimitSubject.of(principal, httpRequest);
         LeadService.Accepted accepted = leadService.create(propertyId, request, principal,
                 normalise(idempotencyKey),
-                () -> rateLimiter.consume(RATE_LIMIT_BUCKET, subject, rule.permits(), rule.window()));
+                () -> rateLimiter.consume(RATE_LIMIT_BUCKET, subject, rule.permits(), rule.window()),
+                () -> verification.check(request.phone(), request.otpCode(), request.verificationToken(),
+                        principal == null ? null : principal.getId()));
         // §3.6: a repeat inside the dedupe window answers 200 {"id","deduplicated":true}.
         return ResponseEntity.status(accepted.deduplicated() ? HttpStatus.OK : HttpStatus.CREATED)
                 .body(LeadAcceptedResponse.from(accepted));
+    }
+
+    /** F-28 (BE3-13): texts a LEAD_CONTACT code to the enquirer before their first anonymous enquiry. */
+    @PostMapping("/properties/{propertyId}/leads/otp")
+    @Operation(summary = "Text a code to the enquirer's phone (verified enquiries)")
+    public ResponseEntity<Map<String, Long>> requestCode(@PathVariable UUID propertyId,
+            @Valid @RequestBody LeadOtpRequest request, HttpServletRequest httpRequest) {
+        long resendAfter = verification.requestCode(request.phone(), "ip:" + RateLimitSubject.clientIp(httpRequest));
+        return ResponseEntity.accepted().body(Map.of("resendAfterSeconds", resendAfter));
     }
 
     @GetMapping("/leads/counts")
