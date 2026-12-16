@@ -89,8 +89,10 @@ BILLING = Check(Obj(required={"legalName": Str(), "gstin": Nullable(Str()), "add
                 else "gstin fails the checksum or stateCode is not derived from it", "GSTIN")
 
 BILLING_JOB = Obj(required={"job": Str(enum=["order-expiry"]), "expired": Int(min=0)})
+PLAN_EXPIRY_JOB = Obj(required={"job": Str(enum=["plan-expiry"]), "notified": Int(min=0)})
+WEEKLY_DIGEST_JOB = Obj(required={"job": Str(enum=["weekly-digest"]), "weekStart": DATE, "requested": Int(min=0)})
 
-SHAPES = {"BillingJob": BILLING_JOB, "Packages": PACKAGES, "CheckoutRequest": CHECKOUT_REQ, "Checkout": CHECKOUT, "ConfirmRequest": CONFIRM_REQ,
+SHAPES = {"BillingJob": BILLING_JOB, "PlanExpiryJob": PLAN_EXPIRY_JOB, "WeeklyDigestJob": WEEKLY_DIGEST_JOB, "Packages": PACKAGES, "CheckoutRequest": CHECKOUT_REQ, "Checkout": CHECKOUT, "ConfirmRequest": CONFIRM_REQ,
           "OrderStatus": ORDER_STATUS, "Order": ORDER, "Delivery": DELIVERY, "DeliveryCsv": CSV,
           "MyPlacements": MY_PLACEMENTS, "MoveRequest": MOVE_REQ, "Placement": PLACEMENT, "BillingDetails": BILLING,
           "Pdf": Str()}
@@ -275,7 +277,15 @@ def _fixtures():
         notes="the same key with the same purchase answers the first order again; a malformed key is 400")
     F["admin.billing.job"] = fx("BillingJob", 202, {"job": "order-expiry", "expired": 0}, method="POST",
                                 path="/api/v1/admin/billing/jobs/order-expiry/run", auth="A",
-                                notes="404 when NIVAS_ENV=production; plan-expiry is 404 until BE2-22")
+                                notes="404 when NIVAS_ENV=production")
+    # T-27 triggers (BE2-22, BE2-28): ADMIN, 202; outside production only
+    F["admin.billing.plan-expiry"] = fx("PlanExpiryJob", 202, {"job": "plan-expiry", "notified": 0}, method="POST",
+                                        path="/api/v1/admin/billing/jobs/plan-expiry/run", auth="A",
+                                        notes="billing.plan_expiring 7 days ahead, once per plan and date (DEC-87)")
+    F["admin.analytics.weekly-digest"] = fx(
+        "WeeklyDigestJob", 202, {"job": "weekly-digest", "weekStart": "2026-12-07", "requested": 0}, method="POST",
+        path="/api/v1/analytics/admin/jobs/weekly-digest/run", query={"weekStart": "2026-12-07"}, auth="A",
+        notes="weekStart is a Monday (default: last week, IST); a week already sent answers requested 0 (DEC-91)")
     # boosts
     F["placements.mine"] = fx("MyPlacements", 200, [dict(placement, surfaceName="Top of search", impressions=98,
                                                          clicks=4, ctr=0.0408, leads=1, days=days,
@@ -298,7 +308,13 @@ def _fixtures():
                                                     creditNote={"number": "NIV/CN/2026-27/000008", "amount": 416.0}),
                              method="POST", path=f"/api/v1/placements/{PLACEMENT_IDS['P3']}/end", auth="owner")
     F["admin.placements.cancel"] = fx("NoBody", 204, None, method="POST",
-                                      path=f"/api/v1/admin/placements/{PLACEMENT_IDS['P3']}/cancel", auth="A")
+                                      path=f"/api/v1/admin/placements/{PLACEMENT_IDS['P3']}/cancel", auth="A",
+                                      req={"reason": "Listing taken down after a fraud report"},
+                                      notes="reason (at most 500 characters) is audited with the admin; required "
+                                            "after B2-W2-6 (DEC-92 f)")
+    F["admin.placements.cancel.reason-too-long"] = err(
+        "validation_failed", 400, "reason is at most 500 characters", method="POST",
+        path=f"/api/v1/admin/placements/{PLACEMENT_IDS['P3']}/cancel", auth="A", scenario="cancel-reason-too-long")
     F["admin.placements.cancel.forbidden"] = err("forbidden", 403, "You do not have access to this resource",
                                                  method="POST",
                                                  path=f"/api/v1/admin/placements/{PLACEMENT_IDS['P3']}/cancel", auth="U")
@@ -387,7 +403,8 @@ def c_placements_mine_anon(ctx, a):
 
 
 def c_admin_cancel_seeker(ctx, a):
-    a.problem(ctx.request("POST", "/admin/placements/00000000-0000-4000-8000-000000000000/cancel", auth="seeker"),
+    a.problem(ctx.request("POST", "/admin/placements/00000000-0000-4000-8000-000000000000/cancel", auth="seeker",
+                          body={"reason": "qa1 contract: access check"}),
               403, "forbidden")
 
 

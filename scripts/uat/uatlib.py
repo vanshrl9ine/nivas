@@ -49,6 +49,7 @@ class UatCtx(runner.Ctx):
     run_id: str = ""
     fixtures: dict = field(default_factory=dict)
     webhook_secret: str = ""
+    ga_client_id: str = ""  # DEC-89, set at the first checkout
     razorpay_stub: str = "http://127.0.0.1:9109"
     made: dict = field(default_factory=dict)   # what this run created, for teardown and the leftover manifest
     script: str = "uat"
@@ -103,7 +104,11 @@ class UatCtx(runner.Ctx):
     # -- money
     def checkout(self, auth: str, package: str, listing_id: str | None = None) -> dict:
         """POST /checkout; returns the order (orderId, gateway block). Raises NotRun when paid plans are off."""
-        body = {"packageCode": package}
+        # DEC-89: the server-side GA4 purchase needs the buyer's GA client id ("digits.digits"); the web sends it
+        # with analytics consent. UAT-235 matches it in the GA stub.
+        if not self.ga_client_id:
+            self.ga_client_id = f"{secrets.randbelow(9 * 10**9) + 10**9}.{int(time.time())}"
+        body = {"packageCode": package, "analytics": {"gaClientId": self.ga_client_id}}
         if listing_id:
             body["listingId"] = listing_id
             body["propertyId"] = listing_id  # today's field name; §3.14 names it listingId

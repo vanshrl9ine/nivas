@@ -279,7 +279,7 @@ ADMIN_CALLS = [("GET", "/admin/listing-reports", {"status": "OPEN"}, None),
                ("POST", "/admin/listings/{lid}/reports/dismiss", None, {"note": "access check"}),
                ("POST", "/admin/users/{uid}/deactivate", None, {}),
                ("POST", "/admin/users/{uid}/seller-type", None, {"sellerType": "AGENT", "reason": "access check"}),
-               ("POST", "/admin/placements/{uid}/cancel", None, {}),
+               ("POST", "/admin/placements/{uid}/cancel", None, {"reason": "access check"}),
                ("POST", "/admin/alerts/run", {"frequency": "DAILY"}, None)]
 
 
@@ -762,10 +762,13 @@ def _(ctx, a):
 def _(ctx, a):
     r = ctx.get(f"/home/{CITY}")
     a.status(r, 200)
-    body = r.json or {}
-    a.that(("trending" in body) != ("recent" in body), "expected exactly one of trending and recent")
-    if "trending" in body:
-        a.that(len(body["trending"]) >= ctx.trending_min_listings, "trending shown below the listing threshold")
+    # trending and recent are home sections (sections[].id), exactly one of the two (DEC-86)
+    sections = {s.get("id"): s for s in (r.json or {}).get("sections") or [] if isinstance(s, dict)}
+    a.that(("trending" in sections) != ("recent" in sections),
+           f"expected exactly one of the sections trending and recent, got {sorted(map(str, sections))}")
+    if "trending" in sections:
+        a.that(len(sections["trending"].get("listings") or []) >= ctx.trending_min_listings,
+               "trending shown below the listing threshold")
     hits = items_of(ctx.get("/search", query={"city": CITY, "size": 1}).json)
     if hits:
         lid = hits[0]["id"]
@@ -850,7 +853,19 @@ def _(ctx, a):
     path = "/analytics/admin/jobs/weekly-digest/run"
     a.that(ctx.request("POST", path, auth=account(ctx, "digest-seeker"), body={}).status == 403,
            "a seeker can run the weekly digest")
-    a.status(ctx.request("POST", path, auth="admin", body={}), 202)
+    first = ctx.request("POST", path, auth="admin", body={})
+    a.status(first, 202)
+    week = dig(first.json, "weekStart")
+    a.that(dig(first.json, "job") == "weekly-digest" and isinstance(dig(first.json, "requested"), int),
+           f"trigger answer {first.json} is not {{job, weekStart, requested}} (DEC-91)")
+    if week:
+        # DEC-91 b: one digest per seller and week, so the same week again requests nothing
+        again = ctx.request("POST", path, query={"weekStart": week}, auth="admin", body={})
+        a.status(again, 202)
+        a.that(dig(again.json, "requested") == 0, f"re-running week {week} requested {dig(again.json, 'requested')}")
+        from datetime import date, timedelta
+        tuesday = (date.fromisoformat(week) + timedelta(days=1)).isoformat()
+        a.status(ctx.request("POST", path, query={"weekStart": tuesday}, auth="admin", body={}), 400)
     owner = ctx._cache.get("reported", (None,))[0]
     if owner:
         n = wait_notification(ctx, owner, "seller.weekly_digest", 30)

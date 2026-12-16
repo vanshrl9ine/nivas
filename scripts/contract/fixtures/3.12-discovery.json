@@ -323,6 +323,117 @@
           ]
         }
       }
+    },
+    "map.needs-bbox": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/map",
+        "query": {
+          "city": "bengaluru"
+        },
+        "absent": [
+          "bbox"
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "bbox and zoom are required",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "notes": "also without zoom (DEC-90 a)"
+    },
+    "map.polygon": {
+      "shape": "MapPins",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/map",
+        "query": {
+          "city": "bengaluru",
+          "bbox": "77.4,12.8,77.8,13.1",
+          "zoom": 15,
+          "polygon": "12.90,77.58;12.97,77.58;12.97,77.66;12.90,77.66"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "total": 3,
+          "pins": [
+            {
+              "id": "5f1e0000-0000-4000-8000-000000000002",
+              "ref": "p2rnt7km",
+              "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+              "lat": 12.94,
+              "lon": 77.62,
+              "price": 63500,
+              "bedrooms": 2,
+              "listingType": "RENT"
+            },
+            {
+              "id": "5f1e0000-0000-4000-8000-000000000008",
+              "ref": "q7rnt2kb",
+              "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+              "lat": 12.94,
+              "lon": 77.62,
+              "price": 42000,
+              "bedrooms": 2,
+              "listingType": "RENT"
+            },
+            {
+              "id": "5f1e0000-0000-4000-8000-000000000009",
+              "ref": "w4rnt9hs",
+              "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+              "lat": 12.94,
+              "lon": 77.62,
+              "price": 44000,
+              "bedrooms": 2,
+              "listingType": "RENT"
+            }
+          ]
+        }
+      },
+      "notes": "draw-to-search: 3 to 20 lat,lon points, works on /search too (DEC-90 c)"
+    },
+    "map.polygon-too-short": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/map",
+        "query": {
+          "city": "bengaluru",
+          "bbox": "77.4,12.8,77.8,13.1",
+          "zoom": 15,
+          "polygon": "12.9,77.6;12.95,77.65"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "polygon needs 3 to 20 points",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
     }
   }
 }
