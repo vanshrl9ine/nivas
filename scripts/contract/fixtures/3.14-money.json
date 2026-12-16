@@ -1110,7 +1110,49 @@
           "expired": 0
         }
       },
-      "notes": "404 when NIVAS_ENV=production; plan-expiry is 404 until BE2-22"
+      "notes": "404 when NIVAS_ENV=production"
+    },
+    "admin.billing.plan-expiry": {
+      "shape": "PlanExpiryJob",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/billing/jobs/plan-expiry/run",
+        "auth": "A"
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "job": "plan-expiry",
+          "notified": 0
+        }
+      },
+      "notes": "billing.plan_expiring 7 days ahead, once per plan and date (DEC-87)"
+    },
+    "admin.analytics.weekly-digest": {
+      "shape": "WeeklyDigestJob",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/analytics/admin/jobs/weekly-digest/run",
+        "query": {
+          "weekStart": "2026-12-07"
+        },
+        "auth": "A"
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "job": "weekly-digest",
+          "weekStart": "2026-12-07",
+          "requested": 0
+        }
+      },
+      "notes": "weekStart is a Monday (default: last week, IST); a week already sent answers requested 0 (DEC-91)"
     },
     "placements.mine": {
       "shape": "MyPlacements",
@@ -1313,13 +1355,40 @@
       "request": {
         "method": "POST",
         "path": "/api/v1/admin/placements/7a110000-0000-4000-8000-000000000003/cancel",
+        "body": {
+          "reason": "Listing taken down after a fraud report"
+        },
         "auth": "A"
       },
       "response": {
         "status": 204,
         "headers": {},
         "body": null
-      }
+      },
+      "notes": "reason (at most 500 characters) is audited with the admin; required after B2-W2-6 (DEC-92 f)"
+    },
+    "admin.placements.cancel.reason-too-long": {
+      "shape": "problem:validation_failed:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/placements/7a110000-0000-4000-8000-000000000003/cancel",
+        "auth": "A"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "reason is at most 500 characters",
+          "code": "validation_failed",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "cancel-reason-too-long"
     },
     "admin.placements.cancel.forbidden": {
       "shape": "problem:forbidden:403",

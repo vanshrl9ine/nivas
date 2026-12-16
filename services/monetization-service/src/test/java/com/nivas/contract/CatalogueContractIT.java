@@ -228,7 +228,9 @@ class CatalogueContractIT {
 
         assertThat(post(cancel, seller, Role.OWNER, Map.of()).getStatusCode().value()).isEqualTo(403);
         assertThat(freeFeatured(scope)).isEqualTo(before - 1);
-        assertThat(post(cancel, UUID.randomUUID(), Role.ADMIN, Map.of()).getStatusCode().value()).isEqualTo(204);
+        // B2-W2-6 (DEC-92 f): the admin says why; the reason is audited with the admin
+        assertThat(post(cancel, UUID.randomUUID(), Role.ADMIN, Map.of("reason", "qa1 contract: listing taken down"))
+                .getStatusCode().value()).isEqualTo(204);
         assertThat(freeFeatured(scope)).isEqualTo(before);
         assertThat(live("CITY_HOME_FEATURED", scope)).doesNotContain(listing.toString());
         assertThat(get("/api/v1/orders/" + orderId(order), seller, Role.OWNER).getBody().path("placements").get(0)

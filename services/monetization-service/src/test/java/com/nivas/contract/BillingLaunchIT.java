@@ -213,6 +213,7 @@ class BillingLaunchIT {
         String placement = order(orderId).path("placements").get(0).path("placementId").asString();
         assertThat(http.post().uri("/api/v1/admin/placements/{id}/cancel", placement)
                 .header(HttpHeaders.AUTHORIZATION, TestTokens.bearer(TestTokens.user(UUID.randomUUID(), Role.ADMIN)))
+                .contentType(MediaType.APPLICATION_JSON).body(Map.of("reason", "qa1 launch IT: buyer refund"))
                 .retrieve().toBodilessEntity().getStatusCode().value()).isEqualTo(204);
 
         JsonNode notes = order(orderId).path("creditNotes");

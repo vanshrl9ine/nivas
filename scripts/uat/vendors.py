@@ -466,14 +466,25 @@ def _(ctx, a):
     order_id = ctx._cache.get("paid-order")
     if not order_id:
         raise NotRun("needs the order paid in UAT-179")
-    events = stub_call(ctx.ga_stub, "GET", "/__events?name=purchase") or []
-    mine = [e for e in events if str(dig(e, "params", "transaction_id")) == str(order_id)]
+    def mine_now():
+        events = stub_call(ctx.ga_stub, "GET", "/__events?name=purchase") or []
+        return [e for e in events if str(dig(e, "params", "transaction_id")) == str(order_id)]
+
+    # DEC-89 b: the purchase is queued at PAID and posted by a 10 s poller
+    deadline = time.monotonic() + (30 if ctx.ga_mp == "on" else 15)
+    mine = mine_now()
+    while not mine and time.monotonic() < deadline:
+        time.sleep(2)
+        mine = mine_now()
     if ctx.ga_mp == "on":
         a.that(len(mine) == 1, f"{len(mine)} purchase events for order {order_id}; expected exactly one")
         if mine:
             a.that(mine[0].get("valid") is not False, f"the purchase event is invalid: "
                                                       f"{mine[0].get('validationMessages')}")
             a.that(not pii.pii_findings(mine[0]), "the purchase event carries personal data")
+            # DEC-89 a: the GA client id sent with the checkout, nothing else about the buyer
+            a.that(mine[0].get("clientId") == ctx.ga_client_id,
+                   f"the purchase event's client_id {mine[0].get('clientId')!r} is not the checkout's gaClientId")
     else:
         a.that(not mine, f"GA MP is off but {len(mine)} purchase events were sent for order {order_id}")
 
@@ -556,7 +567,8 @@ def _(ctx, a):
 def _(ctx, a):
     for pid in [p for p in ctx.made.get("placements", []) if p]:
         try:
-            ctx.request("POST", f"/admin/placements/{pid}/cancel", auth="admin")
+            ctx.request("POST", f"/admin/placements/{pid}/cancel", auth="admin",
+                        body={"reason": f"UAT qa1-{ctx.run_id} teardown"})
         except NotRun as e:
             a.note(f"placement {pid} not cancelled: {e}")
     owner = "tagged-owner"
