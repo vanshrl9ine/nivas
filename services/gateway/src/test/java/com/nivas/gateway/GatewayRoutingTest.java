@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -53,6 +54,9 @@ class GatewayRoutingTest {
 
     @LocalServerPort
     int port;
+
+    @LocalManagementPort
+    int managementPort;
 
     private final HttpClient client = HttpClient.newHttpClient();
 
@@ -180,10 +184,27 @@ class GatewayRoutingTest {
     @Test
     void bareHealthStatusIsStillAnsweredOnThePublicPort() throws Exception {
         HttpResponse<String> response = send("GET", "/actuator/health", Map.of());
-        // Redis is deliberately unreachable in this test, so the aggregate may be DOWN.
-        assertThat(response.statusCode()).isIn(200, 503);
-        assertThat(response.body()).matches("\\{\"status\":\"[A-Z_]+\"}");
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo("{\"status\":\"UP\"}");
         assertThat(response.headers().firstValue("X-Robots-Tag")).contains("noindex");
+    }
+
+    /**
+     * B1-W1-1: Redis is unreachable here (port 1), so the aggregate on the
+     * management port is DOWN, yet the load balancer's check stays 200: a
+     * Redis outage must not drain every gateway at once.
+     */
+    @Test
+    void redisDownDoesNotFailTheLoadBalancerCheck() throws Exception {
+        HttpResponse<String> aggregate = client.send(HttpRequest.newBuilder(
+                URI.create("http://localhost:" + managementPort + "/actuator/health")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(aggregate.statusCode()).isEqualTo(503);
+        assertThat(aggregate.body()).contains("DOWN");
+
+        HttpResponse<String> edge = send("GET", "/actuator/health", Map.of());
+        assertThat(edge.statusCode()).isEqualTo(200);
+        assertThat(edge.body()).isEqualTo("{\"status\":\"UP\"}");
     }
 
     /** API-13 and qa1 3.8.*: a path no route matches is answered in the full problem+json shape. */
