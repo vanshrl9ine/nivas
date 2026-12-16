@@ -207,6 +207,38 @@ class PropertyTest {
         assertThat(property.getRefreshedAt()).isNotNull();
     }
 
+    /** API-15: taking a live listing back to draft and publishing again is not a free refresh. */
+    @Test
+    @DisplayName("re-publishing within the listing period keeps its expiry and freshness")
+    void republishingIsNotARefresh() throws Exception {
+        Property property = publishable();
+        property.publish(PERIOD);
+        var expires = property.getExpiresAt();
+        var refreshed = property.getRefreshedAt();
+        Thread.sleep(5);
+
+        property.close(PropertyStatus.DRAFT, null);
+        property.submitForReview();
+        property.publish(PERIOD);
+
+        assertThat(property.getStatus()).isEqualTo(PropertyStatus.ACTIVE);
+        assertThat(property.getExpiresAt()).isEqualTo(expires);
+        assertThat(property.getRefreshedAt()).isEqualTo(refreshed);
+    }
+
+    @Test
+    @DisplayName("re-publishing after the period ran out starts a new one")
+    void republishingAfterExpiryStartsANewPeriod() throws Exception {
+        Property property = publishable();
+        property.publish(Duration.ofMillis(1));
+        var expires = property.getExpiresAt();
+        Thread.sleep(5);
+        property.expire();
+
+        property.publish(PERIOD);
+        assertThat(property.getExpiresAt()).isAfter(expires.plus(Duration.ofDays(59)));
+    }
+
     @Test
     @DisplayName("refresh pushes the expiry out and counts as a search-visible change")
     void refreshExtendsExpiry() {

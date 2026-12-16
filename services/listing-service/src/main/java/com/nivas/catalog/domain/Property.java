@@ -270,8 +270,14 @@ public class Property extends AuditableEntity {
         requireComplete();
         transitionTo(PropertyStatus.ACTIVE);
         Instant now = Instant.now();
-        this.refreshedAt = now;
-        this.expiresAt = now.plus(activePeriod);
+        // Only a first publish, or one after the period ran out, starts a new
+        // period. Within it (live, back to draft, live again) the expiry and the
+        // freshness date stand: otherwise that round trip is a refresh that
+        // skips the refresh cooldown.
+        if (expiresAt == null || !expiresAt.isAfter(now)) {
+            this.refreshedAt = now;
+            this.expiresAt = now.plus(activePeriod);
+        }
         this.closedReason = null;
     }
 
