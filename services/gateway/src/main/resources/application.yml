@@ -64,7 +64,7 @@ spring:
               uri: ${NIVAS_MONETIZATION_URL:http://localhost:8086}
               order: 50
               predicates:
-                - Path=/api/v1/packages/**,/api/v1/me/entitlements,/api/v1/checkout/**,/api/v1/orders/**,/api/v1/payments/**,/api/v1/admin/coupons/**
+                - Path=/api/v1/packages/**,/api/v1/me/entitlements,/api/v1/checkout/**,/api/v1/orders/**,/api/v1/payments/**,/api/v1/admin/coupons/**,/api/v1/admin/subscriptions/**
               filters:
                 # CORS is answered here; without this the service would add its
                 # own Access-Control-* headers and the browser would see two.

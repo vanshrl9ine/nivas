@@ -93,6 +93,7 @@ class GatewayRoutingTest {
             "POST, /api/v1/checkout, monetization",
             "POST, /api/v1/payments/webhook, monetization",
             "GET,  /api/v1/orders/22222222-2222-2222-2222-222222222222/invoice, monetization",
+            "POST, /api/v1/admin/subscriptions/22222222-2222-2222-2222-222222222222/cancel, monetization",
             "GET,  /api/v1/analytics/listings/11111111-1111-1111-1111-111111111111, analytics",
             "GET,  /api/v1/notifications/unread-count, notification",
     })
@@ -106,6 +107,16 @@ class GatewayRoutingTest {
     @CsvSource({ "/internal/listings/snapshots", "/oauth2/token", "/actuator/env" })
     void internalPathsAreNotReachable(String path) throws Exception {
         assertThat(send("GET", path, Map.of()).statusCode()).isEqualTo(404);
+    }
+
+    /** API-13: a path no route matches is answered in the same problem+json shape as everything else. */
+    @Test
+    void unmatchedPathsAreProblemJson() throws Exception {
+        HttpResponse<String> response = send("GET", "/api/v1/no-such-thing", Map.of());
+        assertThat(response.statusCode()).isEqualTo(404);
+        assertThat(response.headers().firstValue("Content-Type")).hasValueSatisfying(
+                type -> assertThat(type).startsWith("application/problem+json"));
+        assertThat(response.body()).contains("\"code\":\"not_found\"");
     }
 
     @Test

@@ -351,6 +351,7 @@ system working, so those are excluded from the failure rate.
 | `GET` | `/api/v1/orders/{id}/invoice` | GST invoice with a financial-year number |
 | `GET` | `/api/v1/notifications` | The in-app inbox; `unread-count`, `read-all` |
 | `POST` | `/api/v1/admin/index/rebuild` | Rebuilds the index from listing snapshots, then swaps the alias |
+| `POST` | `/api/v1/admin/subscriptions/{id}/cancel` | Admin: ends a paid plan now (refund, abuse); the seller drops to the free tier |
 
 A search combining most of it:
 
