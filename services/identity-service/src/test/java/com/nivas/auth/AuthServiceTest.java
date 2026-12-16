@@ -28,6 +28,9 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import com.nivas.admin.AdminAudit;
+import com.nivas.admin.AdminBootstrap;
+import com.nivas.admin.AdminBootstrapProperties;
 import com.nivas.auth.domain.User;
 import com.nivas.auth.dto.AuthDtos.LoginRequest;
 import com.nivas.auth.dto.AuthDtos.RegisterRequest;
@@ -43,6 +46,7 @@ import com.nivas.contracts.events.UserChanged;
 import com.nivas.contracts.identity.Role;
 import com.nivas.messaging.OutboxRecorder;
 
+import jakarta.persistence.EntityManager;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
@@ -69,7 +73,11 @@ class AuthServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new AuthService(users, encoder, JWT, refreshTokens, otp, outbox);
+        // No admin addresses configured: the bootstrap never changes a role here
+        // (it has its own tests in AdminBootstrapTest).
+        AdminBootstrap noAdmins = new AdminBootstrap(new AdminBootstrapProperties(List.of(), true), "local",
+                mock(AdminAudit.class), new UserEvents(outbox), mock(EntityManager.class));
+        service = new AuthService(users, encoder, JWT, refreshTokens, otp, new UserEvents(outbox), noAdmins);
         when(users.saveAndFlush(any(User.class))).thenAnswer(call -> withId(call.getArgument(0)));
     }
 
