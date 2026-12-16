@@ -99,7 +99,7 @@ caller degrades as listed.
 | monetization → analytics | `GET /internal/analytics/placements/stats` | The seller's placement report | "Figures temporarily unavailable" |
 | identity → otp, lead → otp | `POST /internal/otp/send`, `POST /internal/otp/verify` | Sign-in, phone verification, lead OTP | 503 `sms_unavailable` |
 | otp → notification | `POST /internal/notifications/otp` | Synchronous OTP send (§A5.2) | 503 `sms_unavailable`; no code stored |
-| operator → identity | `POST /internal/users/republish` | Replica backfill (launch runbook) | Re-run |
+| identity (internal) | `POST /internal/users/republish` | The same replica backfill, for a caller holding a service token with the internal authority. Not reachable from outside: the gateway answers 404 for `/internal/**`. Operators use `POST /api/v1/admin/users/republish` as an ADMIN instead (launch runbook) | Re-run |
 | operator → monetization | `GET /internal/placements/by-listing/{id}` | Placements panel in seller analytics | Panel empty |
 
 Not internal, but server-to-server: the website's `/r/[token]` route calls
@@ -138,12 +138,12 @@ migrations.
 
 | Service | Migrations (round 1 → round 2) |
 | --- | --- |
-| listing | V1 schema · V2 localities · V3 entitlement versions · V4 deferrable image positions · V5 expiry reminders · V6 cities, place slugs, aliases · V7 public ref, listing number, closed time · V7_1 ref backfill (Java) · V7_2 seller profile fields · V7_3 sitemap index · V8 verified reset · V9 reports · V10 media uploads · V11 moderation · V12 privacy and RERA (`address_visibility`, `contact_preference`, `conquest_opt_out`, PIN prefixes) · V13 Jaipur · V13_1 server-side GA `listing_published` |
+| listing | V1 schema · V2 localities · V3 entitlement versions · V4 deferrable image positions · V5 expiry reminders · V6 cities, place slugs, aliases · V7 public ref, listing number, closed time · V7_1 ref backfill (Java) · V7_2 seller profile fields · V7_3 sitemap index · V8 verified reset · V9 reports · V10 media uploads · V11 moderation · V12 privacy and RERA (`address_visibility`, `contact_preference`, `conquest_opt_out`, PIN prefixes) · V13 Jaipur · V13_1 server-side GA `listing_published` · V14 description SimHash (publish checks) |
 | monetization | V1 schema · V2 refunds · V3 entitlement versions · V4 verified-only webhook event ids · V5 launch catalogue · V6 scope keys to slugs · V7 placement release and credit notes · V8 checkout idempotency · V9 gateway order fields and expiry · V10 placement moves · V11 billing details and GST · V12 billing notices · V13 GA purchases · V14 order closure and admin audit · V15 review-hold pauses |
 | analytics | V1 schema · V2 lead versions · V3 promotion counts (`promotion_seen`, `placement_daily`) · V4 listing status days · V5 weekly digest |
 | lead | V1 schema · V2 scoped idempotency keys · V3 user contacts · V4 contact reveals · V5 lead source and attribution · V6 enquiry notes · V7 listing ref for display |
 | identity | V1 schema · V2 password reset · V3 admin audit · V4 account deletion · V5 email verification and profile |
-| notification | V1 schema · V2 SMS provider status · V3 DEAD deliveries · V4 notification preferences |
+| notification | V1 schema · V2 SMS provider status · V3 DEAD deliveries · V4 notification preferences · V5 WhatsApp channel |
 | engagement | V1 schema · V1_1 rename NONE frequencies · V2 alert frequency and channels · V3 alert sponsor exposures · V4 alert lease · V5 listing slug · V6 shortlist price alerts |
 
 search, otp and the gateway have no database. The search index is rebuilt from
@@ -215,15 +215,27 @@ variable, never its value.
 | Empty `nivas.identity.signing-key` | `NIVAS_SIGNING_KEY` (PKCS#8 PEM), shared by every identity instance |
 | `…log-otp-codes=true` | Unset `NIVAS_LOG_OTP_CODES` |
 | `localhost`/`127.0.0.1` in allowed origins | `NIVAS_ALLOWED_ORIGINS` = the production web origins |
-| Payment gateway `mock` or unset; a `rzp_test_` key id | `NIVAS_PAYMENT_GATEWAY=razorpay`, live `NIVAS_RAZORPAY_*` |
+| monetization: payment gateway `mock` or unset; a `rzp_test_` key id; the Razorpay gateway with an empty `NIVAS_RAZORPAY_KEY_ID`, `NIVAS_RAZORPAY_KEY_SECRET` or `NIVAS_RAZORPAY_WEBHOOK_SECRET` | `NIVAS_PAYMENT_GATEWAY=razorpay`, live `NIVAS_RAZORPAY_*` |
 | Paid plans on with an empty GST variable | `NIVAS_GSTIN`, `NIVAS_GST_STATE_CODE`, `NIVAS_LEGAL_NAME`, `NIVAS_REGISTERED_ADDRESS` |
 | SMTP with `NIVAS_SMTP_STARTTLS=false` on a port other than 465 | STARTTLS on, or implicit TLS on 465 |
 | `NIVAS_MEDIA_UPLOADS_ENABLED=true` with a non-https `NIVAS_MEDIA_BASE_URL` | The CDN's https URL |
 | notification-service without `NIVAS_POSTAL_ADDRESS` | The registered postal address (every email carries it) |
-| Gateway: a development `NIVAS_EDGE_TRUSTED_KEY`; localhost origins; `NIVAS_LB_CIDR_REGEX` unset | Real values |
+| notification-service with `NIVAS_EMAIL_PROVIDER=smtp` and an empty, non-https or localhost `NIVAS_SITE_URL` or `NIVAS_PUBLIC_API_URL` | The public https site and API URLs |
+| Gateway (`GatewayProductionGuard`): `NIVAS_ENV` not exactly `production`; a set `NIVAS_EDGE_TRUSTED_KEY` that has a development value or is shorter than 32 characters; localhost in `NIVAS_ALLOWED_ORIGINS`. `NIVAS_LB_CIDR_REGEX` has no default in the production profile, so the gateway does not start without it | Real values |
 
 In **every** environment except `local`, `test` and `ci` (and unset), paid plans
-on the mock gateway are refused. In production it warns for DEBUG/TRACE
+on the mock gateway are refused, and so is a property named like a secret
+(`secret`, `password`, `pepper`) that still has its development value.
+
+**What the guard does not check.** Everything not in the table above starts
+cleanly when unset, by design: the adapters fall back to logging or off.
+In particular email (`NIVAS_EMAIL_PROVIDER` stays `logging`), SMS (only a
+warning; phone OTP then answers 503), photo uploads, WhatsApp, server-side GA,
+**a blank `NIVAS_EDGE_TRUSTED_KEY`** (the trusted lane is simply off) and every
+service URL (`NIVAS_<SERVICE>_URL`, `NIVAS_NOTIFICATION_URL` in otp,
+`NIVAS_SEARCH_URL` in listing, which default to localhost). A clean start is
+therefore not proof that these are configured; the launch runbook's post-start
+checks are. In production it warns for DEBUG/TRACE
 logging, trace sampling above 0.2, SMS on the logging provider (phone OTP then
 answers 503 `sms_unavailable`) and `NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL=false`.
 
@@ -236,7 +248,10 @@ secret is missing.
 Every variable a service reads (all services also take `NIVAS_ENV`; secrets
 come from the secret store, never from files in this repository). The adapter
 and launch-switch variables of backlog §3.18 all default to off; the vendor
-variables have no production default:
+variables have no production default. The table is generated from
+`grep -rhoE 'NIVAS_[A-Z0-9_]+' services/<service>/src/main` (YAML, `@Value` and
+`@ConfigurationProperties` defaults alike) plus the token secrets nivas-commons
+reads; re-run it when a service gains a variable:
 
 | Service | Variables |
 | --- | --- |
@@ -244,14 +259,14 @@ variables have no production default:
 | gateway | `NIVAS_ALLOWED_ORIGINS`, `NIVAS_EDGE_TRUSTED_KEY` (= web `NIVAS_INTERNAL_API_KEY`), `NIVAS_EDGE_TRUSTED_PERMITS`, `NIVAS_EDGE_PERMITS`, `NIVAS_EDGE_CLICK_PERMITS`, `NIVAS_EDGE_CLICK_GLOBAL_PERMITS`, `NIVAS_LB_CIDR_REGEX`, `NIVAS_MANAGEMENT_PORT`, service URLs `NIVAS_<SERVICE>_URL` (`IDENTITY`, `LISTING`, `SEARCH`, `LEAD`, `ENGAGEMENT`, `MONETIZATION`, `ANALYTICS`, `NOTIFICATION`) |
 | identity | `NIVAS_SIGNING_KEY`, `NIVAS_SIGNING_KEY_ID`, `NIVAS_CLIENT_<SERVICE>` (`{bcrypt}` hashes), `NIVAS_ADMIN_EMAILS` (optional), `NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL` (true), `NIVAS_OTP_URL`, `NIVAS_LOGIN_FAILURES_PER_ACCOUNT` (10), `NIVAS_LOGIN_FAILURES_PER_IP` (50), `NIVAS_REGISTER_PER_IP_HOUR` (20) |
 | every service calling another | `NIVAS_CLIENT_SECRET`, `NIVAS_TOKEN_URI`, `NIVAS_JWKS_URI` |
-| otp | `NIVAS_OTP_PEPPER` |
-| listing | `NIVAS_MEDIA_UPLOADS_ENABLED`, `NIVAS_MEDIA_S3_ENDPOINT/PRESIGN_ENDPOINT/REGION/PATH_STYLE/ACCESS_KEY/SECRET_KEY`, `NIVAS_MEDIA_BUCKET_UPLOADS`, `NIVAS_MEDIA_BUCKET_PUBLIC`, `NIVAS_MEDIA_BASE_URL`, `NIVAS_MEDIA_ORPHAN_TTL`, `NIVAS_IMAGE_URL_HOSTS`, `NIVAS_RERA_REQUIRED_STATES`, `NIVAS_REPORT_ACK_SLA`, `NIVAS_GA_MP_ENABLED`, `NIVAS_GA_MEASUREMENT_ID`, `NIVAS_GA_API_SECRET`, `NIVAS_GA_MP_BASE_URL` |
+| otp | `NIVAS_OTP_PEPPER`, `NIVAS_NOTIFICATION_URL` (synchronous OTP send; default `http://localhost:8088`, not checked by the guard: unset in production, every code answers 503 `sms_unavailable`) |
+| listing | `NIVAS_SEARCH_URL` (F-26 price-outlier check; default `http://localhost:8083`; unreachable means the check is silently skipped), `NIVAS_MEDIA_UPLOADS_ENABLED`, `NIVAS_MEDIA_S3_ENDPOINT/PRESIGN_ENDPOINT/REGION/PATH_STYLE/ACCESS_KEY/SECRET_KEY`, `NIVAS_MEDIA_BUCKET_UPLOADS`, `NIVAS_MEDIA_BUCKET_PUBLIC`, `NIVAS_MEDIA_BASE_URL`, `NIVAS_MEDIA_ORPHAN_TTL`, `NIVAS_IMAGE_URL_HOSTS`, `NIVAS_RERA_REQUIRED_STATES`, `NIVAS_REPORT_ACK_SLA`, `NIVAS_GA_MP_ENABLED`, `NIVAS_GA_MEASUREMENT_ID`, `NIVAS_GA_API_SECRET`, `NIVAS_GA_MP_BASE_URL` |
 | search | `NIVAS_ES_URIS`, `NIVAS_LISTING_URL`, `NIVAS_MONETIZATION_URL`, `NIVAS_PROMOTION_TOKEN_SECRET` (+ `_PREVIOUS`), `NIVAS_TRENDING_MIN_VIEWS` (20), `NIVAS_TRENDING_MIN_LISTINGS` (4), `NIVAS_PROMOTED_TIMEOUT` (PT0.3S), `NIVAS_PROMOTED_PLACEMENT_CACHE_TTL` (PT30S), `NIVAS_PLACES_REFRESH` (PT5M) |
 | analytics | `NIVAS_PROMOTION_TOKEN_SECRET` (+ `_PREVIOUS`), `NIVAS_PROMOTION_IP_EVENTS_PER_MINUTE` (120), `NIVAS_WEEKLY_DIGEST_ENABLED` (true), `NIVAS_WEEKLY_DIGEST_CRON` (Monday 09:00 IST) |
 | lead | `NIVAS_LISTING_URL`, `NIVAS_OTP_URL`, `NIVAS_LEAD_VERIFY_SECRET` (+ `_PREVIOUS`), `NIVAS_LEAD_OTP_REQUIRED` (false), `NIVAS_SMS_PROVIDER` (read to tell whether phone OTP can work) |
 | engagement | `NIVAS_LISTING_URL`, `NIVAS_SEARCH_URL`, `NIVAS_UNSUBSCRIBE_TOKEN_SECRET` (+ `_PREVIOUS`), `NIVAS_ALERT_DIGEST_CRON` (daily 08:00 IST), `NIVAS_ALERT_WEEKLY_DAY` (MONDAY) |
-| notification | `NIVAS_SITE_URL`, `NIVAS_PUBLIC_API_URL` (unsubscribe and SMS callback links), `NIVAS_POSTAL_ADDRESS`, `NIVAS_UNSUBSCRIBE_TOKEN_SECRET`, `NIVAS_SMS_CALLBACK_SECRET` (+ `_PREVIOUS`), `NIVAS_LOG_OTP_CODES` (false; refused in production), `NIVAS_EMAIL_PROVIDER`, `NIVAS_SMTP_HOST/PORT/USERNAME/PASSWORD/STARTTLS/AUTH`, `NIVAS_EMAIL_FROM`, `NIVAS_EMAIL_REPLY_TO`, `NIVAS_NOTIFY_MAX_ATTEMPTS`, `NIVAS_SMS_PROVIDER`, `NIVAS_SMS_BASE_URL`, `NIVAS_SMS_ACCOUNT_SID`, `NIVAS_SMS_API_KEY`, `NIVAS_SMS_API_TOKEN`, `NIVAS_SMS_SENDER_ID`, `NIVAS_SMS_DLT_ENTITY_ID`, `NIVAS_SMS_DLT_TEMPLATE_IDS`, `NIVAS_SMS_DAILY_CAP`, `NIVAS_WHATSAPP_ENABLED`, `NIVAS_WHATSAPP_API_BASE`, `NIVAS_WHATSAPP_PHONE_NUMBER_ID`, `NIVAS_WHATSAPP_TOKEN`, `NIVAS_WHATSAPP_APP_SECRET`, `NIVAS_WHATSAPP_TEMPLATES` |
-| monetization | `NIVAS_LISTING_URL`, `NIVAS_ANALYTICS_URL`, `NIVAS_PAYMENT_GATEWAY` (`nivas.payments.gateway`), `NIVAS_RAZORPAY_KEY_ID/KEY_SECRET/WEBHOOK_SECRET/BASE_URL/CONNECT_TIMEOUT/READ_TIMEOUT`, `NIVAS_WEBHOOK_SECRET`, `NIVAS_WEBHOOK_MAX_BYTES` (64 KB), `NIVAS_REJECTED_WEBHOOKS_PER_MINUTE` (30), `NIVAS_PAID_PLANS_ENABLED`, `NIVAS_PLACEMENT_SURFACES_LIVE`, `NIVAS_EMAIL_PROVIDER`, `NIVAS_ORDER_PENDING_TTL` (PT30M), `NIVAS_ORDER_EXPIRY_INTERVAL` (PT1M), `NIVAS_ORDER_RECONCILE_AFTER` (PT2M), `NIVAS_ORDER_RECONCILE_INTERVAL` (PT5M), `NIVAS_GSTIN`, `NIVAS_GST_STATE_CODE`, `NIVAS_LEGAL_NAME`, `NIVAS_REGISTERED_ADDRESS`, `NIVAS_GA_MP_ENABLED`, `NIVAS_GA_MEASUREMENT_ID`, `NIVAS_GA_API_SECRET`, `NIVAS_GA_MP_BASE_URL` |
+| notification | `NIVAS_SITE_URL`, `NIVAS_PUBLIC_API_URL` (unsubscribe and SMS callback links), `NIVAS_POSTAL_ADDRESS`, `NIVAS_UNSUBSCRIBE_TOKEN_SECRET`, `NIVAS_SMS_CALLBACK_SECRET` (+ `_PREVIOUS`), `NIVAS_LOG_OTP_CODES` (false; refused in production), `NIVAS_EMAIL_PROVIDER`, `NIVAS_SMTP_HOST/PORT/USERNAME/PASSWORD/STARTTLS/AUTH`, `NIVAS_EMAIL_FROM`, `NIVAS_EMAIL_REPLY_TO`, `NIVAS_NOTIFY_MAX_ATTEMPTS`, `NIVAS_SMS_PROVIDER`, `NIVAS_SMS_BASE_URL`, `NIVAS_SMS_ACCOUNT_SID`, `NIVAS_SMS_API_KEY`, `NIVAS_SMS_API_TOKEN`, `NIVAS_SMS_SENDER_ID`, `NIVAS_SMS_DLT_ENTITY_ID`, `NIVAS_SMS_DLT_TEMPLATE_IDS`, `NIVAS_SMS_DAILY_CAP`, `NIVAS_WHATSAPP_ENABLED`, `NIVAS_WHATSAPP_API_BASE`, `NIVAS_WHATSAPP_PHONE_NUMBER_ID`, `NIVAS_WHATSAPP_TOKEN`, `NIVAS_WHATSAPP_APP_SECRET`, `NIVAS_WHATSAPP_VERIFY_TOKEN` (optional; without it Meta's webhook subscription check gets 403, so delivery statuses never arrive), `NIVAS_WHATSAPP_TEMPLATES`, `NIVAS_WHATSAPP_DAILY_CAP` (2000) |
+| monetization | `NIVAS_LISTING_URL`, `NIVAS_ANALYTICS_URL`, `NIVAS_PAYMENT_GATEWAY` (`nivas.payments.gateway`), `NIVAS_RAZORPAY_KEY_ID`, `NIVAS_RAZORPAY_KEY_SECRET`, `NIVAS_RAZORPAY_WEBHOOK_SECRET`, `NIVAS_RAZORPAY_BASE_URL`, `NIVAS_RAZORPAY_CONNECT_TIMEOUT` (PT2S), `NIVAS_RAZORPAY_READ_TIMEOUT` (PT10S), `NIVAS_WEBHOOK_SECRET`, `NIVAS_WEBHOOK_MAX_BYTES` (64 KB), `NIVAS_REJECTED_WEBHOOKS_PER_MINUTE` (30), `NIVAS_PAID_PLANS_ENABLED`, `NIVAS_PLACEMENT_SURFACES_LIVE`, `NIVAS_EMAIL_PROVIDER`, `NIVAS_ORDER_PENDING_TTL` (PT30M), `NIVAS_ORDER_EXPIRY_INTERVAL` (PT1M), `NIVAS_ORDER_RECONCILE_AFTER` (PT2M), `NIVAS_ORDER_RECONCILE_INTERVAL` (PT5M), `NIVAS_GSTIN`, `NIVAS_GST_STATE_CODE`, `NIVAS_LEGAL_NAME`, `NIVAS_REGISTERED_ADDRESS`, `NIVAS_GA_MP_ENABLED`, `NIVAS_GA_MEASUREMENT_ID`, `NIVAS_GA_API_SECRET`, `NIVAS_GA_MP_BASE_URL` |
 
 ## The write path
 
@@ -439,21 +454,46 @@ PENDING ──captured──▶ PAID
 ## Launch runbook order
 
 1. **Secrets and vendors** in the production secret store (launch-ops OPS-2,
-   backlog §14): token and client secrets, SMTP (with SPF, DKIM and DMARC), SMS
-   provider and DLT ids, Razorpay live keys and webhook secret, S3 credentials
-   and buckets, the edge key. The production guard refuses to start without
-   them.
+   backlog §14). The production guard **refuses to start** only on what the
+   "Production configuration" table lists: a development value in any secret,
+   a token secret a service needs but lacks (`nivas.tokens.required-purposes`),
+   an empty `NIVAS_SIGNING_KEY`, the mock gateway, a Razorpay
+   test key or empty Razorpay key id, key secret or webhook secret, paid plans
+   without the GST variables, SMTP with STARTTLS off on a port other than 465,
+   SMTP without public https `NIVAS_SITE_URL` and `NIVAS_PUBLIC_API_URL`,
+   uploads without an https `NIVAS_MEDIA_BASE_URL`, notification without
+   `NIVAS_POSTAL_ADDRESS`, localhost origins, and at the gateway a development
+   or short edge key and a missing `NIVAS_LB_CIDR_REGEX`. Everything else is
+   **optional and not checked**, and a service starts cleanly without it:
+   SMTP (with SPF, DKIM and DMARC), the SMS provider and DLT ids, S3 credentials
+   and buckets, WhatsApp, GA Measurement Protocol, every service URL, and the
+   edge key: gateway `NIVAS_EDGE_TRUSTED_KEY`, which must equal the web's
+   `NIVAS_INTERNAL_API_KEY` and be at least 32 characters. Set them by these
+   exact names.
 2. **Kafka topics**, including `nivas.promotion.v1` if the cluster does not
    auto-create (OPS-4).
 3. **Deploy and migrate**: every service applies its own migrations on start;
    lead-service with a stop-start over V5 (OPS-6). A fresh production database
    gets no demo or UAT data (DEC-07).
-4. **Backfill replicas and the index** (OPS-3): listing snapshot republish
-   (`docs/runbooks/launch-backfill.md`), user republish
-   (`POST /internal/users/republish`), wait for consumers to catch up, then the
-   search rebuild (`docs/runbooks/search-reindex.md`).
-5. **Smoke**: QA1-M read-only production smoke after every deploy; readiness
-   shows which adapters are enabled.
+4. **Backfill replicas and the index** (OPS-3), all through the gateway as an
+   ADMIN (`docs/runbooks/launch-backfill.md`): listing snapshot republish
+   (`POST /api/v1/admin/listings/snapshots/republish`), user republish
+   (`POST /api/v1/admin/users/republish`), wait for consumers to catch up, then
+   the search rebuild (`POST /api/v1/admin/index/rebuild`,
+   `docs/runbooks/search-reindex.md`).
+5. **Post-start checks and smoke**, because a clean start does not prove the
+   optional settings are in place:
+   - each service's `/actuator/health/readiness`, read on the service itself
+     (the gateway blocks `/actuator/**`), shows `email`, `sms` and `whatsapp` (notification), `media`
+     (listing) and `payments` (monetization) as `enabled` or `disabled`
+     exactly as intended;
+   - a server-side request from the website carrying `X-Nivas-Edge-Key` is not
+     rate-limited at the per-IP limit (600 per minute), which proves
+     `NIVAS_EDGE_TRUSTED_KEY` and `NIVAS_INTERNAL_API_KEY` match;
+   - a phone OTP request reaches the SMS provider (otp's
+     `NIVAS_NOTIFICATION_URL`) and listing's publish check reaches search
+     (`NIVAS_SEARCH_URL`);
+   - QA1-M read-only production smoke, after every deploy.
 6. **Switch features on one at a time**, each after its UAT rows pass on
    staging: email (`NIVAS_EMAIL_PROVIDER=smtp`), SMS, photo uploads, paid plans
    (`NIVAS_PAID_PLANS_ENABLED`, then `NEXT_PUBLIC_PAID_PLANS` after UAT-237),

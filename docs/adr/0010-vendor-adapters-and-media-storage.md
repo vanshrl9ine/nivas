@@ -26,7 +26,7 @@ bombs).
 | Payments (monetization) | `PaymentGateway` | `RazorpayPaymentGateway`; `MockPaymentGateway` | `nivas.payments.gateway` (`NIVAS_PAYMENT_GATEWAY`) | `mock` |
 | Photo storage (listing) | `MediaStorage` | `S3MediaStorage` (any S3-compatible store) | `NIVAS_MEDIA_UPLOADS_ENABLED` | off: pasted links only |
 | Server-side analytics (monetization, listing) | GA4 Measurement Protocol senders | — | `NIVAS_GA_MP_ENABLED` | off |
-| WhatsApp (notification; F-41, pulled-in P2) | `NotificationProvider` (channel WHATSAPP) | specified, not built this round | `NIVAS_WHATSAPP_ENABLED` | off |
+| WhatsApp (notification and otp; F-41, pulled-in P2) | `NotificationProvider` (channel WHATSAPP) | `WhatsAppCloudProvider` (Meta WhatsApp Cloud API, approved templates only); none when off | `NIVAS_WHATSAPP_ENABLED` **and** `NIVAS_WHATSAPP_PHONE_NUMBER_ID` and `NIVAS_WHATSAPP_TOKEN` (flag on but incomplete: off, warned at start-up; DEC-101) | off |
 
 The logging or mock implementation is `matchIfMissing`, so a service with no
 configuration starts with nothing external switched on. Vendor field names live
@@ -51,6 +51,14 @@ logging SMS provider counts as disabled.
 SMS cost and abuse are capped in notification-service (per destination per
 hour and per day, and a platform cap `NIVAS_SMS_DAILY_CAP`). A template with no
 registered DLT id is never sent.
+
+WhatsApp (DEC-101) is built and off by default. It sends only Meta-approved
+templates (`NIVAS_WHATSAPP_TEMPLATES`), only to people who opted in (a WhatsApp
+code needs no stored opt-in: the person picked the channel), with its own caps
+(`NIVAS_WHATSAPP_DAILY_CAP`, 2000). Its delivery-status webhook
+`POST /api/v1/notifications/whatsapp/webhook` is verified with
+`NIVAS_WHATSAPP_APP_SECRET` (missing secret or bad signature: 401, nothing
+updated); Meta's subscription check needs `NIVAS_WHATSAPP_VERIFY_TOKEN`.
 
 ### Payments: the webhook is the only source of truth
 
@@ -95,9 +103,10 @@ value.
 
 ### Readiness says what is on, and nothing else
 
-`/actuator/health/readiness` shows `email|sms|payments|media: enabled|disabled`
-for the services that have them (for example `payments` in monetization,
-`media` in listing), never a host, bucket or key. An operator can see at a
+`/actuator/health/readiness` shows `email|sms|whatsapp|payments|media:
+enabled|disabled` for the services that have them (`email`, `sms` and
+`whatsapp` in notification, `payments` in monetization, `media` in listing),
+never a host, bucket or key. An operator can see at a
 glance which adapters a deployment runs.
 
 ## What it costs
