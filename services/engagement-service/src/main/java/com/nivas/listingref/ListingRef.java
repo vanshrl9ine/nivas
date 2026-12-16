@@ -159,6 +159,19 @@ public class ListingRef {
         return status == PropertyStatus.ACTIVE;
     }
 
+    /**
+     * A draft or a listing awaiting review is not public anywhere: listing-service
+     * answers 404 for it, so nothing here may show its title, price or
+     * coordinates either (API-5).
+     */
+    public boolean isUnpublished() {
+        return isUnpublished(status);
+    }
+
+    public static boolean isUnpublished(PropertyStatus status) {
+        return status == PropertyStatus.DRAFT || status == PropertyStatus.PENDING_REVIEW;
+    }
+
     public boolean hasBeenSeenActive() {
         return firstSeenActiveAt != null;
     }

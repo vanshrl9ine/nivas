@@ -23,6 +23,8 @@ import com.nivas.contracts.listing.PropertyStatus;
  * <p>Every read surface here (shortlist, comparison, recently viewed) goes
  * through {@link #cards}, so "what does a listing look like in this service" has
  * one answer, and "a listing we cannot show" is rendered the same way everywhere.
+ * Drafts are in the replica (listing-service publishes a snapshot on create)
+ * but are never shown.
  */
 @Service
 public class ListingReplica {
@@ -68,7 +70,9 @@ public class ListingReplica {
         Map<UUID, ListingCard> cards = new LinkedHashMap<>();
         for (UUID id : ids) {
             ListingRef ref = found.get(id);
-            cards.putIfAbsent(id, ref == null ? ListingCard.unknown(id.toString()) : ListingCard.of(ref));
+            // An unpublished listing is rendered exactly like one never heard of.
+            cards.putIfAbsent(id, ref == null || ref.isUnpublished()
+                    ? ListingCard.unknown(id.toString()) : ListingCard.of(ref));
         }
         return List.copyOf(cards.values());
     }
@@ -93,6 +97,12 @@ public class ListingReplica {
     @Transactional(readOnly = true)
     public boolean knows(UUID id) {
         return repository.existsById(id);
+    }
+
+    /** Known to the replica, and a draft or awaiting review. */
+    @Transactional(readOnly = true)
+    public boolean isUnpublished(UUID id) {
+        return repository.findById(id).map(ListingRef::isUnpublished).orElse(false);
     }
 
     /**
