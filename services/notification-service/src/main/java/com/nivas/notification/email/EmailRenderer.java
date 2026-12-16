@@ -6,8 +6,10 @@ import java.io.Reader;
 import java.io.UncheckedIOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -57,6 +59,8 @@ public class EmailRenderer {
             .withEscaper(HTML_ESCAPER);
     private final Mustache.Compiler text = Mustache.compiler().defaultValue("").emptyStringIsFalse(true).escapeHTML(false);
     private final Map<String, Optional<Template>> compiled = new ConcurrentHashMap<>();
+    /** Listing cards one email shows at most (F-17). */
+    static final int MAX_HOMES = 6;
 
     public EmailRenderer(TemplateRegistry registry, EmailProperties properties, SignedTokens tokens) {
         this.registry = registry;
@@ -86,6 +90,18 @@ public class EmailRenderer {
         model.put("params", values);
         model.put("cta", cta(templateId, values, campaign, link));
         model.put("listing", listing(values, campaign));
+        List<Map<String, String>> homes = homes(values, campaign);
+        model.put("homes", homes.isEmpty() ? null : homes);
+        String searchUrl = absolute(values.get("searchUrl"), campaign);
+        if (searchUrl != null) {
+            String total = values.get("totalCount");
+            model.put("seeAll", Map.of("url", searchUrl,
+                    "label", total == null || total.isBlank() ? "See all matches" : "See all " + total + " matches"));
+        }
+        String manageUrl = absolute(values.get("manageUrl"), campaign);
+        if (manageUrl != null) {
+            model.put("manageUrl", manageUrl);
+        }
         Map<String, String> site = new LinkedHashMap<>();
         site.put("url", properties.site() + "/?" + utm(campaign));
         site.put("logoUrl", properties.site() + "/logo.png");
@@ -161,6 +177,40 @@ public class EmailRenderer {
         return listing;
     }
 
+    /**
+     * Listing cards from {@code homes.<i>.*} parameters (a saved-search alert
+     * names up to six). A card without a {@code ref} has no link; an image
+     * that is not a plain https listing photo is dropped (T-06).
+     */
+    List<Map<String, String>> homes(Map<String, String> values, String campaign) {
+        List<Map<String, String>> homes = new ArrayList<>();
+        for (int i = 0; i < MAX_HOMES; i++) {
+            String prefix = "homes." + i + ".";
+            String title = values.get(prefix + "title");
+            String ref = values.get(prefix + "ref");
+            if (title == null && ref == null) {
+                break;
+            }
+            Map<String, String> home = new HashMap<>();
+            home.put("title", title == null ? "View the home" : title);
+            if (ref != null && !ref.isBlank()) {
+                home.put("url", listingUrl(ref, campaign));
+            }
+            for (String field : List.of("price", "bedrooms", "locality", "badge")) {
+                String value = values.get(prefix + field);
+                if (value != null && !value.isBlank()) {
+                    home.put(field, value);
+                }
+            }
+            String image = values.get(prefix + "imageUrl");
+            if (image != null && image.startsWith("https://") && !image.contains("?") && home.containsKey("url")) {
+                home.put("imageUrl", image);
+            }
+            homes.add(home);
+        }
+        return homes;
+    }
+
     String listingUrl(String ref, String campaign) {
         return properties.site() + "/properties/" + URLEncoder.encode(ref.strip(), StandardCharsets.UTF_8) + "?"
                 + utm(campaign);
@@ -190,7 +240,7 @@ public class EmailRenderer {
             return "Open your leads";
         }
         if (id.startsWith("saved_search") || id.startsWith("saved-search")) {
-            return "See the homes";
+            return "Manage alerts";
         }
         if (id.startsWith("billing.")) {
             return "View your orders";

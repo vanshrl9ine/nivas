@@ -49,10 +49,16 @@ public class SavedSearch extends AuditableEntity {
 
     @Enumerated(EnumType.STRING)
     @Column(name = "alert_frequency", nullable = false, length = 16)
-    private AlertFrequency alertFrequency = AlertFrequency.NONE;
+    private AlertFrequency alertFrequency = AlertFrequency.OFF;
 
     @Column(name = "last_alerted_at")
     private Instant lastAlertedAt;
+
+    @Column(name = "email_alerts", nullable = false)
+    private boolean emailAlerts = true;
+
+    @Column(name = "in_app_alerts", nullable = false)
+    private boolean inAppAlerts = true;
 
     protected SavedSearch() {
         // for JPA
@@ -62,13 +68,41 @@ public class SavedSearch extends AuditableEntity {
         this.userId = userId;
         this.name = name;
         this.criteria = criteria;
-        this.alertFrequency = alertFrequency == null ? AlertFrequency.NONE : alertFrequency;
+        this.alertFrequency = alertFrequency == null ? AlertFrequency.OFF : alertFrequency;
     }
 
     public void update(String name, String criteria, AlertFrequency alertFrequency) {
         this.name = name;
         this.criteria = criteria;
-        this.alertFrequency = alertFrequency == null ? AlertFrequency.NONE : alertFrequency;
+        this.alertFrequency = alertFrequency == null ? AlertFrequency.OFF : alertFrequency;
+    }
+
+    /** Which channels an alert goes out on; null leaves a channel as it is. */
+    public void setChannels(Boolean email, Boolean inApp) {
+        if (email != null) {
+            this.emailAlerts = email;
+        }
+        if (inApp != null) {
+            this.inAppAlerts = inApp;
+        }
+    }
+
+    /** Unsubscribed (DEC-16): stays saved, never alerts. */
+    public void turnAlertsOff() {
+        this.alertFrequency = AlertFrequency.OFF;
+    }
+
+    /** Whether an alert would reach anyone: a frequency that alerts and at least one channel. */
+    public boolean alerting() {
+        return alertFrequency.alerts() && (emailAlerts || inAppAlerts);
+    }
+
+    public boolean isEmailAlerts() {
+        return emailAlerts;
+    }
+
+    public boolean isInAppAlerts() {
+        return inAppAlerts;
     }
 
     /**

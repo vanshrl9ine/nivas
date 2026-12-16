@@ -109,8 +109,7 @@ public class InstantAlertService {
         }
 
         quota.releaseOnRollback(saved.getId(), saved.getUserId(), claimed);
-        notifier.notifyNewMatches(saved, List.of(new AlertMatch(listing.getId(), listing.getTitle(),
-                listing.getPrice(), listing.getLocalityName(), listing.getCity())),
+        notifier.notifyNewMatches(saved, criteria, List.of(AlertComposer.from(listing, null)), null,
                 "saved-search:" + saved.getId() + ":listing:" + listing.getId());
         return true;
     }

@@ -152,6 +152,53 @@ class EmailRendererTest {
                 .contains("A signed-in buyer, whose phone number is verified").doesNotContain("Their phone");
     }
 
+    /**
+     * BE3-10: the parameters engagement's {@code AlertComposer} sends (same keys,
+     * same shapes) become six cards, "See all N matches" on /search, and
+     * "Manage alerts", all on the site with UTMs, plus one-click unsubscribe.
+     */
+    @Test
+    void aSavedSearchAlertShowsSixCardsSeeAllAndManage() {
+        Map<String, String> params = new HashMap<>(Map.of("savedSearchName", "2 BHK rent Bengaluru",
+                "matchCount", "7", "totalCount", "23", "url", "/saved-searches", "manageUrl", "/saved-searches",
+                "searchUrl", "/search?city=Bengaluru&listingType=RENT&bedrooms=2&maxPrice=45000",
+                "unsubscribeToken", "v1.tok.sig", "frequency", "DAILY"));
+        for (int i = 0; i < 7; i++) {
+            params.put("homes." + i + ".ref", "NV" + i + "AAAAAA");
+            params.put("homes." + i + ".title", "Home " + i);
+            params.put("homes." + i + ".price", "₹42,000/month");
+            params.put("homes." + i + ".bedrooms", "2 BHK");
+            params.put("homes." + i + ".locality", "Indiranagar, Bengaluru");
+            params.put("homes." + i + ".badge", i == 1 ? "Price reduced" : "New");
+            params.put("homes." + i + ".imageUrl", i == 2 ? COVER + "?sig=1" : COVER);
+        }
+
+        EmailContent email = renderer.render(UUID.randomUUID(), "saved_search.alert", UUID.randomUUID(), params);
+
+        assertThat(email.subject()).isEqualTo("7 new homes for \"2 BHK rent Bengaluru\"");
+        for (int i = 0; i < 6; i++) {
+            assertThat(email.html()).contains("Home " + i, SITE + "/properties/NV" + i
+                    + "AAAAAA?utm_source=nivas&amp;utm_medium=email&amp;utm_campaign=saved_search_alert");
+        }
+        assertThat(email.html()).doesNotContain("Home 6").contains("Price reduced", "₹42,000/month",
+                "Indiranagar, Bengaluru", "See all 23 matches", "Manage alerts",
+                SITE + "/search?city=Bengaluru&amp;listingType=RENT&amp;bedrooms=2&amp;maxPrice=45000&amp;utm_source=nivas",
+                SITE + "/saved-searches?utm_source=nivas", SITE + "/alerts/unsubscribe?t=v1.tok.sig")
+                .doesNotContain(COVER + "?sig=1");
+        assertThat(email.text()).contains("[Price reduced] Home 1", "See all 23 matches: " + SITE + "/search?city=",
+                "Manage alerts: " + SITE + "/saved-searches?").doesNotContain("Home 6");
+        assertThat(email.headers().get("List-Unsubscribe"))
+                .startsWith("<https://api.nivas.test/api/v1/saved-searches/unsubscribe/one-click?t=v1.tok.sig>");
+        Matcher img = IMG.matcher(email.html());
+        while (img.find()) {
+            assertThat(img.group(1)).isIn(SITE + "/logo.png", COVER);
+        }
+        Matcher href = HREF.matcher(email.html());
+        while (href.find()) {
+            assertThat(href.group(1)).startsWith(SITE + "/").contains("utm_medium=email");
+        }
+    }
+
     static Map<String, String> sample() {
         Map<String, String> params = new HashMap<>();
         for (String key : List.of("listingTitle", "city", "code", "expiresInMinutes", "matchCount", "savedSearchName",

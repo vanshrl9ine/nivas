@@ -23,6 +23,11 @@ public class EngagementSecurityConfig {
                         "/api/v1/compare").permitAll()
                 // Anonymous viewers have a trail too, keyed the way listing-service
                 // keys their views — the feature is most useful before sign-up.
-                .requestMatchers(HttpMethod.GET, "/api/v1/me/recently-viewed").permitAll();
+                .requestMatchers(HttpMethod.GET, "/api/v1/me/recently-viewed").permitAll()
+                // Alert unsubscribe (F-17, DEC-16): the signed token in the link is
+                // the credential, so it works from any mail client without sign-in.
+                .requestMatchers(HttpMethod.GET, "/api/v1/saved-searches/unsubscribe/preview").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/v1/saved-searches/unsubscribe",
+                        "/api/v1/saved-searches/unsubscribe/one-click").permitAll();
     }
 }

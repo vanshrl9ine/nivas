@@ -13,6 +13,8 @@ nivas:
     # The sweep calls search-service, which is not running here; keep it out of
     # the way so the flow under test is the only thing touching the database.
     alert-initial-delay: PT1H
+    # Digests run only when a test asks (POST /api/v1/admin/alerts/run).
+    alert-digest-cron: "-"
   services:
     # Nothing listens here: calls fail fast and exercise the degraded paths.
     search: http://localhost:1

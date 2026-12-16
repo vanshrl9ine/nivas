@@ -1,5 +1,13 @@
 <h1 style="margin:0 0 16px;font-size:20px;">{{subject}}</h1>
 <p style="margin:0 0 16px;">{{body}}</p>
-{{#listing}}<p style="margin:0 0 16px;">{{#imageUrl}}<a href="{{url}}"><img src="{{imageUrl}}" alt="{{title}}" width="552" style="display:block;max-width:100%;border:0;border-radius:6px;"></a>{{/imageUrl}}<a href="{{url}}">{{title}}</a></p>{{/listing}}
-{{#cta}}<p style="margin:24px 0 0;"><a href="{{url}}" style="display:inline-block;padding:10px 18px;background:#b45309;color:#ffffff;text-decoration:none;border-radius:6px;">{{label}}</a></p>{{/cta}}
-<p style="margin:16px 0 0;font-size:13px;color:#57534e;">You get this email because you saved this search on Nivas.</p>
+{{#homes}}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px;border:1px solid #e7e5e4;border-radius:6px;">
+<tr><td style="padding:12px;">
+{{#imageUrl}}<a href="{{url}}"><img src="{{imageUrl}}" alt="{{title}}" width="528" style="display:block;max-width:100%;border:0;border-radius:4px;margin:0 0 8px;"></a>{{/imageUrl}}
+<p style="margin:0 0 4px;font-size:12px;font-weight:bold;color:#b45309;text-transform:uppercase;">{{badge}}</p>
+<p style="margin:0 0 4px;font-size:16px;font-weight:bold;">{{#url}}<a href="{{url}}" style="color:#1c1917;">{{title}}</a>{{/url}}{{^url}}{{title}}{{/url}}</p>
+<p style="margin:0;color:#44403c;">{{price}}{{#bedrooms}} · {{bedrooms}}{{/bedrooms}}{{#locality}} · {{locality}}{{/locality}}</p>
+</td></tr></table>
+{{/homes}}{{^homes}}{{#listing}}<p style="margin:0 0 16px;">{{#imageUrl}}<a href="{{url}}"><img src="{{imageUrl}}" alt="{{title}}" width="552" style="display:block;max-width:100%;border:0;border-radius:6px;"></a>{{/imageUrl}}<a href="{{url}}">{{title}}</a></p>{{/listing}}{{/homes}}
+{{#seeAll}}<p style="margin:24px 0 0;"><a href="{{url}}" style="display:inline-block;padding:10px 18px;background:#b45309;color:#ffffff;text-decoration:none;border-radius:6px;">{{label}}</a></p>{{/seeAll}}
+{{^seeAll}}{{#cta}}<p style="margin:24px 0 0;"><a href="{{url}}" style="display:inline-block;padding:10px 18px;background:#b45309;color:#ffffff;text-decoration:none;border-radius:6px;">{{label}}</a></p>{{/cta}}{{/seeAll}}
+<p style="margin:16px 0 0;font-size:13px;color:#57534e;">You get this email because you saved this search on Nivas.{{#manageUrl}} <a href="{{manageUrl}}" style="color:#57534e;">Manage alerts</a>{{/manageUrl}}</p>

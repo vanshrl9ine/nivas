@@ -1,10 +1,17 @@
 {{subject}}
 
 {{body}}
-{{#listing}}
+{{#homes}}
 
-{{title}}: {{url}}{{/listing}}{{#cta}}
+{{#badge}}[{{badge}}] {{/badge}}{{title}}
+{{price}}{{#bedrooms}} · {{bedrooms}}{{/bedrooms}}{{#locality}} · {{locality}}{{/locality}}{{#url}}
+{{url}}{{/url}}{{/homes}}{{^homes}}{{#listing}}
 
-{{label}}: {{url}}{{/cta}}
+{{title}}: {{url}}{{/listing}}{{/homes}}{{#seeAll}}
 
-You get this email because you saved this search on Nivas.
+{{label}}: {{url}}{{/seeAll}}{{^seeAll}}{{#cta}}
+
+{{label}}: {{url}}{{/cta}}{{/seeAll}}
+
+You get this email because you saved this search on Nivas.{{#manageUrl}}
+Manage alerts: {{manageUrl}}{{/manageUrl}}
