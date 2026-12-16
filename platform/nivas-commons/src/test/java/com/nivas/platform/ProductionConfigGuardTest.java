@@ -236,6 +236,30 @@ class ProductionConfigGuardTest {
     }
 
     @Test
+    @DisplayName("B1-W2-8: SMTP mail needs public https site and API URLs")
+    void smtpMailNeedsPublicUrls() {
+        Map<String, Object> p = production();
+        p.put("spring.application.name", "notification-service");
+        p.put("NIVAS_POSTAL_ADDRESS", "Nivas, 1 MG Road, Bengaluru 560001");
+        p.put("NIVAS_EMAIL_PROVIDER", "smtp");
+        assertThat(check(env(p)).refusals()).containsExactlyInAnyOrder(
+                "NIVAS_SITE_URL is empty: email links and one-click unsubscribe need it",
+                "NIVAS_PUBLIC_API_URL is empty: email links and one-click unsubscribe need it");
+        p.put("NIVAS_SITE_URL", "http://localhost:3000");
+        p.put("NIVAS_PUBLIC_API_URL", "https://api.localhost");
+        assertThat(check(env(p)).refusals()).containsExactlyInAnyOrder(
+                "NIVAS_SITE_URL must be a public https URL, not http://localhost:3000",
+                "NIVAS_PUBLIC_API_URL must be a public https URL, not https://api.localhost");
+        p.put("NIVAS_SITE_URL", "https://www.nivas.in");
+        p.put("NIVAS_PUBLIC_API_URL", "https://api.nivas.in");
+        assertThat(check(env(p)).refusals()).isEmpty();
+        // Without real mail the URLs are not needed.
+        p.remove("NIVAS_SITE_URL");
+        p.put("NIVAS_EMAIL_PROVIDER", "logging");
+        assertThat(check(env(p)).refusals()).isEmpty();
+    }
+
+    @Test
     @DisplayName("warnings: DEBUG logging, tracing above 0.2, waived admin email check")
     void warnings() {
         Map<String, Object> p = production();

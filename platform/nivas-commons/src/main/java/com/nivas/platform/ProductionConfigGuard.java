@@ -209,6 +209,19 @@ public class ProductionConfigGuard implements EnvironmentPostProcessor, Ordered 
         if (application.equals("notification-service") && isBlank(safeGet(env, "NIVAS_POSTAL_ADDRESS"))) {
             refusals.add("NIVAS_POSTAL_ADDRESS is empty: every email must carry the postal address");
         }
+        // B1-W2-8: real mail links to the site and offers one-click unsubscribe through the API.
+        if (application.equals("notification-service")
+                && "smtp".equalsIgnoreCase(trim(safeGet(env, "NIVAS_EMAIL_PROVIDER")))) {
+            for (String url : new String[] { "NIVAS_SITE_URL", "NIVAS_PUBLIC_API_URL" }) {
+                String value = trim(safeGet(env, url));
+                if (value == null || value.isEmpty()) {
+                    refusals.add(url + " is empty: email links and one-click unsubscribe need it");
+                } else if (!value.toLowerCase(Locale.ROOT).startsWith("https://")
+                        || LOCALHOST.matcher(value).find()) {
+                    refusals.add(url + " must be a public https URL, not " + value);
+                }
+            }
+        }
 
         String sampling = safeGet(env, "management.tracing.sampling.probability");
         if (sampling != null) {
