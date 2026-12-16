@@ -120,6 +120,26 @@ class SearchPipelineIT {
         assertThat(idsIn(city, "ANY")).containsExactlyInAnyOrder(open.toString(), families.toString());
     }
 
+    /** API-12: bad geo boxes and pages past the result window are the caller's mistake. */
+    @Test
+    void impossibleGeoBoxesAndDeepPagesAreBadRequests() {
+        RestClient lenient = RestClient.builder().baseUrl("http://localhost:" + port)
+                .defaultStatusHandler(status -> true, (request, response) -> { }).build();
+        for (String query : List.of(
+                "topLeftLat=12&topLeftLon=77&bottomRightLat=13&bottomRightLon=78",
+                "topLeftLat=200&topLeftLon=77&bottomRightLat=13&bottomRightLon=78",
+                "topLeftLat=13&topLeftLon=77",
+                "page=500&size=100",
+                "page=1000000",
+                "lat=12.9&lon=77.6")) {
+            var response = lenient.get().uri("/api/v1/search?" + query).retrieve().toEntity(String.class);
+            assertThat(response.getStatusCode().value()).as("%s -> %s", query, response.getBody()).isEqualTo(400);
+            assertThat(response.getBody()).contains("\"code\"");
+        }
+        var lastPage = lenient.get().uri("/api/v1/search?page=99&size=100").retrieve().toEntity(String.class);
+        assertThat(lastPage.getStatusCode().value()).isEqualTo(200);
+    }
+
     private List<String> idsIn(String city) {
         return search(city).results().content().stream().map(s -> s.id()).toList();
     }
