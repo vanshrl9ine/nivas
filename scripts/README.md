@@ -13,6 +13,8 @@ Python 3 standard library only unless noted. Run from the repository root.
 | `uat/placements.py` | placement API UAT rows UAT-139…171, 238 (QA1-J) | buys placements, tears them down (UAT-238); `--read-only` |
 | `uat/vendors.py` | vendor UAT rows: Mailpit, SMS/Razorpay/GA stubs, uploads, production guard (QA1-K) | tagged accounts and `UAT qa1-<run>` listings, archived at the end |
 | `uat/trust.py` | trust, account and seeker API UAT rows UAT-199…230, UAT-239 (DEC-64), and P2-in rows UAT-240…246 (QA1-L) | tagged accounts and `UAT qa1-<run>` listings, archived at the end; `--read-only` |
+| `rc/redeploy-shared-stack.sh` | redeploys a nivas checkout onto the shared demo stack: build, stop by pid, back up, start, backfill, readiness (bash) | yes: migrates the shared databases and republishes events; only on the coordinator's word |
+| `rc/redeploy-shared-web.sh` | redeploys a nivas-web checkout as the shared website on :3000 (bash) | no data; replaces the running website |
 | `ssr-load.mjs` | SSR crawl at 600 renders/min: edge key lifts the limit, no key shows 429; serve p95 (Node, QA1-F) | no (GET only) |
 | `load-test.js` | k6 load profile (k6 is not installed here) | no |
 | `env.sh` | `source` it to put JDK 21 on the path (be1 owns it) | — |
@@ -110,6 +112,73 @@ On a stack migrated from round-1 data, before any UAT script: as ADMIN run
 `nivas.listing.v1` and `nivas.user.v1`, then rebuild search (`docs/runbooks/launch-backfill.md` step 2). Without it,
 lead and listing do not know pre-existing users (reveals of verified sellers are 403) and SEO ETags and search
 cards miss round-2 fields. A fresh stack seeded with `seed-demo.py` needs neither.
+
+## Redeploying the shared stack (`rc/`, release candidate)
+
+Run only when the coordinator says so: the stack redeploy migrates the shared databases (Flyway) and the backfill
+republishes every listing and user. Start with `--dry-run`, which prints every command and runs only read-only
+checks (pid files, port owners, free memory, which vendors answer).
+
+```sh
+export NIVAS_RUN_DIR=<scratchpad>/run NIVAS_HEAVY_LOCK=<team>/heavy.lock
+export NIVAS_CONTRACT_ADMIN_EMAIL=... NIVAS_CONTRACT_ADMIN_PASSWORD=...   # an ADMIN account (for the backfill)
+scripts/rc/redeploy-shared-stack.sh --checkout <nivas checkout> --dry-run
+scripts/rc/redeploy-shared-stack.sh --checkout <nivas checkout>
+scripts/rc/redeploy-shared-web.sh --checkout <nivas-web checkout> --nivas <nivas checkout> --dry-run
+scripts/rc/redeploy-shared-web.sh --checkout <nivas-web checkout> --nivas <nivas checkout> [--stop-pid <pid>]
+```
+
+Stack (`redeploy-shared-stack.sh`), steps `build stage stop backup start backfill verify` (`--only`, `--skip`):
+
+1. **build**: `./mvnw -q -B -T 1 -DskipTests package` in the checkout with `MAVEN_OPTS=-Xmx1g`, under the heavy lock;
+   refused when less than 2.5 GB is free (`--min-free-mb`). The jars are copied to
+   `$NIVAS_RUN_DIR/releases/<sha>-<time>/` and the services run from there, so a later build in any checkout never
+   rewrites a running jar. A checkout the stack is running from cannot be built (use another one, or `--skip build`).
+2. **stop**: only the pids in `$NIVAS_RUN_DIR/<svc>.pid`, and only after checking each is `java -jar <svc>…jar` and
+   owns the service's port; TERM, then KILL after 30 s. A stale pid file with the port held by someone else stops
+   the run before anything is changed. Old logs and pid files move to `prev-<time>/`.
+3. **backup**: `pg_dumpall --clean --if-exists` of `nivas-postgres` to `$NIVAS_RUN_DIR/backups/pg-<time>.sql.gz`
+   (mode 600) once the old services are stopped and before any migration.
+4. **start**: the ten services one at a time (identity, otp, notification, listing, search, lead, engagement,
+   monetization, analytics, gateway), each with `-Xmx384m`, waiting for its readiness
+   (`/actuator/health/readiness`; the gateway's on management port 8180) before the next. Flyway migrates each
+   service's database on start; the log's Flyway line is printed and a Flyway error fails the service. Memory is
+   checked first: what is free plus what the old services hold must cover about 600 MB a service.
+5. **backfill** (`docs/runbooks/launch-backfill.md`): sign in as `$NIVAS_CONTRACT_ADMIN_EMAIL`, listing snapshot
+   republish, user republish, wait until consumer lag is 0 on `nivas.listing.v1` and `nivas.user.v1` (every group,
+   `kafka-consumer-groups.sh` inside `nivas-kafka` with a 128 MB heap, up to 10 minutes), search rebuild, then
+   `GET /api/v1/admin/index` must say `"rebuildRecommended": false`. Skipped when a service failed to start; rerun
+   with `--only backfill,verify`.
+6. **verify**: readiness of every service and the gateway's public `/actuator/health`.
+
+Every service gets `infra/env/local-stack` (BE1-13, the same list `scripts/env.sh stack` exports, with
+localhost for the container names) plus: `NIVAS_ENV=local`, the edge key (from that file, or
+`$NIVAS_EDGE_TRUSTED_KEY`; at least 32 characters), `NIVAS_LOG_OTP_CODES=true`, `NIVAS_ALLOWED_ORIGINS` for
+localhost 3000, 5173 and 3100–3110, the admin email added to `NIVAS_ADMIN_EMAILS`, and the vendor stubs: SMS
+through the Exotel-shaped stub on 9119 (placeholder DLT ids for the five templates) and GA Measurement Protocol to
+9129. Payments stay on the mock gateway of `local-stack` (`demo-billing.py` and the web demo use it);
+`--payments razorpay-stub` points them at the Razorpay stub on 9109. The stubs are started from the checkout's
+`scripts/stubs/all_stubs.py` on 127.0.0.1 (pid in `stubs.pid`) unless all three already answer. Mailpit and MinIO
+are used only when they answer on localhost (SMTP 1025 and API 8025; 9000); otherwise email stays on the
+in-process logging provider and photo uploads are off (DEC-40: the S3 fake is test code, not in any jar). Nothing
+else from the caller's `NIVAS_*` reaches a service (the admin password never does); `--env NIVAS_X=…` adds a
+setting. Secrets and admin addresses are printed as `<redacted>`.
+
+Rolling back: stop the new services by their pids, restore the backup
+(`gunzip -c pg-<time>.sql.gz | docker exec -i nivas-postgres psql -U nivas -d postgres`), then redeploy the
+previous checkout with `--skip backfill`. The two newest releases are kept; older ones are deleted once nothing
+runs from them.
+
+Website (`redeploy-shared-web.sh`), steps `stage build stop start verify`: the checkout's committed HEAD is
+exported (`git archive`) to `$NIVAS_RUN_DIR/web-releases/<sha>-<time>/` with `node_modules` hard-linked from the
+checkout, built there (`next build`, 2 GB Node heap, heavy lock), and started with `next start -p 3000`
+(768 MB heap) once the old server is stopped, so the old site serves throughout the build. Build and start get the
+same environment: `NEXT_PUBLIC_SITE_URL=http://localhost:3000`, the gateway as `NEXT_PUBLIC_API_BASE_URL` and
+`NIVAS_INTERNAL_API_BASE_URL`, `NIVAS_INTERNAL_API_KEY` = the backend's edge key, `NIVAS_ENV=local`,
+`NIVAS_IMAGE_HOSTS=images.unsplash.com` (plus MinIO when it answers) and `NEXT_PUBLIC_PAID_PLANS` off unless
+`--paid-plans on`. The old server is the pid in `web.pid`; when that file is stale the script names the process on
+:3000 and stops it only when rerun with `--stop-pid <that pid>`. It then checks `/` answers 200 with
+`X-Robots-Tag: noindex` and that `robots.txt` disallows everything. `--port` rehearses on another port.
 
 ## Placement UAT (`uat/placements.py`, QA1-J)
 
