@@ -11,6 +11,7 @@ Python 3 standard library only unless noted. Run from the repository root.
 | `seed-demo.py` | seeds the demo accounts and listings, and the SEO and placement fixtures (QA1-D) | yes (local; `--allow-remote` for staging; never production) |
 | `demo-billing.py` | walks the paid-plan journey end to end against the mock gateway (QA1-D) | yes (local; `--allow-remote` for staging; never production) |
 | `uat/placements.py` | placement API UAT rows UAT-139…171, 238 (QA1-J) | buys placements, tears them down (UAT-238); `--read-only` |
+| `uat/vendors.py` | vendor UAT rows: Mailpit, SMS/Razorpay/GA stubs, uploads, production guard (QA1-K) | tagged accounts and `UAT qa1-<run>` listings, archived at the end |
 | `load-test.js` | k6 load profile (k6 is not installed here) | no |
 | `env.sh` | `source` it to put JDK 21 on the path (be1 owns it) | — |
 
@@ -98,6 +99,25 @@ python3 scripts/uat/placements.py --read-only                            # gate 
   `--email-enabled` matching the stack (UAT-139). Rows waiting on a ticket are in `uat/placements-pending.json`.
   UAT-164 (alert negatives) and UAT-168 (ineligible days, needs a backdating trigger) report NOTRUN with the
   reason.
+
+## Vendor UAT (`uat/vendors.py`, QA1-K)
+
+```sh
+python3 scripts/stubs/all_stubs.py &                     # Razorpay 9109, SMS 9119, GA MP 9129
+python3 scripts/uat/vendors.py --email smtp --mailpit http://localhost:8025 --ga-mp on --artifacts run/vendors
+python3 scripts/uat/vendors.py --email off --only UAT-173 --notification-url http://localhost:8087
+python3 scripts/uat/vendors.py --service-jar services/monetization-service/target/monetization-service-0.1.0-SNAPSHOT.jar --only UAT-182
+```
+
+- Isolated stack only (it switches stub modes and reads Mailpit). The flags describe the stack's configuration;
+  a row needing another configuration is NOTRUN with the reason. Rows: SMTP mail content and headers (UAT-172),
+  email off by default (173), instant alert, digest and unsubscribe (196–198), lifecycle mail copy (227), no
+  seeker phone in mail (229), SMS through the stub and honest failure (175, 176), Razorpay stub webhooks, expiry,
+  retry, cancel, refund (179–181), GA MP purchase (235), presigned uploads (187), production refusing mock vendors
+  (182, starts the jar on free private ports and stops only that process).
+- Accounts `e2e+qa1uat-<run>-<role>@nivas.test` with fake phones `+91 90000 001xx`; listings `UAT qa1-<run> …`
+  archived by the teardown row; leftovers go to the manifest. `--artifacts` keeps the Mailpit messages read and
+  the stubs' request logs. Waiting rows are in `uat/vendors-pending.json`.
 
 ## Contract ITs (`*ContractIT.java`, QA1-E)
 

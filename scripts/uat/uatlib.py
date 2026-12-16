@@ -101,36 +101,56 @@ class UatCtx(runner.Ctx):
         return entry
 
     # -- money
-    def pay(self, a: Asserter, auth: str, package: str, listing_id: str | None = None) -> dict:
-        """Checkout, then pay through the configured gateway (signed mock webhook or the Razorpay stub).
-        Returns the order once it is PAID; raises NotRun/Stop with the reason otherwise."""
+    def checkout(self, auth: str, package: str, listing_id: str | None = None) -> dict:
+        """POST /checkout; returns the order (orderId, gateway block). Raises NotRun when paid plans are off."""
         body = {"packageCode": package}
         if listing_id:
             body["listingId"] = listing_id
             body["propertyId"] = listing_id  # today's field name; §3.14 names it listingId
         r = self.request("POST", "/checkout", auth=auth, body=body,
-                         headers={"Idempotency-Key": f"qa1uat-{self.run_id}-{package}-{listing_id or 'plan'}"})
+                         headers={"Idempotency-Key": f"qa1uat-{self.run_id}-{package}-{listing_id or 'plan'}-"
+                                                     f"{len(self.made.get('orders', []))}"})
         if r.status == 409 and dig(r.json, "code") == "paid_plans_disabled":
             raise NotRun("paid plans are off on this stack (NIVAS_PAID_PLANS_ENABLED=false)")
         if r.status != 201:
             raise Stop(f"checkout {package} for {listing_id}: HTTP {r.status} {r.text[:300]}")
-        order_id = dig(r.json, "orderId") or dig(r.json, "id")
-        self.made.setdefault("orders", []).append(order_id)
-        gateway = dig(r.json, "gateway") or {}
-        gateway_order = gateway.get("gatewayOrderId") or dig(r.json, "gatewayOrderId")
-        if gateway.get("name") == "razorpay":
-            self._pay_with_stub(gateway_order)
-        else:
-            self._pay_with_mock(gateway_order)
-        deadline = time.monotonic() + 20
-        order = {}
-        while time.monotonic() < deadline:
-            o = self.get(f"/orders/{order_id}", auth=auth)
-            order = o.json if isinstance(o.json, dict) else {}
-            if order.get("status") == "PAID" and (not listing_id or order.get("placements") is not None):
+        order = dict(r.json)
+        order.setdefault("orderId", order.get("id"))
+        gateway = order.get("gateway") or {}
+        gateway.setdefault("gatewayOrderId", order.get("gatewayOrderId"))
+        order["gateway"] = gateway
+        self.made.setdefault("orders", []).append(order["orderId"])
+        return order
+
+    def order(self, auth: str, order_id: str) -> dict:
+        r = self.get(f"/orders/{order_id}", auth=auth)
+        return r.json if r.status == 200 and isinstance(r.json, dict) else {}
+
+    def wait_order(self, auth: str, order_id: str, statuses: tuple, seconds: float = 20) -> dict:
+        deadline = time.monotonic() + seconds
+        while True:
+            order = self.order(auth, order_id)
+            if order.get("status") in statuses or time.monotonic() >= deadline:
                 return order
             time.sleep(0.5)
-        raise Stop(f"order {order_id} ({package}) not PAID within 20 s: {json.dumps(order)[:300]}")
+
+    def pay(self, a: Asserter, auth: str, package: str, listing_id: str | None = None) -> dict:
+        """Checkout, then pay through the configured gateway (signed mock webhook or the Razorpay stub).
+        Returns the order once it is PAID; raises NotRun/Stop with the reason otherwise."""
+        order = self.checkout(auth, package, listing_id)
+        gateway = order["gateway"]
+        if gateway.get("name") == "razorpay":
+            self._pay_with_stub(gateway["gatewayOrderId"])
+        else:
+            self._pay_with_mock(gateway["gatewayOrderId"])
+        deadline = time.monotonic() + 20
+        latest = {}
+        while time.monotonic() < deadline:
+            latest = self.order(auth, order["orderId"])
+            if latest.get("status") == "PAID" and (not listing_id or latest.get("placements") is not None):
+                return latest
+            time.sleep(0.5)
+        raise Stop(f"order {order['orderId']} ({package}) not PAID within 20 s: {json.dumps(latest)[:300]}")
 
     def _pay_with_mock(self, gateway_order: str) -> None:
         payload = {"id": f"evt_qa1uat{secrets.token_hex(6)}", "event": "payment.captured",
@@ -142,16 +162,26 @@ class UatCtx(runner.Ctx):
         if r.status not in (200, 202, 204):
             raise Stop(f"mock webhook refused: HTTP {r.status} {r.text[:200]}")
 
-    def _pay_with_stub(self, gateway_order: str) -> None:
-        payload = json.dumps({"orderId": gateway_order, "status": "captured",
-                              "webhook": {"url": f"{self.base_url}/api/v1/payments/webhook"}}).encode()
-        request = urllib.request.Request(f"{self.razorpay_stub}/__pay", data=payload, method="POST",
-                                         headers={"Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(request, timeout=15) as response:
-                response.read()
-        except (urllib.error.URLError, OSError) as error:
-            raise Stop(f"the Razorpay stub at {self.razorpay_stub} did not take the payment: {error}") from None
+    def _pay_with_stub(self, gateway_order: str, **options) -> dict:
+        webhook = {"url": f"{self.base_url}/api/v1/payments/webhook"}
+        webhook.update(options.pop("webhook", {}))
+        return stub_call(self.razorpay_stub, "POST", "/__pay",
+                         {"orderId": gateway_order, "status": "captured", "webhook": webhook, **options})
+
+
+def stub_call(base: str, method: str, path: str, body=None, timeout: float = 15):
+    """A control call to one of the scripts/stubs servers (or Mailpit); JSON in and out."""
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(f"{base.rstrip('/')}{path}", data=data, method=method,
+                                     headers={"Content-Type": "application/json", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as error:
+        raise Stop(f"{method} {base}{path}: HTTP {error.code} {error.read()[:200]!r}") from None
+    except (urllib.error.URLError, OSError) as error:
+        raise NotRun(f"{base} is not reachable ({error}); start it (scripts/stubs/README.md)") from None
+    return json.loads(raw) if raw else None
 
 
 def target_guard(base_url: str, allow_remote: bool, what: str) -> None:

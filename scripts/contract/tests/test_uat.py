@@ -20,6 +20,7 @@ def load(name):
 
 
 placements = load("placements")
+vendors = load("vendors")
 runner = placements.runner
 
 
@@ -33,6 +34,15 @@ class PendingFilesTest(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertIn(key, ids)
                 self.assertRegex(value, r"BE\d-\d+")
+
+    def test_vendor_pending_lines_name_real_rows(self):
+        ids = {c.id for c in vendors.CHECKS}
+        data = json.loads((UAT / "vendors-pending.json").read_text())
+        for key, value in data.items():
+            if not key.startswith("_"):
+                with self.subTest(key=key):
+                    self.assertIn(key, ids)
+                    self.assertRegex(value, r"BE\d-\d+")
 
     def test_row_ids_are_unique_and_name_their_uat_row(self):
         ids = [c.id for c in placements.CHECKS]
@@ -63,6 +73,26 @@ class ReleaseGateTest(unittest.TestCase):
         self.assertIn("UAT-162", gate.detail)
 
 
+class MailHelpersTest(unittest.TestCase):
+    MAIL = {"From": {"Address": "Hello@Nivas.in"}, "To": [{"Address": "e2e+qa1uat-r-seeker@nivas.test"}],
+            "Subject": "3 new homes for your search",
+            "Text": "See https://nivas.example/properties/sunny-2-bhk-k7m2x9qa?utm_source=saved_search_alert "
+                    "and https://nivas.example/alerts/unsubscribe?t=v1.abc",
+            "HTML": "<a href=\"https://nivas.example/search?city=bengaluru\">all</a>",
+            "_headers": {"List-Unsubscribe": ["<https://nivas.example/u?t=1>"], "Message-Id": ["<x@y>"]}}
+
+    def test_headers_are_case_insensitive_and_links_are_collected(self):
+        self.assertEqual(vendors.header(self.MAIL, "message-id"), "<x@y>")
+        self.assertIsNone(vendors.header(self.MAIL, "List-Unsubscribe-Post"))
+        self.assertEqual(len(vendors.links(self.MAIL)), 3)
+        self.assertEqual(vendors.address(self.MAIL["From"]), "hello@nivas.in")
+        self.assertEqual(vendors.address(self.MAIL["To"]), "e2e+qa1uat-r-seeker@nivas.test")
+
+    def test_developer_words_are_whole_words(self):
+        self.assertTrue(vendors.DEVELOPER_WORDS.search("Paid via the mock gateway"))
+        self.assertFalse(vendors.DEVELOPER_WORDS.search("Stubborn mockingbird providers"))
+
+
 class GuardTest(unittest.TestCase):
     def run_script(self, *args, env=None):
         import os
@@ -77,6 +107,11 @@ class GuardTest(unittest.TestCase):
                             "--read-only", env={"NIVAS_PROD_HOST": "api.nivas.in"})
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("production", p.stderr)
+
+    def test_vendor_script_is_guarded_too(self):
+        p = self.run_script(str(UAT / "vendors.py"), "--base-url", "https://uat.example.org")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("--allow-remote", p.stderr)
 
     def test_list_needs_no_stack(self):
         p = self.run_script(str(UAT / "placements.py"), "--list")
