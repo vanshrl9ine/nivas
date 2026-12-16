@@ -215,6 +215,11 @@ splits the listings between them.
 It prints demo credentials when it finishes. `python3 scripts/demo-billing.py`
 then walks the paid flows: quota, upgrade, a city takeover and webhook replay.
 
+Phone sign-in codes are masked in the logs. To test phone sign-in locally,
+start the stack with `NIVAS_LOG_OTP_CODES=true docker compose ...` (or export
+it before `spring-boot:run`) and read the code from the notification
+service's log, e.g. `docker logs nivas-notification-service | grep sign-in`.
+
 ## Testing
 
 ```bash
