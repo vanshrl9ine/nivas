@@ -57,6 +57,11 @@ management:
     health:
       probes:
         enabled: true
+      group:
+        readiness:
+          # "media: enabled|disabled" only; never a host, bucket or key.
+          include: readinessState,media
+          show-details: always
   metrics:
     tags:
       application: ${spring.application.name}

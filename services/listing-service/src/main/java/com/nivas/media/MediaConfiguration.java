@@ -27,6 +27,13 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 @EnableConfigurationProperties(MediaProperties.class)
 public class MediaConfiguration {
 
+    /** Readiness detail {@code media: enabled|disabled} (§A5.0); never a host, bucket or key. */
+    @Bean
+    org.springframework.boot.health.contributor.HealthIndicator mediaHealthIndicator(MediaProperties properties) {
+        return () -> org.springframework.boot.health.contributor.Health.up()
+                .withDetail("media", properties.uploadsEnabled() ? "enabled" : "disabled").build();
+    }
+
     @Bean
     @ConditionalOnProperty(name = "nivas.media.uploads-enabled", havingValue = "true")
     MediaStorage mediaStorage(MediaProperties properties) {

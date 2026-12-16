@@ -114,6 +114,11 @@ class MediaFlowIT {
 
     @Test
     void jpegPngAndWebpBecomeCleanDerivatives() throws Exception {
+        // Readiness says uploads are on, and nothing about where they go (§A5.0).
+        String readiness = http.get().uri("/actuator/health/readiness").retrieve().body(String.class);
+        assertThat(readiness).contains("\"media\":\"enabled\"").doesNotContain("nivas-media")
+                .doesNotContain("127.0.0.1");
+
         String seller = token(UUID.randomUUID());
         ResponseEntity<JsonNode> config = http.get().uri("/api/v1/media/config").retrieve().toEntity(JsonNode.class);
         assertThat(config.getHeaders().getCacheControl()).isEqualTo("public, max-age=300");

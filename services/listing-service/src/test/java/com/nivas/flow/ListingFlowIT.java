@@ -605,6 +605,10 @@ class ListingFlowIT {
 
     @Test
     void uploadsAreOffByDefaultAndLinksStillWork() {
+        JsonNode readiness = http.get().uri("/actuator/health/readiness").retrieve().body(JsonNode.class);
+        assertThat(readiness.get("components").get("media").get("details").get("media").asString())
+                .isEqualTo("disabled");
+
         // BE1-14: no storage configured here, so the form shows link inputs.
         var config = http.get().uri("/api/v1/media/config").retrieve().toEntity(JsonNode.class);
         assertThat(config.getStatusCode()).isEqualTo(HttpStatus.OK);
