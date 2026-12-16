@@ -33,3 +33,4 @@ HELP.md
 /nbdist/
 /.nb-gradle/
 __pycache__/
+*.bundle
