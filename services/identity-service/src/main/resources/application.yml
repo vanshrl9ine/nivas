@@ -64,6 +64,15 @@ management:
 nivas:
   identity:
     issuer: nivas
+    # BE3-06 (backlog §3.7): failed sign-ins per email and per address in the
+    # window, then 429 for every sign-in until it passes; new accounts per
+    # address an hour. A CI stack that registers many test accounts from one
+    # address may raise NIVAS_REGISTER_PER_IP_HOUR.
+    throttle:
+      failures-per-account: ${NIVAS_LOGIN_FAILURES_PER_ACCOUNT:10}
+      failures-per-ip: ${NIVAS_LOGIN_FAILURES_PER_IP:50}
+      window: 15m
+      registrations-per-ip: ${NIVAS_REGISTER_PER_IP_HOUR:20}
     # PKCS#8 PEM. Unset locally: an ephemeral key is generated and a warning logged.
     signing-key: ${NIVAS_SIGNING_KEY:}
     key-id: ${NIVAS_SIGNING_KEY_ID:nivas-dev}

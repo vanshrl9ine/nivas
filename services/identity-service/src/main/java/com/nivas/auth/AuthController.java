@@ -24,6 +24,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -62,26 +63,41 @@ public class AuthController {
     private final PasswordResetService passwordResetService;
     private final AccountDeletion accountDeletion;
     private final RateLimiter rateLimiter;
+    private final LoginThrottle loginThrottle;
 
     public AuthController(AuthService authService, PasswordResetService passwordResetService,
-            AccountDeletion accountDeletion, RateLimiter rateLimiter) {
+            AccountDeletion accountDeletion, RateLimiter rateLimiter, LoginThrottle loginThrottle) {
         this.authService = authService;
         this.passwordResetService = passwordResetService;
         this.accountDeletion = accountDeletion;
         this.rateLimiter = rateLimiter;
+        this.loginThrottle = loginThrottle;
     }
 
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Create an account and receive a token pair")
-    public TokenResponse register(@Valid @RequestBody RegisterRequest request) {
+    public TokenResponse register(@Valid @RequestBody RegisterRequest request, HttpServletRequest http) {
+        // BE3-06 (§3.7): 20 accounts an hour per address. Requests from the
+        // website's own servers are exempt here (see RateLimiter).
+        rateLimiter.consume("register-ip", RateLimitSubject.of(null, http),
+                loginThrottle.properties().registrationsPerIp(), Duration.ofHours(1));
         return authService.register(request);
     }
 
     @PostMapping("/login")
     @Operation(summary = "Exchange credentials for a token pair")
-    public TokenResponse login(@Valid @RequestBody LoginRequest request) {
-        return authService.login(request);
+    public TokenResponse login(@Valid @RequestBody LoginRequest request, HttpServletRequest http) {
+        // BE3-06 (§3.7): once an email or an address has used up its failed
+        // sign-ins, even the right password waits for the window to pass.
+        String ip = RateLimitSubject.of(null, http);
+        loginThrottle.check(request.email(), ip);
+        try {
+            return authService.login(request);
+        } catch (BadCredentialsException ex) {
+            loginThrottle.failed(request.email(), ip);
+            throw ex;
+        }
     }
 
     @PostMapping("/otp/request")

@@ -261,6 +261,62 @@ class AuthFlowIT {
         assertThat(wrongPassword.getBody().get("detail")).isEqualTo(noSuchUser.getBody().get("detail"));
     }
 
+    /** BE3-06 (§3.7): ten failures lock the email for the window, the right password included. */
+    @Test
+    void theEleventhFailedLoginForAnAccountIsRefusedEvenWithTheRightPassword() {
+        String email = uniqueEmail();
+        register(email, PASSWORD, null);
+        for (int i = 0; i < 10; i++) {
+            // From different addresses: the per-account limit follows the email.
+            assertThat(login(email, PASSWORD + i, randomIp()).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        }
+        ResponseEntity<JsonNode> eleventh = login(email.toUpperCase(), PASSWORD + "x", randomIp());
+        assertThat(eleventh.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(eleventh.getBody().get("code").asString()).isEqualTo("rate_limited");
+        long retryAfter = Long.parseLong(eleventh.getHeaders().getFirst(HttpHeaders.RETRY_AFTER));
+        assertThat(retryAfter).isBetween(1L, 15 * 60L);
+        ResponseEntity<JsonNode> right = login(email, PASSWORD, randomIp());
+        assertThat(right.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(right.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isNotBlank();
+        assertThat(right.getBody().has("accessToken")).isFalse();
+
+        // An email nobody registered is limited the same way, so the limit reveals nothing.
+        String nobody = uniqueEmail();
+        for (int i = 0; i < 10; i++) {
+            login(nobody, PASSWORD, randomIp());
+        }
+        assertThat(login(nobody, PASSWORD, randomIp()).getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+
+        // Successes never count: another account signs in more than ten times.
+        String busy = uniqueEmail();
+        register(busy, PASSWORD, null);
+        for (int i = 0; i < 12; i++) {
+            assertThat(login(busy, PASSWORD, randomIp()).getStatusCode()).isEqualTo(HttpStatus.OK);
+        }
+    }
+
+    @Test
+    void fiftyFailedLoginsFromOneAddressStopItAndTwentyRegistrationsAnHourAreTheLimit() {
+        String ip = randomIp();
+        for (int i = 0; i < 50; i++) {
+            login(uniqueEmail(), PASSWORD, ip);
+        }
+        String email = uniqueEmail();
+        register(email, PASSWORD, null);
+        assertThat(login(email, PASSWORD, ip).getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(login(email, PASSWORD, randomIp()).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        String registering = randomIp();
+        for (int i = 0; i < 20; i++) {
+            assertThat(register(Map.of("email", uniqueEmail(), "password", PASSWORD, "fullName", "Asha Rao"),
+                    registering).getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        }
+        ResponseEntity<JsonNode> twentyFirst = register(
+                Map.of("email", uniqueEmail(), "password", PASSWORD, "fullName", "Asha Rao"), registering);
+        assertThat(twentyFirst.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(twentyFirst.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isNotBlank();
+    }
+
     // ---- keys and tokens as other services see them ------------------------------------------
 
     @Test
@@ -1027,12 +1083,22 @@ class AuthFlowIT {
         if (role != null) {
             body.put("role", role);
         }
-        return http.post().uri("/api/v1/auth/register").body(body).retrieve().toEntity(JsonNode.class);
+        return register(body, randomIp());
+    }
+
+    /** From {@code ip}: each test registers from its own address so the 20-an-hour limit (BE3-06) is its own. */
+    private ResponseEntity<JsonNode> register(Map<String, Object> body, String ip) {
+        return http.post().uri("/api/v1/auth/register").header("X-Forwarded-For", ip).body(body).retrieve()
+                .toEntity(JsonNode.class);
     }
 
     private ResponseEntity<JsonNode> login(String email, String password) {
-        return http.post().uri("/api/v1/auth/login").body(Map.of("email", email, "password", password))
-                .retrieve().toEntity(JsonNode.class);
+        return login(email, password, randomIp());
+    }
+
+    private ResponseEntity<JsonNode> login(String email, String password, String ip) {
+        return http.post().uri("/api/v1/auth/login").header("X-Forwarded-For", ip)
+                .body(Map.of("email", email, "password", password)).retrieve().toEntity(JsonNode.class);
     }
 
     private ResponseEntity<JsonNode> refresh(String refreshToken) {
