@@ -8,6 +8,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -19,7 +21,10 @@ import com.nivas.client.ServiceTokenProvider;
  * The locality median from search-service (BE2-23, DEC-83 c) for the price
  * outlier check. Best effort by design (§3.12): 300 ms at most, and on any
  * failure, or with no client credentials configured, the check is skipped
- * rather than holding up a seller's publish.
+ * rather than holding up a seller's publish. The service token is taken only if
+ * one is at hand ({@link ServiceTokenProvider#tokenIfReady()}): the call never
+ * waits on identity-service, and the check is skipped while a token is fetched
+ * in the background.
  */
 @Component
 public class PriceStats {
@@ -48,21 +53,39 @@ public class PriceStats {
         this.tokens = tokens;
     }
 
+    /** Starts fetching the service token, so the first check after start-up usually has one. */
+    @EventListener(ApplicationReadyEvent.class)
+    void warmToken() {
+        ServiceTokenProvider provider = tokens.getIfAvailable();
+        if (provider != null) {
+            try {
+                provider.tokenIfReady();
+            } catch (RuntimeException e) {
+                log.warn("Service token not available yet: {}", e.toString());
+            }
+        }
+    }
+
     public Optional<Stats> lookup(Query query) {
         ServiceTokenProvider provider = tokens.getIfAvailable();
         if (provider == null) {
             return Optional.empty();
         }
         try {
+            Optional<String> token = provider.tokenIfReady();
+            if (token.isEmpty()) {
+                log.info("No service token at hand yet; the price outlier check is skipped");
+                return Optional.empty();
+            }
             Stats stats = client.get()
                     .uri(uri -> uri.path("/internal/search/price-stats")
                             .queryParam("citySlug", query.citySlug())
                             .queryParam("localitySlug", query.localitySlug())
                             .queryParam("listingType", query.listingType())
-                            .queryParam("propertyTypes", query.propertyType())
+                            .queryParam("propertyType", query.propertyType())
                             .queryParam("bedrooms", query.bedrooms())
                             .build())
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + provider.token())
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token.get())
                     .retrieve()
                     .body(Stats.class);
             return Optional.ofNullable(stats);

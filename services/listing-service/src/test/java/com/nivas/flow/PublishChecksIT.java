@@ -10,6 +10,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
@@ -68,6 +69,8 @@ class PublishChecksIT {
     /** What the stand-in answers: status and body, or a stall past the time budget. */
     static final AtomicReference<String> STATS = new AtomicReference<>();
     static final AtomicReference<Map<String, String>> LAST_QUERY = new AtomicReference<>();
+    static final Set<String> SEARCH_PARAMETERS = Set.of("citySlug", "localitySlug", "listingType", "propertyType",
+            "bedrooms");
     static final HttpServer SEARCH = start();
 
     static HttpServer start() {
@@ -79,16 +82,19 @@ class PublishChecksIT {
                     String[] kv = pair.split("=", 2);
                     query.put(kv[0], kv.length > 1 ? kv[1] : "");
                 }
+                // Exactly the parameters search-service's InternalPriceStatsController reads; anything else is
+                // a contract mismatch it would silently ignore, so the stand-in refuses it.
+                boolean unknown = !SEARCH_PARAMETERS.containsAll(query.keySet());
                 query.put("authorization", String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
                 LAST_QUERY.set(query);
-                String body = STATS.get();
+                String body = unknown ? null : STATS.get();
                 if ("slow".equals(body)) {
                     sleep();
                     body = "{\"count\":6,\"median\":52000,\"p10\":40000,\"p90\":70000}";
                 }
                 byte[] bytes = (body == null ? "{\"code\":\"down\"}" : body).getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().add("Content-Type", "application/json");
-                exchange.sendResponseHeaders(body == null ? 503 : 200, bytes.length);
+                exchange.sendResponseHeaders(unknown ? 400 : body == null ? 503 : 200, bytes.length);
                 exchange.getResponseBody().write(bytes);
                 exchange.close();
             });
@@ -257,7 +263,7 @@ class PublishChecksIT {
         assertThat(warned.getBody().get("warnings").get(0).get("median").asInt()).isEqualTo(52000);
         Map<String, String> asked = LAST_QUERY.get();
         assertThat(asked).containsEntry("citySlug", "bengaluru").containsEntry("localitySlug", "bengaluru-koramangala")
-                .containsEntry("listingType", "RENT").containsEntry("propertyTypes", "APARTMENT")
+                .containsEntry("listingType", "RENT").containsEntry("propertyType", "APARTMENT")
                 .containsEntry("bedrooms", "3");
         assertThat(asked.get("authorization")).startsWith("Bearer ");
 
