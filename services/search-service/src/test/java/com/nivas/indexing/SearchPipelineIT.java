@@ -52,7 +52,9 @@ import com.nivas.testsupport.RequiresDocker;
 // rest would get 429s depending on order and speed. The limiter is not what
 // this class tests, so it gets a budget the polling cannot exhaust.
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "nivas.rate-limit.search.permits=100000")
+        properties = { "nivas.rate-limit.search.permits=100000",
+                // Forces the sitemap buckets feed to page, so the cursor is exercised.
+                "nivas.search.sitemap-bucket-page-size=2" })
 @Import({ Containers.Elasticsearch.class, Containers.Kafka.class, Containers.Redis.class })
 @ActiveProfiles("test")
 @RequiresDocker
@@ -374,6 +376,118 @@ class SearchPipelineIT {
         var equal = lenient().get().uri("/api/v1/search?minPrice=1000&maxPrice=1000").retrieve()
                 .toEntity(String.class);
         assertThat(equal.getStatusCode().value()).isEqualTo(200);
+    }
+
+    /** BE2-03: every ACTIVE listing is in exactly one bucket, and paging visits each bucket once. */
+    @Test
+    void sitemapBucketsCoverEveryActiveListingOnce() {
+        UUID first = UUID.randomUUID();
+        String citySlug = "bucketville" + Math.abs(first.getLeastSignificantBits() % 100000);
+        String city = "Bucketville" + citySlug.substring("bucketville".length());
+        String locality = citySlug + "-koramangala";
+        UUID second = UUID.randomUUID();
+        UUID agent = UUID.randomUUID();
+        UUID office = UUID.randomUUID();
+        UUID shop = UUID.randomUUID();
+        publish(withRoundTwo(withPrice(snapshot(first, 1, PropertyStatus.ACTIVE, city), new BigDecimal("42000")),
+                "b0000001", citySlug, locality, "koramangala", SellerType.OWNER, AddressVisibility.PUBLIC));
+        publish(withRoundTwo(withPrice(snapshot(second, 1, PropertyStatus.ACTIVE, city), new BigDecimal("40000")),
+                "b0000002", citySlug, locality, "koramangala", SellerType.OWNER, AddressVisibility.PUBLIC));
+        publish(withRoundTwo(snapshot(agent, 1, PropertyStatus.ACTIVE, city),
+                "b0000003", citySlug, locality, "koramangala", SellerType.AGENT, AddressVisibility.PUBLIC));
+        publish(withRoundTwo(commercial(snapshot(office, 1, PropertyStatus.ACTIVE, city), PropertyType.OFFICE,
+                ListingType.RENT, new BigDecimal("180000")), "b0000004", citySlug, null, null, SellerType.AGENT,
+                AddressVisibility.PUBLIC));
+        publish(withRoundTwo(commercial(snapshot(shop, 1, PropertyStatus.ACTIVE, city), PropertyType.SHOP,
+                ListingType.SALE, new BigDecimal("9500000")), "b0000005", citySlug, null, null, SellerType.OWNER,
+                AddressVisibility.PUBLIC));
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(citySlug)).hasSize(5));
+
+        List<tools.jackson.databind.JsonNode> mine = bucketsFor(citySlug);
+        assertThat(mine.stream().mapToLong(b -> b.get("count").asLong()).sum()).isEqualTo(5);
+        assertThat(mine).hasSize(4);
+        tools.jackson.databind.JsonNode owners = mine.stream()
+                .filter(b -> "OWNER".equals(b.get("sellerType").asString())
+                        && "APARTMENT".equals(b.get("propertyType").asString()))
+                .findFirst().orElseThrow();
+        assertThat(owners.get("count").asLong()).isEqualTo(2);
+        assertThat(owners.get("minPrice").toString()).isEqualTo("40000");
+        assertThat(owners.get("bedrooms").asInt()).isEqualTo(2);
+        assertThat(owners.get("localitySlug").asString()).isEqualTo(locality);
+        assertThat(owners.get("localityUrlSlug").asString()).isEqualTo("koramangala");
+        assertThat(owners.get("listingType").asString()).isEqualTo("RENT");
+        assertThat(owners.get("lastModified").asString()).endsWith("Z");
+        assertThat(mine).anySatisfy(b -> {
+            assertThat(b.get("sellerType").asString()).isEqualTo("AGENT");
+            assertThat(b.get("propertyType").asString()).isEqualTo("APARTMENT");
+            assertThat(b.get("count").asLong()).isEqualTo(1);
+        });
+        assertThat(mine).anySatisfy(b -> {
+            assertThat(b.get("propertyType").asString()).isEqualTo("OFFICE");
+            assertThat(b.get("localitySlug").isNull()).isTrue();
+            assertThat(b.get("localityUrlSlug").isNull()).isTrue();
+            assertThat(b.get("minPrice").toString()).isEqualTo("180000");
+        });
+        assertThat(mine).anySatisfy(b -> assertThat(b.get("propertyType").asString()).isEqualTo("SHOP"));
+
+        // A closed listing's bucket drops after its snapshot.
+        publish(withRoundTwo(snapshot(agent, 2, PropertyStatus.RENTED, city),
+                "b0000003", citySlug, locality, "koramangala", SellerType.AGENT, AddressVisibility.PUBLIC));
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(bucketsFor(citySlug)).hasSize(3)
+                .noneSatisfy(b -> assertThat(b.get("sellerType").asString()).isEqualTo("AGENT")
+                        .satisfies(x -> assertThat(b.get("propertyType").asString()).isEqualTo("APARTMENT"))));
+
+        var bad = lenient().get().uri("/api/v1/seo/sitemap/buckets?after=not-a-cursor").retrieve()
+                .toEntity(String.class);
+        assertThat(bad.getStatusCode().value()).isEqualTo(400);
+        assertThat(bad.getBody()).contains("\"code\":\"invalid_parameter\"");
+    }
+
+    /** Walks the whole feed, checking headers, page size and that no bucket repeats. */
+    private List<tools.jackson.databind.JsonNode> bucketsFor(String citySlug) {
+        List<tools.jackson.databind.JsonNode> mine = new java.util.ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        String after = null;
+        int pages = 0;
+        do {
+            String cursor = after;
+            var response = lenient().get().uri(b -> {
+                b.path("/api/v1/seo/sitemap/buckets");
+                if (cursor != null) {
+                    b.queryParam("after", cursor);
+                }
+                return b.build();
+            }).retrieve().toEntity(tools.jackson.databind.JsonNode.class);
+            assertThat(response.getStatusCode().value()).isEqualTo(200);
+            assertThat(response.getHeaders().getCacheControl()).isEqualTo("public, max-age=900");
+            tools.jackson.databind.JsonNode page = response.getBody();
+            assertThat(page.get("buckets").size()).isLessThanOrEqualTo(2);
+            for (tools.jackson.databind.JsonNode bucket : page.get("buckets")) {
+                String key = java.util.stream.Stream.of("listingType", "propertyType", "bedrooms", "sellerType",
+                        "citySlug", "localitySlug").map(k -> bucket.get(k).toString())
+                        .collect(java.util.stream.Collectors.joining("|"));
+                assertThat(seen.add(key)).as("bucket %s seen twice", key).isTrue();
+                if (citySlug.equals(bucket.get("citySlug").asString())) {
+                    mine.add(bucket);
+                }
+            }
+            after = page.get("after").isNull() ? null : page.get("after").asString();
+            assertThat(++pages).isLessThan(500);
+        } while (after != null);
+        return mine;
+    }
+
+    private static ListingSnapshot commercial(ListingSnapshot s, PropertyType type, ListingType listingType,
+            BigDecimal price) {
+        return new ListingSnapshot(s.id(), s.version(), s.ownerId(), s.status(), s.title(), s.description(),
+                listingType, type, s.possessionStatus(), null, s.facing(),
+                null, s.amenities(), null, s.bathrooms(), null, s.floorNumber(),
+                s.totalFloors(), s.ageYears(), s.carpetAreaSqft(), s.builtUpAreaSqft(), price, s.pricePerSqft(),
+                s.priceDropPercent(), s.maintenanceMonthly(), s.securityDeposit(), s.priceNegotiable(),
+                s.localityId(), s.localitySlug(), s.localityName(), s.city(), s.state(), s.pincode(),
+                s.addressLine(), s.latitude(), s.longitude(), s.reraId(), s.verified(), s.viewCount(),
+                s.imageCount(), s.coverImageUrl(), s.qualityScore(), s.availableFrom(), s.publishedAt(),
+                s.expiresAt(), s.createdAt(), s.updatedAt());
     }
 
     private RestClient lenient() {

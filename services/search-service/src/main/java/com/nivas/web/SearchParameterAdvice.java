@@ -33,7 +33,7 @@ import jakarta.validation.ConstraintViolationException;
  * so the problem shape stays identical.
  */
 @RestControllerAdvice(assignableTypes = { SearchController.class, DiscoveryController.class,
-        HomeController.class })
+        HomeController.class, com.nivas.seo.SitemapBucketsController.class })
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class SearchParameterAdvice {
 
