@@ -1,0 +1,495 @@
+package com.nivas.billing;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.nivas.billing.domain.OrderStatus;
+import com.nivas.billing.domain.PackageType;
+import com.nivas.billing.domain.PaymentEvent;
+import com.nivas.billing.domain.PaymentOrder;
+import com.nivas.billing.domain.SalesPackage;
+import com.nivas.billing.dto.BillingDtos.CheckoutRequest;
+import com.nivas.billing.dto.BillingDtos.CheckoutResponse;
+import com.nivas.billing.dto.BillingDtos.OrderResponse;
+import com.nivas.billing.coupon.CouponService;
+import com.nivas.billing.dto.BillingDtos.InvoiceResponse;
+import com.nivas.billing.gateway.PaymentGateway;
+import com.nivas.billing.invoice.Invoice;
+import com.nivas.billing.invoice.InvoiceRepository;
+import com.nivas.billing.invoice.InvoiceService;
+import com.nivas.common.PageResponse;
+import com.nivas.common.exception.BadRequestException;
+import com.nivas.common.exception.ConflictException;
+import com.nivas.common.exception.ForbiddenException;
+import com.nivas.common.exception.NotFoundException;
+import com.nivas.contracts.events.EventTypes;
+import com.nivas.contracts.events.NotificationRequested;
+import com.nivas.contracts.events.OrderPaid;
+import com.nivas.contracts.events.Topics;
+import com.nivas.listingref.ListingLookup;
+import com.nivas.listingref.ListingRef;
+import com.nivas.messaging.OutboxRecorder;
+import com.nivas.placement.PlacementService;
+import com.nivas.placement.domain.Surface;
+
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+
+/**
+ * Money changing hands.
+ *
+ * <p>Two rules shape everything here.
+ *
+ * <p>First, <b>fulfilment is driven by the webhook, never by the client</b>. The
+ * browser's "payment succeeded" callback is a hint that the user should be shown
+ * a success page; it is not evidence. Anyone can POST it. Only a signed webhook
+ * from the provider grants anything.
+ *
+ * <p>Second, <b>webhook delivery is at-least-once</b>. Every path here has to be
+ * safe to run twice, and the guarantee is a unique constraint rather than a
+ * check — two concurrent redeliveries would both pass any check we wrote.
+ */
+@Service
+public class OrderService {
+
+    private static final Logger log = LoggerFactory.getLogger(OrderService.class);
+
+    /** Placement periods are calendar dates in India, whatever the server's zone. */
+    private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
+
+    private final PaymentOrderRepository orderRepository;
+    private final PaymentEventRecorder eventRecorder;
+    private final ListingLookup listings;
+    private final PaymentGateway gateway;
+    private final BillingService billingService;
+    private final PlacementService placementService;
+    private final CouponService couponService;
+    private final InvoiceService invoiceService;
+    private final InvoiceRepository invoiceRepository;
+    private final OutboxRecorder outbox;
+    private final Clock clock;
+
+    private final Counter paidCounter;
+    private final Counter replayedCounter;
+    private final Counter rejectedCounter;
+    private final Counter refundedCounter;
+
+    public OrderService(PaymentOrderRepository orderRepository, PaymentEventRecorder eventRecorder,
+            ListingLookup listings, PaymentGateway gateway, BillingService billingService,
+            PlacementService placementService, CouponService couponService, InvoiceService invoiceService,
+            InvoiceRepository invoiceRepository, OutboxRecorder outbox, Clock clock, MeterRegistry meterRegistry) {
+        this.orderRepository = orderRepository;
+        this.eventRecorder = eventRecorder;
+        this.listings = listings;
+        this.gateway = gateway;
+        this.billingService = billingService;
+        this.placementService = placementService;
+        this.couponService = couponService;
+        this.invoiceService = invoiceService;
+        this.invoiceRepository = invoiceRepository;
+        this.outbox = outbox;
+        this.clock = clock;
+
+        this.paidCounter = Counter.builder("nivas.payments.fulfilled")
+                .description("Orders fulfilled from a verified webhook").register(meterRegistry);
+        this.replayedCounter = Counter.builder("nivas.payments.replayed")
+                .description("Webhooks that were already processed").register(meterRegistry);
+        this.rejectedCounter = Counter.builder("nivas.payments.rejected_signature")
+                .description("Webhooks rejected for a bad signature").register(meterRegistry);
+        this.refundedCounter = Counter.builder("nivas.payments.refunded_undeliverable")
+                .description("Paid orders refunded because their inventory sold first").register(meterRegistry);
+    }
+
+    // -- checkout ------------------------------------------------------------
+
+    /**
+     * Creates an order and registers it with the provider.
+     *
+     * <p>Availability is checked before taking payment. It is not a guarantee —
+     * the slot can go while the buyer is on the checkout page — but charging
+     * somebody for inventory that was visibly sold out is a refund and an
+     * apology, so it is worth the query.
+     */
+    @Transactional
+    public CheckoutResponse checkout(UUID userId, CheckoutRequest request) {
+        SalesPackage salesPackage = billingService.requirePackage(request.packageCode());
+
+        if (salesPackage.isFree()) {
+            throw new BadRequestException(
+                    "The free plan does not need paying for. It is granted automatically.");
+        }
+
+        UUID propertyId = null;
+        String scope = null;
+
+        if (salesPackage.getPackageType() != PackageType.LISTING) {
+            ListingRef listing = requireOwnedListing(request.propertyId(), userId);
+            propertyId = listing.getId();
+            scope = requireScopeFor(salesPackage, request.city(), listing);
+            assertInventoryAvailable(salesPackage, scope);
+        }
+
+        String buyerState = request.buyerState() == null || request.buyerState().isBlank()
+                ? null : request.buyerState().trim();
+
+        // Flushed at once: a coupon redemption row references the order by
+        // foreign key, and is written with plain SQL that Hibernate's deferred
+        // insert would otherwise not have reached yet.
+        PaymentOrder order = orderRepository.saveAndFlush(
+                new PaymentOrder(userId, salesPackage, propertyId, scope, gateway.name(), buyerState));
+
+        if (request.couponCode() != null && !request.couponCode().isBlank()) {
+            var redemption = couponService.redeem(request.couponCode(), userId, salesPackage.getCode(),
+                    order.getListPricePaise(), order.getId());
+            order.applyDiscount(redemption.couponId(), redemption.code(), redemption.discountPaise());
+        }
+
+        // Registered with the provider last, so a sold-out slot or a used-up
+        // coupon never leaves an order behind at the gateway.
+        PaymentGateway.GatewayOrder gatewayOrder = gateway.createOrder(
+                order.getId().toString(),
+                order.getAmountPaise(),
+                order.getCurrency(),
+                salesPackage.getName());
+
+        order.attachGatewayOrder(gatewayOrder.gatewayOrderId());
+        orderRepository.save(order);
+
+        log.info("Checkout started: order {} for {} by user {}{}", order.getId(), salesPackage.getCode(), userId,
+                order.getCouponCode() == null ? "" : " with coupon " + order.getCouponCode());
+
+        return new CheckoutResponse(
+                order.getId(),
+                gatewayOrder.gatewayOrderId(),
+                gatewayOrder.publicKey(),
+                order.getAmountPaise(),
+                order.getCurrency(),
+                salesPackage.getCode(),
+                salesPackage.getName(),
+                order.getListPricePaise(),
+                order.getDiscountPaise(),
+                order.getCouponCode());
+    }
+
+    /**
+     * Ownership comes from the listing replica, not from a join: the listing
+     * lives in another service. Promoting a listing nobody can see would be
+     * selling a slot that renders nothing, so it must be live as well.
+     */
+    private ListingRef requireOwnedListing(UUID propertyId, UUID userId) {
+        if (propertyId == null) {
+            throw new BadRequestException("This package promotes a listing, so it needs a propertyId");
+        }
+        ListingRef listing = listings.find(propertyId)
+                .filter(ref -> ref.getOwnerId().equals(userId))
+                .orElseThrow(() -> new ForbiddenException("You can only promote your own listings"));
+        if (!listing.isActive()) {
+            throw new BadRequestException("Only a live listing can be promoted; this one is "
+                    + listing.getStatus());
+        }
+        return listing;
+    }
+
+    /**
+     * Scoped surfaces need a key. It defaults to the listing's own city, or for
+     * locality inventory to the listing's own locality — selling a locality slot
+     * keyed by a city name would book a partition nobody ever reads.
+     */
+    private String requireScopeFor(SalesPackage salesPackage, String requested, ListingRef listing) {
+        boolean needsScope = salesPackage.getSlotsPerSurface().keySet().stream()
+                .anyMatch(Surface::isScoped);
+        if (!needsScope) {
+            return null;
+        }
+        if (requested != null && !requested.isBlank()) {
+            return requested.trim();
+        }
+        boolean locality = salesPackage.getSlotsPerSurface().keySet().stream()
+                .anyMatch(surface -> surface.getScopeType() == Surface.ScopeType.LOCALITY);
+        String fallback = locality ? listing.getLocalitySlug() : listing.getCity();
+        if (fallback == null || fallback.isBlank()) {
+            throw new BadRequestException(locality ? "This package needs a locality" : "This package needs a city");
+        }
+        return fallback;
+    }
+
+    private void assertInventoryAvailable(SalesPackage salesPackage, String city) {
+        LocalDate from = LocalDate.ofInstant(clock.instant(), INDIA);
+        LocalDate to = from.plusDays(salesPackage.getDurationDays());
+
+        salesPackage.getSlotsPerSurface().forEach((surface, wanted) -> {
+            var availability = placementService.availability(surface, city, from, to);
+            if (availability.freeCount() < wanted) {
+                throw new ConflictException(
+                        ("%s is not available for those dates — %d of %d slots free on %s. "
+                                + "Try a later start date.")
+                                .formatted(salesPackage.getName(), availability.freeCount(), wanted, surface));
+            }
+        });
+    }
+
+    // -- webhook -------------------------------------------------------------
+
+    /**
+     * Handles a provider webhook.
+     *
+     * <p>Order of operations is deliberate: verify, record, then act. The event
+     * is written down even when its signature fails, because a forged or
+     * misconfigured webhook is exactly the thing worth being able to inspect
+     * afterwards.
+     *
+     * @return true when this call fulfilled something; false for a replay,
+     *         an unrecognised event, or a rejected signature
+     */
+    @Transactional
+    public boolean handleWebhook(String rawBody, String signatureHeader) {
+        boolean signatureValid = gateway.verifyWebhookSignature(rawBody, signatureHeader);
+
+        Optional<PaymentGateway.WebhookEvent> parsed = gateway.parseWebhook(rawBody);
+        if (parsed.isEmpty()) {
+            // Providers send far more event types than any application acts on.
+            log.debug("Ignoring a webhook we do not act on");
+            return false;
+        }
+        PaymentGateway.WebhookEvent event = parsed.get();
+
+        // Recorded in its own transaction — see PaymentEventRecorder for why the
+        // duplicate cannot be caught inline.
+        Optional<PaymentEvent> recorded = eventRecorder.recordIfNew(
+                gateway.name(), event.eventId(), event.eventType(), rawBody, signatureValid);
+
+        if (recorded.isEmpty()) {
+            replayedCounter.increment();
+            log.info("Webhook {} already processed; ignoring the replay", event.eventId());
+            return false;
+        }
+        PaymentEvent record = recorded.get();
+
+        if (!signatureValid) {
+            rejectedCounter.increment();
+            record.markFailed("Signature verification failed");
+            eventRecorder.save(record);
+            log.warn("Rejected a webhook with an invalid signature (event {})", event.eventId());
+            return false;
+        }
+
+        PaymentOrder order = orderRepository
+                .findByGatewayAndGatewayOrderId(gateway.name(), event.gatewayOrderId())
+                .orElse(null);
+
+        if (order == null) {
+            record.markFailed("No order for gateway order id " + event.gatewayOrderId());
+            eventRecorder.save(record);
+            log.warn("Webhook referenced unknown gateway order {}", event.gatewayOrderId());
+            return false;
+        }
+
+        if (!event.paid()) {
+            if (order.markFailed(event.failureReason())) {
+                // Whatever it was holding goes back: slots on sale, the coupon
+                // use to the coupon.
+                placementService.cancelForOrder(order.getId());
+                couponService.release(order.getId());
+            }
+            orderRepository.save(order);
+            record.markProcessed(order.getId());
+            eventRecorder.save(record);
+            return false;
+        }
+
+        // markPaid returns false when the order was already paid — a different
+        // event id for the same payment, which the event-level check cannot see.
+        if (!order.markPaid(event.gatewayPaymentId(), clock.instant())) {
+            replayedCounter.increment();
+            record.markProcessed(order.getId());
+            eventRecorder.save(record);
+            log.info("Order {} was already paid; not fulfilling twice", order.getId());
+            return false;
+        }
+
+        if (!billingService.fulfil(order)) {
+            owesRefund(order, "The promotion slot was sold while you were paying");
+            orderRepository.save(order);
+            record.markProcessed(order.getId());
+            eventRecorder.save(record);
+            return false;
+        }
+
+        orderRepository.save(order);
+        Invoice invoice = invoiceService.issue(order);
+        announcePaid(order, invoice);
+
+        record.markProcessed(order.getId());
+        eventRecorder.save(record);
+        paidCounter.increment();
+
+        log.info("Fulfilled order {} ({} paise) for user {}",
+                order.getId(), order.getAmountPaise(), order.getUserId());
+        return true;
+    }
+
+    /**
+     * The buyer has paid for inventory that is gone.
+     *
+     * <p>Availability is checked at checkout, but nothing holds a slot while the
+     * buyer is on the provider's page, so two buyers can both pay for the last
+     * one. Holding slots during checkout was rejected: abandoned checkouts would
+     * keep scarce inventory off sale, which costs more than the rare refund.
+     *
+     * <p>The refund is owed from the moment this transaction commits, and is
+     * written down before anything is attempted. The provider is then asked
+     * straight away; if it cannot be reached the order stays {@code REFUND_DUE}
+     * and {@link #retryRefunds()} keeps asking. The buyer hears about it either
+     * way, and the coupon use goes back.
+     */
+    private void owesRefund(PaymentOrder order, String reason) {
+        order.markRefundDue(reason);
+        couponService.release(order.getId());
+        refundedCounter.increment();
+        log.warn("Order {} was paid but cannot be fulfilled ({}); refunding {} paise",
+                order.getId(), reason, order.getAmountPaise());
+        tryRefund(order);
+
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("orderId", order.getId().toString());
+        params.put("packageName", order.getSalesPackage().getName());
+        params.put("amount", BigDecimal.valueOf(order.getAmountPaise()).movePointLeft(2).toPlainString());
+        params.put("currency", order.getCurrency());
+        params.put("reason", reason);
+        params.put("url", "/dashboard/orders/" + order.getId());
+        outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, order.getUserId().toString(), 0,
+                new NotificationRequested("order:" + order.getId() + ":refund", "billing.refund",
+                        order.getUserId(), null, null, params));
+    }
+
+    /** @return whether the provider confirmed the refund */
+    private boolean tryRefund(PaymentOrder order) {
+        try {
+            String refundId = gateway.refund(order.getGatewayPaymentId(), order.getAmountPaise(),
+                    order.getId().toString());
+            order.markRefunded(refundId, clock.instant());
+            log.info("Refunded order {} ({})", order.getId(), refundId);
+            return true;
+        } catch (RuntimeException e) {
+            log.warn("Refund for order {} not confirmed yet; will retry: {}", order.getId(), e.toString());
+            return false;
+        }
+    }
+
+    /**
+     * Asks the provider again for every refund still owed. Safe to repeat:
+     * the gateway call is idempotent on our order id.
+     *
+     * @return how many refunds were confirmed by this call
+     */
+    @Transactional
+    public int retryRefunds() {
+        List<PaymentOrder> due = orderRepository.findTop50ByStatusOrderByUpdatedAtAsc(OrderStatus.REFUND_DUE);
+        int confirmed = 0;
+        for (PaymentOrder order : due) {
+            if (tryRefund(order)) {
+                confirmed++;
+            }
+        }
+        orderRepository.saveAll(due);
+        return confirmed;
+    }
+
+    /**
+     * Tells the rest of the system, in the fulfilment transaction: analytics
+     * and notification-service hear {@code billing.order-paid}, and the buyer
+     * gets a receipt. Both go through the outbox, so a payment that rolls back
+     * announces nothing and one that commits is never silently unannounced.
+     */
+    private void announcePaid(PaymentOrder order, Invoice invoice) {
+        SalesPackage salesPackage = order.getSalesPackage();
+        BigDecimal amount = BigDecimal.valueOf(order.getAmountPaise()).movePointLeft(2);
+
+        outbox.record(Topics.BILLING, EventTypes.ORDER_PAID, order.getUserId().toString(), order.getVersion(),
+                new OrderPaid(order.getId(), order.getUserId(), order.getPropertyId(), salesPackage.getCode(),
+                        salesPackage.getName(), amount, order.getCurrency(), order.getPaidAt()));
+
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("orderId", order.getId().toString());
+        params.put("invoiceNumber", invoice.getInvoiceNumber());
+        params.put("packageCode", salesPackage.getCode());
+        params.put("packageName", salesPackage.getName());
+        params.put("amount", amount.toPlainString());
+        params.put("currency", order.getCurrency());
+        params.put("paidAt", order.getPaidAt().toString());
+        params.put("url", "/dashboard/orders/" + order.getId());
+        if (order.getCouponCode() != null) {
+            params.put("couponCode", order.getCouponCode());
+            params.put("discount", BigDecimal.valueOf(order.getDiscountPaise()).movePointLeft(2).toPlainString());
+        }
+        // The dedupe key makes a re-sent request a single receipt; the order can
+        // only be paid once anyway, but notification-service should not have to
+        // know that.
+        outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, order.getUserId().toString(), 0,
+                new NotificationRequested("order:" + order.getId() + ":receipt", "billing.receipt",
+                        order.getUserId(), null, null, params));
+    }
+
+    // -- reads ---------------------------------------------------------------
+
+    @Transactional(readOnly = true)
+    public PageResponse<OrderResponse> history(UUID userId, Pageable pageable) {
+        return PageResponse.from(
+                orderRepository.findByUserIdOrderByCreatedAtDesc(userId, pageable),
+                OrderResponse::from);
+    }
+
+    @Transactional(readOnly = true)
+    public OrderResponse get(UUID orderId, UUID userId) {
+        return orderRepository.findByIdAndUserId(orderId, userId)
+                .map(OrderResponse::from)
+                .orElseThrow(() -> NotFoundException.of("Order", orderId));
+    }
+
+    @Transactional(readOnly = true)
+    public InvoiceResponse invoice(UUID orderId, UUID userId) {
+        PaymentOrder order = orderRepository.findByIdAndUserId(orderId, userId)
+                .orElseThrow(() -> NotFoundException.of("Order", orderId));
+        return invoiceRepository.findByOrderId(order.getId())
+                .map(InvoiceResponse::from)
+                .orElseThrow(() -> new NotFoundException("Order " + orderId + " has no invoice; it is "
+                        + order.getStatus() + ", and only a paid order is invoiced"));
+    }
+
+    /**
+     * Releases slots held by orders that were never paid.
+     *
+     * <p>Without this an abandoned checkout keeps inventory off the market
+     * indefinitely, which costs real revenue on a scarce surface — and, since
+     * coupons, keeps a use of a limited coupon from anyone else.
+     */
+    @Transactional
+    public int sweepAbandoned(java.time.Duration ttl) {
+        var stale = orderRepository.findStale(clock.instant().minus(ttl));
+        stale.forEach(order -> {
+            order.markFailed("Abandoned at checkout");
+            placementService.cancelForOrder(order.getId());
+            // An abandoned checkout must not burn a limited coupon.
+            couponService.release(order.getId());
+        });
+        orderRepository.saveAll(stale);
+        if (!stale.isEmpty()) {
+            log.info("Swept {} abandoned order(s)", stale.size());
+        }
+        return stale.size();
+    }
+}

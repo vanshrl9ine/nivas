@@ -141,8 +141,7 @@ class Client:
             raise RuntimeError(
                 f"Could not reach the API at {self.base_url} ({error.reason}).\n"
                 f"Start it with:\n"
-                f"  docker compose -f infra/docker-compose.yml up -d\n"
-                f"  cd nivas-api && ./mvnw spring-boot:run"
+                f"  docker compose -f infra/docker-compose.yml --profile apps up -d --build"
             ) from None
 
     def get(self, path: str, **kwargs) -> Any:
@@ -335,8 +334,8 @@ def wait_for_index(client: Client, expected: int, timeout_seconds: int = 120) ->
         f"  WARNING: only {seen}/{expected} listings were indexed within "
         f"{timeout_seconds}s.\n"
         f"  The outbox relay or the Kafka consumer may be stuck. Check:\n"
-        f"    curl -s localhost:8080/actuator/metrics/nivas.outbox.backlog\n"
-        f"    docker compose -f infra/docker-compose.yml logs kafka elasticsearch"
+        f"    curl -s localhost:8082/actuator/metrics/nivas.outbox.failed   # listing-service relay\n"
+        f"    docker compose -f infra/docker-compose.yml logs listing-service search-service kafka"
     )
     return seen
 

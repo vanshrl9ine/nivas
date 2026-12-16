@@ -1,0 +1,24 @@
+package com.nivas.config;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
+
+import com.nivas.security.AuthorizationRules;
+
+/** Which of listing-service's routes are public. Everything else needs a token. */
+@Configuration
+public class ListingSecurityConfig {
+
+    @Bean
+    AuthorizationRules listingRoutes() {
+        return auth -> auth
+                // These sit under the otherwise-public /properties tree and must be
+                // matched BEFORE the wildcard below, or an owner's dashboard and
+                // draft listings would be world-readable.
+                .requestMatchers(HttpMethod.GET, "/api/v1/properties/mine", "/api/v1/properties/*/manage",
+                        "/api/v1/properties/*/quality")
+                .authenticated()
+                .requestMatchers(HttpMethod.GET, "/api/v1/properties/**", "/api/v1/localities/**").permitAll();
+    }
+}

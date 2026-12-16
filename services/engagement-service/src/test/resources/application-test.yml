@@ -1,0 +1,21 @@
+# Activated by @ActiveProfiles("test"): verify tokens with the fixed test key
+# that TestTokens signs with, instead of fetching identity-service's JWKS.
+spring:
+  config:
+    import: classpath:nivas-test.yml
+  kafka:
+    consumer:
+      # Each test run gets fresh topics in a fresh broker; earliest makes sure a
+      # listener that joins after the first send still sees it.
+      auto-offset-reset: earliest
+nivas:
+  engagement:
+    # The sweep calls search-service, which is not running here; keep it out of
+    # the way so the flow under test is the only thing touching the database.
+    alert-initial-delay: PT1H
+  services:
+    # Nothing listens here: calls fail fast and exercise the degraded paths.
+    search: http://localhost:1
+    listing: http://localhost:1
+  client:
+    token-uri: http://localhost:1/oauth2/token

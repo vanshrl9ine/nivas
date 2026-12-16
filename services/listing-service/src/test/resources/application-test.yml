@@ -1,0 +1,10 @@
+spring:
+  config:
+    import: classpath:nivas-test.yml
+nivas:
+  listing:
+    # The flow test drives expiry by hand; the scheduled job would race it.
+    expiry-enabled: false
+  outbox:
+    # The relay is exercised in its own right below; polling fast keeps the test quick.
+    poll-interval: 200

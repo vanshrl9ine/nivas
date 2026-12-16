@@ -1,0 +1,136 @@
+package com.nivas.savedsearch;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+
+import com.nivas.common.PageResponse;
+import com.nivas.savedsearch.domain.AlertFrequency;
+import com.nivas.savedsearch.domain.SavedSearch;
+import com.nivas.searchclient.SearchClient;
+import com.nivas.searchclient.SearchDtos.PropertySummary;
+import com.nivas.searchclient.SearchDtos.SearchResponse;
+
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * The sweep's failure handling: a search that could not run must never be
+ * recorded as "alerted", and the daily cap must defer rather than drop.
+ */
+class SavedSearchAlertJobTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-15T09:00:00Z");
+
+    private final SavedSearchRepository repository = mock(SavedSearchRepository.class);
+    private final SearchClient search = mock(SearchClient.class);
+    private final AlertNotifier notifier = mock(AlertNotifier.class);
+    private final AlertQuota quota = mock(AlertQuota.class);
+    private SavedSearchAlertJob job;
+    private SavedSearch saved;
+
+    @BeforeEach
+    void setUp() {
+        SavedSearchService service = new SavedSearchService(repository, search, JsonMapper.builder().build(),
+                mock(PlatformTransactionManager.class));
+        job = new SavedSearchAlertJob(repository, service, search, notifier, quota,
+                mock(PlatformTransactionManager.class), Clock.fixed(NOW, ZoneOffset.UTC));
+
+        saved = new SavedSearch(UUID.randomUUID(), "2 BHK Koramangala", "{\"city\":\"Bengaluru\"}",
+                AlertFrequency.DAILY);
+        ReflectionTestUtils.setField(saved, "id", UUID.randomUUID());
+        ReflectionTestUtils.setField(saved, "createdAt", NOW.minusSeconds(86_400 * 3), Instant.class);
+        when(repository.findById(saved.getId())).thenReturn(Optional.of(saved));
+    }
+
+    @Test
+    @DisplayName("search-service failing leaves the watermark where it was")
+    void searchFailureDefers() {
+        when(search.trySearch(any())).thenReturn(Optional.empty());
+
+        assertThat(job.dispatch(saved)).isEqualTo(SavedSearchAlertJob.Outcome.DEFERRED);
+
+        assertThat(saved.getLastAlertedAt()).isNull();
+        verify(repository, never()).save(any());
+        verifyNoInteractions(notifier, quota);
+    }
+
+    @Test
+    @DisplayName("an empty result still advances the watermark")
+    void nothingNewAdvances() {
+        when(search.trySearch(any())).thenReturn(Optional.of(response()));
+
+        assertThat(job.dispatch(saved)).isEqualTo(SavedSearchAlertJob.Outcome.NOTHING_NEW);
+
+        assertThat(saved.getLastAlertedAt()).isEqualTo(NOW);
+        verifyNoInteractions(notifier);
+    }
+
+    @Test
+    @DisplayName("new matches are sent, then the watermark moves to when the search ran")
+    void matchesAreSent() {
+        UUID listing = UUID.randomUUID();
+        when(search.trySearch(any())).thenReturn(Optional.of(response(listing)));
+        when(quota.claim(any(), any())).thenReturn(List.of(listing));
+        when(quota.tryConsumeDaily(saved.getUserId())).thenReturn(true);
+
+        assertThat(job.dispatch(saved)).isEqualTo(SavedSearchAlertJob.Outcome.SENT);
+
+        verify(notifier).notifyNewMatches(any(), any(), anyString());
+        assertThat(saved.getLastAlertedAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    @DisplayName("listings already announced instantly are not sent again")
+    void alreadyAnnouncedSkipped() {
+        UUID listing = UUID.randomUUID();
+        when(search.trySearch(any())).thenReturn(Optional.of(response(listing)));
+        when(quota.claim(any(), any())).thenReturn(List.of());
+
+        assertThat(job.dispatch(saved)).isEqualTo(SavedSearchAlertJob.Outcome.NOTHING_NEW);
+        verifyNoInteractions(notifier);
+    }
+
+    @Test
+    @DisplayName("over the daily cap: nothing sent, claims handed back, watermark untouched")
+    void dailyCapDefers() {
+        UUID listing = UUID.randomUUID();
+        when(search.trySearch(any())).thenReturn(Optional.of(response(listing)));
+        when(quota.claim(any(), any())).thenReturn(List.of(listing));
+        when(quota.tryConsumeDaily(saved.getUserId())).thenReturn(false);
+
+        assertThat(job.dispatch(saved)).isEqualTo(SavedSearchAlertJob.Outcome.DEFERRED);
+
+        verify(quota).unclaim(saved.getId(), List.of(listing));
+        verifyNoInteractions(notifier);
+        assertThat(saved.getLastAlertedAt()).isNull();
+    }
+
+    private static SearchResponse response(UUID... ids) {
+        List<PropertySummary> content = java.util.Arrays.stream(ids)
+                .map(id -> new PropertySummary(id.toString(), "A flat", "RENT", "APARTMENT", BigDecimal.TEN, null,
+                        (short) 2, null, null, null, "Koramangala", "Bengaluru", null, null, false, null, null, 1,
+                        null, 0L, NOW, null, null))
+                .toList();
+        return new SearchResponse(PageResponse.of(content, 0, 10, content.size()), Map.of(), null, 1);
+    }
+}

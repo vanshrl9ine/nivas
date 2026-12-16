@@ -36,48 +36,42 @@ jobs:
       - name: Raise vm.max_map_count for Elasticsearch
         run: sudo sysctl -w vm.max_map_count=262144
 
+      # The whole reactor: platform libraries, then every service.
       - name: Compile
-        working-directory: nivas-api
         run: ./mvnw -B -ntp -DskipTests compile
 
       - name: Unit tests
-        working-directory: nivas-api
         run: ./mvnw -B -ntp test
 
-      # Runs the *IT classes against real Postgres, Redis, Elasticsearch and
-      # Kafka containers.
+      # Runs every service's *IT classes against real Postgres, Redis,
+      # Elasticsearch and Kafka containers.
       #
       # NIVAS_REQUIRE_DOCKER turns an unreachable daemon into a failure instead
-      # of a skip. Without it a misconfigured runner skips all 19 integration
-      # tests and still reports BUILD SUCCESS — which is exactly what happened
-      # the first time this suite was run for real.
+      # of a skip. Without it a misconfigured runner skips every integration
+      # test and still reports BUILD SUCCESS.
       - name: Integration tests
-        working-directory: nivas-api
         run: ./mvnw -B -ntp verify
         env:
           NIVAS_REQUIRE_DOCKER: "true"
 
-      # Belt and braces: assert the suite actually executed. A future change to
-      # the skip logic should not be able to quietly hollow out CI.
+      # Belt and braces: assert the integration suites actually executed, per
+      # service. A future change to the skip logic, or a service whose ITs stop
+      # being picked up, should not be able to quietly hollow out CI.
       - name: Assert integration tests ran
-        working-directory: nivas-api
         run: |
-          reports=target/failsafe-reports
-          if [ ! -d "$reports" ]; then
-            echo "No failsafe reports — integration tests did not run at all."
-            exit 1
-          fi
-          skipped=$(grep -ho 'skipped="[0-9]*"' "$reports"/*.xml | grep -o '[0-9]*' | paste -sd+ - | bc)
-          run=$(grep -ho 'tests="[0-9]*"' "$reports"/*.xml | grep -o '[0-9]*' | paste -sd+ - | bc)
-          echo "integration tests: $run run, $skipped skipped"
-          if [ "$run" -eq 0 ] || [ "$skipped" -eq "$run" ]; then
-            echo "Every integration test was skipped. Failing."
-            exit 1
-          fi
-
-      - name: Package
-        working-directory: nivas-api
-        run: ./mvnw -B -ntp -DskipTests package
+          status=0
+          for reports in services/*/target/failsafe-reports; do
+            service=${reports#services/}; service=${service%%/*}
+            run=$(grep -ho 'tests="[0-9]*"' "$reports"/TEST-*.xml | grep -o '[0-9]*' | paste -sd+ - | bc)
+            skipped=$(grep -ho 'skipped="[0-9]*"' "$reports"/TEST-*.xml | grep -o '[0-9]*' | paste -sd+ - | bc)
+            echo "$service: $run run, $skipped skipped"
+            if [ "${run:-0}" -eq 0 ] || [ "$skipped" -eq "$run" ]; then
+              echo "  every integration test in $service was skipped"
+              status=1
+            fi
+          done
+          ls services/*/target/failsafe-reports >/dev/null 2>&1 || { echo "No failsafe reports at all."; status=1; }
+          exit $status
 
       - name: Upload test reports
         if: always()
@@ -85,17 +79,27 @@ jobs:
         with:
           name: test-reports
           path: |
-            nivas-api/target/surefire-reports/
-            nivas-api/target/failsafe-reports/
+            services/*/target/surefire-reports/
+            services/*/target/failsafe-reports/
           retention-days: 7
           if-no-files-found: ignore
 
-      - name: Upload jar
-        uses: actions/upload-artifact@v4
-        with:
-          name: nivas-api-jar
-          path: nivas-api/target/*.jar
-          retention-days: 7
+  images:
+    name: Build service images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [gateway, identity-service, otp-service, listing-service, search-service,
+                  lead-service, engagement-service, monetization-service,
+                  analytics-service, notification-service]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build ${{ matrix.service }}
+        run: docker build --build-arg SERVICE=${{ matrix.service }} -t nivas/${{ matrix.service }}:ci .
 
   compose:
     name: Validate compose stack
@@ -113,4 +117,4 @@ jobs:
       - name: Validate observability profile resolves
         run: |
           docker compose -f infra/docker-compose.yml --profile observability --profile tools \
-            config --quiet
+            --profile apps config --quiet

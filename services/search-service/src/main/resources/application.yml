@@ -1,0 +1,99 @@
+spring:
+  application:
+    name: search-service
+  threads:
+    virtual:
+      enabled: true
+  elasticsearch:
+    uris: ${NIVAS_ES_URIS:http://localhost:9200}
+    connection-timeout: 5s
+    socket-timeout: 10s
+  data:
+    elasticsearch:
+      repositories:
+        enabled: false
+    redis:
+      host: ${NIVAS_REDIS_HOST:localhost}
+      port: ${NIVAS_REDIS_PORT:6379}
+      timeout: 2s
+      lettuce:
+        pool:
+          enabled: true
+          max-active: 16
+          max-wait: 2s
+  kafka:
+    bootstrap-servers: ${NIVAS_KAFKA_SERVERS:localhost:29092}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+    listener:
+      ack-mode: record
+  jackson:
+    default-property-inclusion: always
+
+server:
+  port: ${NIVAS_PORT:8083}
+  shutdown: graceful
+  error:
+    include-message: always
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus,caches
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      probability: 1.0
+
+nivas:
+  security:
+    issuer: nivas
+    jwk-set-uri: ${NIVAS_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+  client:
+    id: search-service
+    secret: ${NIVAS_CLIENT_SECRET:dev-search-secret}
+    token-uri: ${NIVAS_TOKEN_URI:http://localhost:8081/oauth2/token}
+  services:
+    listing: ${NIVAS_LISTING_URL:http://localhost:8082}
+    monetization: ${NIVAS_MONETIZATION_URL:http://localhost:8086}
+  cache:
+    default-ttl: 60s
+    ttls:
+      search-results: 60s
+      localities: 6h
+  rate-limit:
+    # Sliding-window limits, enforced in Redis so they hold across instances.
+    search:
+      permits: 60
+      window: 1m
+    # Fires per keystroke, so the allowance is much larger. Still bounded.
+    suggest:
+      permits: 300
+      window: 1m
+  search:
+    # The alias name lives in PropertyDocument.INDEX_NAME (annotations need a
+    # compile-time constant); concrete indices are properties_<timestamp>.
+    max-page-size: 100
+    default-page-size: 20
+    locality-refresh: PT5M
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  level:
+    com.nivas: DEBUG
+    org.springframework.data.elasticsearch.client.WIRE: INFO

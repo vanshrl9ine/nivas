@@ -1,11 +1,23 @@
 # Local development stack for Nivas.
 #
-#   docker compose -f infra/docker-compose.yml up -d
+#   docker compose -f infra/docker-compose.yml up -d                 # backing services only
+#   docker compose -f infra/docker-compose.yml --profile apps up -d --build   # + all ten services
+#
+# Without the apps profile, run services on the host (./mvnw -pl services/<name>
+# spring-boot:run); their defaults point at localhost and these ports.
 #
 # Everything binds to localhost only. Credentials here are development
 # defaults and are deliberately committed — never reuse them anywhere real.
 
 name: nivas
+
+# Shared settings for every Nivas service (profile "apps").
+x-service: &service
+  build:
+    context: ..
+    dockerfile: Dockerfile
+  profiles: ["apps"]
+  restart: unless-stopped
 
 services:
   postgres:
@@ -21,6 +33,8 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      # One database per service, created on first start (ADR 0008).
+      - ./postgres:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U nivas -d nivas"]
       interval: 5s
@@ -155,6 +169,249 @@ services:
       - prometheus
     profiles: ["observability"]
     restart: unless-stopped
+
+  identity-service:
+    <<: *service
+    build:
+      context: ..
+      args:
+        SERVICE: identity-service
+    container_name: nivas-identity-service
+    environment:
+      NIVAS_PORT: "8081"
+      NIVAS_KAFKA_SERVERS: "kafka:9092"
+      NIVAS_REDIS_HOST: "redis"
+      NIVAS_JWKS_URI: "http://identity-service:8081/.well-known/jwks.json"
+      NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
+      NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/identity"
+      NIVAS_OTP_URL: "http://otp-service:8089"
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  otp-service:
+    <<: *service
+    build:
+      context: ..
+      args:
+        SERVICE: otp-service
+    container_name: nivas-otp-service
+    environment:
+      NIVAS_PORT: "8089"
+      NIVAS_KAFKA_SERVERS: "kafka:9092"
+      NIVAS_REDIS_HOST: "redis"
+      NIVAS_JWKS_URI: "http://identity-service:8081/.well-known/jwks.json"
+      NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
+      NIVAS_OTP_PEPPER: "dev-only-otp-pepper-change-me-0123456789"
+    ports:
+      - "127.0.0.1:8089:8089"
+    depends_on:
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  listing-service:
+    <<: *service
+    build:
+      context: ..
+      args:
+        SERVICE: listing-service
+    container_name: nivas-listing-service
+    environment:
+      NIVAS_PORT: "8082"
+      NIVAS_KAFKA_SERVERS: "kafka:9092"
+      NIVAS_REDIS_HOST: "redis"
+      NIVAS_JWKS_URI: "http://identity-service:8081/.well-known/jwks.json"
+      NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
+      NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/listing"
+    ports:
+      - "127.0.0.1:8082:8082"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  search-service:
+    <<: *service
+    build:
+      context: ..
+      args:
+        SERVICE: search-service
+    container_name: nivas-search-service
+    environment:
+      NIVAS_PORT: "8083"
+      NIVAS_KAFKA_SERVERS: "kafka:9092"
+      NIVAS_REDIS_HOST: "redis"
+      NIVAS_JWKS_URI: "http://identity-service:8081/.well-known/jwks.json"
+      NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
+      NIVAS_ES_URIS: "http://elasticsearch:9200"
+      NIVAS_LISTING_URL: "http://listing-service:8082"
+      NIVAS_MONETIZATION_URL: "http://monetization-service:8086"
+      NIVAS_CLIENT_SECRET: "dev-search-secret"
+    ports:
+      - "127.0.0.1:8083:8083"
+    depends_on:
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+
+  lead-service:
+    <<: *service
+    build:
+      context: ..
+      args:
+        SERVICE: lead-service
+    container_name: nivas-lead-service
+    environment:
+      NIVAS_PORT: "8084"
+      NIVAS_KAFKA_SERVERS: "kafka:9092"
+      NIVAS_REDIS_HOST: "redis"
+      NIVAS_JWKS_URI: "http://identity-service:8081/.well-known/jwks.json"
+      NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
+      NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/lead"
+      NIVAS_LISTING_URL: "http://listing-service:8082"
+      NIVAS_CLIENT_SECRET: "dev-lead-secret"
+    ports:
+      - "127.0.0.1:8084:8084"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  engagement-service:
+    <<: *service
+    build:
+      context: ..
+      args:
+        SERVICE: engagement-service
+    container_name: nivas-engagement-service
+    environment:
+      NIVAS_PORT: "8085"
+      NIVAS_KAFKA_SERVERS: "kafka:9092"
+      NIVAS_REDIS_HOST: "redis"
+      NIVAS_JWKS_URI: "http://identity-service:8081/.well-known/jwks.json"
+      NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
+      NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/engagement"
+      NIVAS_LISTING_URL: "http://listing-service:8082"
+      NIVAS_SEARCH_URL: "http://search-service:8083"
+      NIVAS_CLIENT_SECRET: "dev-engagement-secret"
+    ports:
+      - "127.0.0.1:8085:8085"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  monetization-service:
+    <<: *service
+    build:
+      context: ..
+      args:
+        SERVICE: monetization-service
+    container_name: nivas-monetization-service
+    environment:
+      NIVAS_PORT: "8086"
+      NIVAS_KAFKA_SERVERS: "kafka:9092"
+      NIVAS_REDIS_HOST: "redis"
+      NIVAS_JWKS_URI: "http://identity-service:8081/.well-known/jwks.json"
+      NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
+      NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/monetization"
+      NIVAS_LISTING_URL: "http://listing-service:8082"
+      NIVAS_CLIENT_SECRET: "dev-monetization-secret"
+    ports:
+      - "127.0.0.1:8086:8086"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  analytics-service:
+    <<: *service
+    build:
+      context: ..
+      args:
+        SERVICE: analytics-service
+    container_name: nivas-analytics-service
+    environment:
+      NIVAS_PORT: "8087"
+      NIVAS_KAFKA_SERVERS: "kafka:9092"
+      NIVAS_REDIS_HOST: "redis"
+      NIVAS_JWKS_URI: "http://identity-service:8081/.well-known/jwks.json"
+      NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
+      NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/analytics"
+    ports:
+      - "127.0.0.1:8087:8087"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  notification-service:
+    <<: *service
+    build:
+      context: ..
+      args:
+        SERVICE: notification-service
+    container_name: nivas-notification-service
+    environment:
+      NIVAS_PORT: "8088"
+      NIVAS_KAFKA_SERVERS: "kafka:9092"
+      NIVAS_REDIS_HOST: "redis"
+      NIVAS_JWKS_URI: "http://identity-service:8081/.well-known/jwks.json"
+      NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
+      NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/notification"
+    ports:
+      - "127.0.0.1:8088:8088"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  gateway:
+    <<: *service
+    build:
+      context: ..
+      args:
+        SERVICE: gateway
+    container_name: nivas-gateway
+    environment:
+      NIVAS_PORT: "8080"
+      NIVAS_REDIS_HOST: "redis"
+      NIVAS_IDENTITY_URL: "http://identity-service:8081"
+      NIVAS_LISTING_URL: "http://listing-service:8082"
+      NIVAS_SEARCH_URL: "http://search-service:8083"
+      NIVAS_LEAD_URL: "http://lead-service:8084"
+      NIVAS_ENGAGEMENT_URL: "http://engagement-service:8085"
+      NIVAS_MONETIZATION_URL: "http://monetization-service:8086"
+      NIVAS_ANALYTICS_URL: "http://analytics-service:8087"
+      NIVAS_NOTIFICATION_URL: "http://notification-service:8088"
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      redis:
+        condition: service_healthy
 
 volumes:
   postgres-data:

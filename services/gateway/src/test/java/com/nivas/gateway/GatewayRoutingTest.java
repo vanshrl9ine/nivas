@@ -1,0 +1,177 @@
+package com.nivas.gateway;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+import com.sun.net.httpserver.HttpServer;
+
+/**
+ * Routes every documented path to the right service, using one stub HTTP
+ * server per service that answers with its own name and echoes the headers
+ * that matter.
+ *
+ * <p>The table is the point. Several paths live inside another service's tree
+ * ({@code /properties/{id}/leads} is lead's, {@code /localities/{slug}/reviews}
+ * is engagement's), and getting the order wrong sends them to listing-service,
+ * which answers 404 — a bug that only shows up as "that page is broken".
+ *
+ * <p>No Redis here: the edge rate limit fails open, which is also under test.
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = { "spring.data.redis.port=1", "spring.data.redis.timeout=100ms" })
+class GatewayRoutingTest {
+
+    private static final Map<String, HttpServer> STUBS = new LinkedHashMap<>();
+
+    static {
+        for (String name : new String[] { "identity", "listing", "search", "lead", "engagement", "monetization",
+                "analytics", "notification" }) {
+            STUBS.put(name, stub(name));
+        }
+    }
+
+    @LocalServerPort
+    int port;
+
+    private final HttpClient client = HttpClient.newHttpClient();
+
+    @DynamicPropertySource
+    static void serviceUrls(DynamicPropertyRegistry registry) {
+        STUBS.forEach((name, server) -> registry.add("NIVAS_" + name.toUpperCase() + "_URL",
+                () -> "http://localhost:" + server.getAddress().getPort()));
+    }
+
+    @AfterAll
+    static void stop() {
+        STUBS.values().forEach(server -> server.stop(0));
+    }
+
+    @ParameterizedTest(name = "{0} {1} -> {2}")
+    @CsvSource({
+            "POST, /api/v1/auth/login, identity",
+            "GET,  /.well-known/jwks.json, identity",
+            "GET,  /api/v1/properties/11111111-1111-1111-1111-111111111111, listing",
+            "POST, /api/v1/properties, listing",
+            "GET,  /api/v1/properties/mine, listing",
+            "POST, /api/v1/properties/11111111-1111-1111-1111-111111111111/refresh, listing",
+            "GET,  /api/v1/localities, listing",
+            "GET,  /api/v1/localities/cities, listing",
+            "POST, /api/v1/properties/11111111-1111-1111-1111-111111111111/leads, lead",
+            "GET,  /api/v1/leads/follow-ups, lead",
+            "GET,  /api/v1/properties/11111111-1111-1111-1111-111111111111/similar, search",
+            "GET,  /api/v1/search, search",
+            "GET,  /api/v1/search/suggest, search",
+            "POST, /api/v1/assistant/search, search",
+            "GET,  /api/v1/home/pune, search",
+            "POST, /api/v1/admin/index/rebuild, search",
+            "GET,  /api/v1/localities/bengaluru-koramangala/overview, engagement",
+            "GET,  /api/v1/localities/bengaluru-koramangala/reviews, engagement",
+            "POST, /api/v1/shortlist/11111111-1111-1111-1111-111111111111, engagement",
+            "GET,  /api/v1/compare, engagement",
+            "GET,  /api/v1/me/recently-viewed, engagement",
+            "GET,  /api/v1/saved-searches, engagement",
+            "GET,  /api/v1/packages, monetization",
+            "GET,  /api/v1/me/entitlements, monetization",
+            "POST, /api/v1/checkout, monetization",
+            "POST, /api/v1/payments/webhook, monetization",
+            "GET,  /api/v1/orders/22222222-2222-2222-2222-222222222222/invoice, monetization",
+            "GET,  /api/v1/analytics/listings/11111111-1111-1111-1111-111111111111, analytics",
+            "GET,  /api/v1/notifications/unread-count, notification",
+    })
+    void routes(String method, String path, String expectedService) throws Exception {
+        HttpResponse<String> response = send(method, path, Map.of());
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).startsWith(expectedService + "|");
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "/internal/listings/snapshots", "/oauth2/token", "/actuator/env" })
+    void internalPathsAreNotReachable(String path) throws Exception {
+        assertThat(send("GET", path, Map.of()).statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    void clientCannotSpoofItsAddress() throws Exception {
+        HttpResponse<String> response = send("GET", "/api/v1/search",
+                Map.of("X-Forwarded-For", "6.6.6.6", "X-Real-IP", "6.6.6.6"));
+        String forwardedFor = response.body().split("\\|", -1)[1];
+        assertThat(forwardedFor).doesNotContain("6.6.6.6");
+        // First entry is what services use; it must be the address we saw.
+        assertThat(forwardedFor.split(",")[0].trim()).isIn("127.0.0.1", "0:0:0:0:0:0:0:1");
+    }
+
+    @Test
+    void requestIdIsMintedOrKept() throws Exception {
+        HttpResponse<String> minted = send("GET", "/api/v1/search", Map.of());
+        assertThat(minted.headers().firstValue("X-Request-Id")).isPresent();
+
+        HttpResponse<String> kept = send("GET", "/api/v1/search", Map.of("X-Request-Id", "abc-123"));
+        assertThat(kept.headers().firstValue("X-Request-Id")).contains("abc-123");
+        assertThat(kept.body().split("\\|", -1)[2]).isEqualTo("abc-123");
+    }
+
+    @Test
+    void originIsNotForwardedSoServicesDoNotAddSecondCorsHeaders() throws Exception {
+        HttpResponse<String> response = send("GET", "/api/v1/search", Map.of("Origin", "http://localhost:3000"));
+        assertThat(response.body().split("\\|", -1)[3]).isEmpty();
+        assertThat(response.headers().allValues("Access-Control-Allow-Origin")).containsExactly("http://localhost:3000");
+    }
+
+    private HttpResponse<String> send(String method, String path, Map<String, String> headers) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path.trim()))
+                .method(method.trim(), method.trim().equals("GET") ? HttpRequest.BodyPublishers.noBody()
+                        : HttpRequest.BodyPublishers.ofString("{}"))
+                .header("Content-Type", "application/json");
+        headers.forEach((name, value) -> {
+            // The JDK client refuses to set some headers itself; skip those.
+            try {
+                builder.header(name, value);
+            } catch (IllegalArgumentException ignored) {
+                // restricted header
+            }
+        });
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    /** Answers {@code name|x-forwarded-for|x-request-id|origin}. */
+    private static HttpServer stub(String name) {
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+            server.createContext("/", exchange -> {
+                var h = exchange.getRequestHeaders();
+                String body = String.join("|", name, value(h.getFirst("X-Forwarded-For")),
+                        value(h.getFirst("X-Request-Id")), value(h.getFirst("Origin")));
+                byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+                exchange.close();
+            });
+            server.start();
+            return server;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String value(String v) {
+        return v == null ? "" : v;
+    }
+}

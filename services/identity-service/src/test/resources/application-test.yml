@@ -1,0 +1,9 @@
+nivas:
+  identity:
+    # No signing-key: an ephemeral key is generated, as in local development.
+    # The tests learn it the way every other service does, from the JWK set.
+    key-id: it-key
+  outbox:
+    # Relay quickly so the Kafka assertion does not wait a full second per poll.
+    poll-interval: 200
+  # nivas.services.otp points at an in-process stub; see AuthFlowIT.

@@ -1,0 +1,90 @@
+spring:
+  application:
+    name: monetization-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${NIVAS_DB_URL:jdbc:postgresql://localhost:5432/monetization}
+    username: ${NIVAS_DB_USER:nivas}
+    password: ${NIVAS_DB_PASSWORD:nivas}
+    hikari:
+      pool-name: monetization-cp
+      maximum-pool-size: 20
+      connection-timeout: 10000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    locations: classpath:db/messaging,classpath:db/migration
+  kafka:
+    bootstrap-servers: ${NIVAS_KAFKA_SERVERS:localhost:29092}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+    listener:
+      ack-mode: record
+  jackson:
+    default-property-inclusion: always
+
+server:
+  port: ${NIVAS_PORT:8086}
+  shutdown: graceful
+  error:
+    include-message: always
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      probability: 1.0
+
+nivas:
+  security:
+    issuer: nivas
+    jwk-set-uri: ${NIVAS_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+  # Only used to fetch a listing at checkout when the listing_ref replica has
+  # not caught up yet (a seller boosting a listing seconds after publishing it).
+  client:
+    id: monetization-service
+    secret: ${NIVAS_CLIENT_SECRET:dev-monetization-secret}
+    token-uri: ${NIVAS_TOKEN_URI:http://localhost:8081/oauth2/token}
+  services:
+    listing: ${NIVAS_LISTING_URL:http://localhost:8082}
+  payments:
+    # mock runs the whole purchase flow locally with no provider account and no
+    # money. Signatures are still real HMAC, so the verification path is the
+    # same one production uses.
+    gateway: ${NIVAS_PAYMENT_GATEWAY:mock}
+    webhook-secret: ${NIVAS_WEBHOOK_SECRET:dev-only-webhook-secret-change-me}
+    order-ttl: 30m
+  billing:
+    # The seller of record's state. A buyer in the same state is charged
+    # CGST + SGST; anyone else IGST.
+    home-state: Karnataka
+    gst-rate-percent: 18
+    invoice-prefix: NIV
+    subscription-expiry-interval: PT5M
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  level:
+    com.nivas: DEBUG

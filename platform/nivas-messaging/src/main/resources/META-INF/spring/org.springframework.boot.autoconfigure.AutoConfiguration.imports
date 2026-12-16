@@ -1,0 +1,2 @@
+com.nivas.messaging.MessagingAutoConfiguration
+com.nivas.messaging.OutboxAutoConfiguration

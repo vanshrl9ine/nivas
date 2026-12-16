@@ -6,49 +6,46 @@ must be shared across instances but does not belong in a relational store.
 
 ## System overview
 
+Nivas is ten services behind one gateway. Each owns its data; they share events,
+not tables. The reasoning, the rules and what they cost are in
+[ADR 0008](adr/0008-microservices.md).
+
 ```mermaid
 flowchart TB
-    subgraph client[" "]
-        WEB["Next.js 16<br/><i>nivas-web</i>"]
-    end
+    WEB["Next.js 16<br/><i>nivas-web</i>"]
+    GW["gateway :8080<br/><small>routing · CORS · edge limit · request id</small>"]
+    WEB -->|"REST + Bearer"| GW
 
-    subgraph api["Spring Boot 4 · nivas-api"]
+    subgraph svc["Services (each validates the token itself)"]
         direction TB
-        SEC["Security<br/><small>JWT filter chain</small>"]
-        CAT["catalog<br/><small>Property aggregate</small>"]
-        SRCH["search<br/><small>query builder, facets</small>"]
-        LEAD["lead<br/><small>enquiries</small>"]
-        SAVED["savedsearch<br/><small>alerts</small>"]
-        OUT["outbox<br/><small>relay</small>"]
-        IDX["indexing<br/><small>projector</small>"]
+        ID["identity :8081<br/><small>users · tokens · JWKS</small>"]
+        OTP["otp :8089"]
+        LST["listing :8082<br/><small>lifecycle · quality · views</small>"]
+        SRCH["search :8083<br/><small>search · home · trending</small>"]
+        LEAD["lead :8084<br/><small>enquiries · CRM</small>"]
+        ENG["engagement :8085<br/><small>shortlist · alerts · reviews</small>"]
+        MON["monetization :8086<br/><small>billing · placements</small>"]
+        ANA["analytics :8087"]
+        NOTI["notification :8088"]
     end
 
-    PG[("Postgres 17<br/><b>system of record</b>")]
-    RD[("Redis 7<br/>cache · limits · counters")]
-    ES[("Elasticsearch 9<br/><b>derived index</b>")]
-    KFK{{"Kafka<br/>nivas.property.changed"}}
+    GW --> ID & LST & SRCH & LEAD & ENG & MON & ANA & NOTI
+    ID -->|HTTP| OTP
 
-    WEB -->|"REST + Bearer"| SEC
-    SEC --> CAT & SRCH & LEAD & SAVED
+    KFK{{"Kafka<br/>listing · listing-views · user · lead · billing · notification"}}
+    ES[("Elasticsearch<br/><b>derived index</b>")]
+    PG[("Postgres<br/><b>one database per service</b>")]
+    RD[("Redis")]
 
-    CAT -->|"write + outbox row<br/><b>one transaction</b>"| PG
-    LEAD --> PG
-    SAVED --> PG
+    ID & LST & LEAD & ENG & MON & OTP -->|"outbox → relay"| KFK
+    KFK --> SRCH & LEAD & ENG & MON & ANA & NOTI & LST
+    SRCH --> ES
+    ID & LST & LEAD & ENG & MON & ANA & NOTI --> PG
+    GW & ID & OTP & LST & SRCH & LEAD & ENG -.-> RD
 
-    OUT -->|"poll FOR UPDATE<br/>SKIP LOCKED"| PG
-    OUT -->|publish| KFK
-    KFK -->|consume| IDX
-    IDX -->|"re-read current state"| PG
-    IDX -->|"upsert, external version"| ES
-
-    SRCH -->|query| ES
-    SAVED -->|"count new matches"| ES
-
-    SEC -.->|"refresh tokens"| RD
-    CAT -.->|"cache-aside"| RD
-    SRCH -.->|"rate limit"| RD
-
-    ADMIN["POST /admin/index/rebuild"] -.->|"rebuild from truth"| IDX
+    SRCH -.->|"rebuild: page snapshots"| LST
+    SRCH -.->|"placements"| MON
+    ENG -.->|"POST /internal/search"| SRCH
 
     classDef store fill:#e8f0fe,stroke:#4285f4,color:#1a1a1a
     classDef derived fill:#fef7e0,stroke:#f9ab00,color:#1a1a1a
@@ -56,9 +53,10 @@ flowchart TB
     class ES derived
 ```
 
-The dotted line from the admin endpoint is the safety net: because the index is
-derived, it can be dropped and rebuilt from Postgres at any time. That is what
-makes the whole pipeline recoverable rather than merely careful.
+Dotted lines are synchronous calls; each has a timeout, a circuit breaker and a
+fallback. The index is still derived: `POST /api/v1/admin/index/rebuild` on
+search pages every listing out of `listing-service` into a fresh index and swaps
+an alias, so it can be thrown away and rebuilt at any time.
 
 ## The write path
 
@@ -69,19 +67,19 @@ and its event must commit together, or search silently diverges from the truth.
 sequenceDiagram
     autonumber
     actor Owner
-    participant API as PropertyService
-    participant PG as Postgres
+    participant API as PropertyService (listing)
+    participant PG as Postgres (listing db)
     participant Relay as OutboxRelay
     participant K as Kafka
-    participant IDX as PropertyIndexer
+    participant IDX as ListingIndexer (search)
     participant ES as Elasticsearch
 
     Owner->>API: PATCH /properties/{id}/status ACTIVE
 
     rect rgb(232, 240, 254)
         Note over API,PG: ONE transaction — this is the whole point
-        API->>PG: UPDATE properties SET status='ACTIVE'
-        API->>PG: INSERT INTO outbox_events
+        API->>PG: UPDATE properties SET status='ACTIVE' (flush → new version)
+        API->>PG: INSERT INTO outbox_events (full snapshot, that version)
     end
     API-->>Owner: 200 (search not updated yet)
 
@@ -92,17 +90,19 @@ sequenceDiagram
         Relay->>PG: mark PUBLISHED
     end
 
-    K->>IDX: PropertyChangedEvent
-    IDX->>PG: re-read current state
-    Note right of IDX: Re-reading, not trusting the<br/>payload, is what makes<br/>redelivery harmless
-    IDX->>ES: index, version = row version
+    K->>IDX: ListingChanged (snapshot)
+    Note right of IDX: search has no database<br/>connection: the snapshot<br/>is the whole input
+    IDX->>ES: index, version = snapshot version
     Note right of ES: External versioning rejects<br/>a late older event
     IDX->>K: acknowledge
 ```
 
 If the process dies between steps 3 and 4, the event is still in the outbox and
 is retried. If it dies after publishing but before acknowledging, the event is
-redelivered — and steps 8–9 make that a no-op rather than a corruption.
+redelivered, and external versioning makes that a no-op rather than a
+corruption: a snapshot older than the indexed one is rejected, so the index
+converges on the newest write whatever order events arrive in. A listing that
+stops being live is kept as a tombstone rather than deleted, for the same reason.
 
 The cost is that search is *eventually* consistent: a listing is typically
 searchable a second or two after publishing. For a property portal that is
@@ -118,6 +118,7 @@ sequenceDiagram
     participant API as PropertyController
     participant RD as Redis
     participant PG as Postgres
+    participant K as Kafka
 
     Visitor->>API: GET /properties/{id}
 
@@ -133,7 +134,7 @@ sequenceDiagram
     API->>RD: SETNX seen:{id}:{viewer} 30m
     alt first view in the window
         API->>RD: HINCRBY pending views
-        API->>RD: ZINCRBY trending:{today}
+        API-->>K: ListingViewed (search: trending, analytics, engagement)
     end
     API-->>Visitor: 200
 
@@ -154,18 +155,19 @@ durably in Postgres, and folded back on failure.
 
 | Store | Holds | Why not elsewhere |
 | --- | --- | --- |
-| **Postgres** | Listings, users, leads, saved searches, outbox | Transactions, foreign keys, unique constraints. Lead idempotency and ownership would be application-level guesses anywhere else. |
+| **Postgres** | Each service's own database: listings, users, leads, saved searches, orders, outbox and inbox tables | Transactions, foreign keys, unique constraints. Lead idempotency and ownership would be application-level guesses anywhere else. |
 | **Elasticsearch** | One flat document per ACTIVE listing | Faceted aggregations returned with every query, geo filters, analyzers. Postgres makes you hand-roll each facet as its own slow query. |
 | **Redis** | Refresh tokens, cached payloads, rate-limit windows, view counters | Keyed lookups with natural expiry. `SETEX` gives cleanup for free; Postgres would need a table and a job. |
-| **Kafka** | The change stream | Decouples the relay from the indexer and preserves per-listing ordering via partition key. |
+| **Kafka** | Events between services | Decouples producers from every consumer, keeps per-aggregate ordering via the partition key, and lets a new consumer replay history. |
 
 ## What is deliberately not here
 
 - **No CQRS framework, no event sourcing.** The outbox gives the one guarantee
   that was actually needed. Event sourcing would mean rebuilding state from a
   log, which nothing here requires.
-- **No microservices.** A modular monolith with clear package boundaries. The
-  indexer could be extracted into its own deployable without touching its code —
-  it already communicates only over Kafka — and that is the point.
+- **No distributed transactions.** Checkout books placements and grants
+  entitlements in one local transaction, because both live in
+  `monetization-service`. Boundaries were drawn around transactions, so no
+  saga or two-phase commit was needed.
 - **No service mesh, no Kubernetes manifests.** They would demonstrate YAML, not
   engineering.

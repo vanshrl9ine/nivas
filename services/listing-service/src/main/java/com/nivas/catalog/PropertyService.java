@@ -1,0 +1,339 @@
+package com.nivas.catalog;
+
+import com.nivas.contracts.listing.*;
+import java.time.Clock;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.nivas.catalog.domain.Locality;
+import com.nivas.catalog.domain.Property;
+import com.nivas.catalog.domain.PropertyImage;
+import com.nivas.catalog.domain.PropertyPriceChange;
+import com.nivas.catalog.dto.PropertyDtos.ImagePayload;
+import com.nivas.catalog.dto.PropertyDtos.OwnerListingResponse;
+import com.nivas.catalog.dto.PropertyDtos.PropertyDetailResponse;
+import com.nivas.catalog.dto.PropertyDtos.UpsertPropertyRequest;
+import com.nivas.catalog.snapshot.ListingQuality;
+import com.nivas.catalog.snapshot.ListingSnapshots;
+import com.nivas.common.PageResponse;
+import com.nivas.common.exception.BadRequestException;
+import com.nivas.common.exception.ConflictException;
+import com.nivas.common.exception.ForbiddenException;
+import com.nivas.common.exception.NotFoundException;
+import com.nivas.config.CacheNames;
+import com.nivas.config.ListingProperties;
+import com.nivas.contracts.identity.Role;
+import com.nivas.contracts.listing.Amenity;
+import com.nivas.contracts.listing.PropertyStatus;
+import com.nivas.security.AppUserPrincipal;
+import com.nivas.seller.ListingQuota;
+import com.nivas.seller.SellerProfileRepository;
+
+/**
+ * The write side of the catalogue.
+ *
+ * <p>Every mutating method has the same shape: load, change through the
+ * aggregate's own methods, {@code saveAndFlush}, then record a full
+ * {@link com.nivas.contracts.events.ListingSnapshot} in the outbox <em>in the
+ * same transaction</em>. The flush comes first so the snapshot carries the
+ * version the database actually committed.
+ *
+ * <p>Unlike the monolith, every decision here is made from data this service
+ * owns: the owner is an id, the publish quota comes from the local entitlement
+ * replica, and the owner's display name from the local profile replica. A
+ * monetization or identity outage cannot stop a seller from editing a listing.
+ */
+@Service
+public class PropertyService {
+
+    private static final Logger log = LoggerFactory.getLogger(PropertyService.class);
+
+    private final PropertyRepository propertyRepository;
+    private final PropertyPriceChangeRepository priceChanges;
+    private final LocalityRepository localityRepository;
+    private final SellerProfileRepository sellers;
+    private final ListingQuota quota;
+    private final ListingSnapshots snapshots;
+    private final ListingProperties settings;
+    private final Clock clock;
+
+    public PropertyService(PropertyRepository propertyRepository, PropertyPriceChangeRepository priceChanges,
+            LocalityRepository localityRepository, SellerProfileRepository sellers, ListingQuota quota,
+            ListingSnapshots snapshots, ListingProperties settings, Clock clock) {
+        this.propertyRepository = propertyRepository;
+        this.priceChanges = priceChanges;
+        this.localityRepository = localityRepository;
+        this.sellers = sellers;
+        this.quota = quota;
+        this.snapshots = snapshots;
+        this.settings = settings;
+        this.clock = clock;
+    }
+
+    // -- reads ---------------------------------------------------------------
+
+    /**
+     * The public detail payload, cached. Invalidated explicitly on every write
+     * below rather than left to the TTL.
+     */
+    @Cacheable(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#propertyId")
+    @Transactional(readOnly = true)
+    public PropertyDetailResponse getPublicDetail(UUID propertyId) {
+        Property property = load(propertyId);
+        // A draft or archived listing must not be readable just because someone
+        // guessed its id.
+        if (!property.getStatus().isSearchable()) {
+            throw NotFoundException.of("Listing", propertyId);
+        }
+        return detail(property);
+    }
+
+    /** The owner's own view, which unlike the public one includes drafts. */
+    @Transactional(readOnly = true)
+    public PropertyDetailResponse getForOwner(UUID propertyId, AppUserPrincipal principal) {
+        Property property = load(propertyId);
+        requireCanManage(property, principal);
+        return detail(property);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<OwnerListingResponse> listMine(UUID ownerId, PropertyStatus status, Pageable pageable) {
+        Page<Property> page = status == null
+                ? propertyRepository.findByOwnerId(ownerId, pageable)
+                : propertyRepository.findByOwnerIdAndStatus(ownerId, status, pageable);
+        return PageResponse.from(page, OwnerListingResponse::from);
+    }
+
+    /** Score plus the concrete fixes that would raise it, for the seller dashboard. */
+    @Transactional(readOnly = true)
+    public ListingQuality.Result quality(UUID propertyId, AppUserPrincipal principal) {
+        Property property = load(propertyId);
+        requireCanManage(property, principal);
+        return ListingQuality.assess(property);
+    }
+
+    // -- writes --------------------------------------------------------------
+
+    @Transactional
+    public PropertyDetailResponse create(UpsertPropertyRequest request, AppUserPrincipal principal) {
+        Property property = new Property(principal.getId(), request.title().trim(), request.listingType(),
+                request.propertyType(), request.price(), request.city().trim(), request.state().trim());
+        apply(property, request);
+        Property saved = propertyRepository.saveAndFlush(property);
+
+        log.info("Created listing {} for owner {}", saved.getId(), principal.getId());
+        // A DRAFT is still published as a snapshot: analytics counts drafts, and
+        // search simply drops anything that is not searchable.
+        snapshots.publish(saved);
+        return detail(saved);
+    }
+
+    @Transactional
+    @CacheEvict(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#propertyId")
+    public PropertyDetailResponse update(UUID propertyId, UpsertPropertyRequest request,
+            AppUserPrincipal principal) {
+        Property property = load(propertyId);
+        requireCanManage(property, principal);
+        apply(property, request);
+        propertyRepository.saveAndFlush(property);
+
+        // Only emit when something another service could see changed — the
+        // aggregate tracks that itself, so a no-op save is free.
+        if (property.needsReindex()) {
+            snapshots.publish(property);
+        }
+        return detail(property);
+    }
+
+    @Transactional
+    @CacheEvict(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#propertyId")
+    public PropertyDetailResponse changeStatus(UUID propertyId, PropertyStatus target, String reason,
+            AppUserPrincipal principal) {
+        Property property = load(propertyId);
+        requireCanManage(property, principal);
+
+        if (target == PropertyStatus.ACTIVE && property.getStatus() == PropertyStatus.ACTIVE) {
+            // Publishing again would reset the expiry and the freshness date,
+            // which is a refresh that skips the refresh cooldown.
+            throw new ConflictException("This listing is already live; use Refresh to keep it at the top");
+        } else if (target == PropertyStatus.ACTIVE) {
+            goLive(property);
+        } else if (target == PropertyStatus.EXPIRED) {
+            throw new BadRequestException("Listings expire on their own; archive it instead");
+        } else {
+            property.close(target, reason);
+        }
+        return saveAndPublish(property);
+    }
+
+    /**
+     * Brings an EXPIRED listing back in one step, straight to live, with all its
+     * details, photos and price history intact. It was already reviewed when it
+     * was first published, so it does not go through review again. The commonest
+     * reason a seller re-enters a listing from scratch is that the old one
+     * lapsed; this makes that unnecessary.
+     */
+    @Transactional
+    @CacheEvict(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#propertyId")
+    public PropertyDetailResponse repost(UUID propertyId, AppUserPrincipal principal) {
+        Property property = load(propertyId);
+        requireCanManage(property, principal);
+        if (property.getStatus() != PropertyStatus.EXPIRED) {
+            throw new BadRequestException("Only an expired listing can be reposted");
+        }
+        goLive(property);
+        return saveAndPublish(property);
+    }
+
+    /**
+     * "Still available": extends the expiry and marks the listing fresh. Limited
+     * to once per cooldown, because freshness is a ranking signal.
+     */
+    @Transactional
+    @CacheEvict(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#propertyId")
+    public PropertyDetailResponse refresh(UUID propertyId, AppUserPrincipal principal) {
+        Property property = load(propertyId);
+        requireCanManage(property, principal);
+        if (property.getRefreshedAt() != null
+                && property.getRefreshedAt().plus(settings.refreshCooldown()).isAfter(clock.instant())) {
+            java.time.Duration wait = java.time.Duration.between(clock.instant(),
+                    property.getRefreshedAt().plus(settings.refreshCooldown()));
+            long hours = Math.max(1, (wait.toMinutes() + 59) / 60);
+            throw new ConflictException("This listing was refreshed or published recently. You can refresh it again in "
+                    + hours + (hours == 1 ? " hour." : " hours."));
+        }
+        property.refresh(settings.activePeriod());
+        return saveAndPublish(property);
+    }
+
+    @Transactional
+    @CacheEvict(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#propertyId")
+    public void archive(UUID propertyId, String reason, AppUserPrincipal principal) {
+        Property property = load(propertyId);
+        requireCanManage(property, principal);
+        property.close(PropertyStatus.ARCHIVED, reason);
+        saveAndPublish(property);
+    }
+
+    /** Admin-only: marks a listing as checked by a human. */
+    @Transactional
+    @CacheEvict(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#propertyId")
+    public PropertyDetailResponse verify(UUID propertyId) {
+        Property property = load(propertyId);
+        property.verify();
+        return saveAndPublish(property);
+    }
+
+    /**
+     * Called by {@link com.nivas.catalog.lifecycle.ListingExpiryJob}, one
+     * listing per call so a failure cannot roll back a whole batch.
+     */
+    @Transactional
+    @CacheEvict(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#propertyId")
+    public boolean expire(UUID propertyId) {
+        Property property = propertyRepository.findByIdWithDetail(propertyId).orElse(null);
+        if (property == null || property.getStatus() != PropertyStatus.ACTIVE
+                || property.getExpiresAt() == null || property.getExpiresAt().isAfter(clock.instant())) {
+            return false; // refreshed or closed since the job picked it
+        }
+        property.expire();
+        saveAndPublish(property);
+        return true;
+    }
+
+    // -- internals -----------------------------------------------------------
+
+    /**
+     * The quota gate, then publish. Checked only when the listing is not
+     * already live: re-publishing something ACTIVE must not count twice. Placed
+     * before publish() so a seller over quota is told why, rather than handed a
+     * completeness error about a listing that is complete.
+     */
+    private void goLive(Property property) {
+        ListingQuota.Quota current = property.getStatus() == PropertyStatus.ACTIVE
+                ? quota.of(property.getOwnerId())
+                : quota.requireCapacity(property.getOwnerId());
+        property.publish(settings.activePeriod());
+        // Paid plans carry a verified badge; the free one does not.
+        if (current.autoVerify() && !property.isVerified()) {
+            property.verify();
+        }
+    }
+
+    private PropertyDetailResponse saveAndPublish(Property property) {
+        propertyRepository.saveAndFlush(property);
+        snapshots.publish(property);
+        log.info("Listing {} is now {} (v{})", property.getId(), property.getStatus(), property.getVersion());
+        return detail(property);
+    }
+
+    private Property load(UUID propertyId) {
+        return propertyRepository.findByIdWithDetail(propertyId)
+                .orElseThrow(() -> NotFoundException.of("Listing", propertyId));
+    }
+
+    private PropertyDetailResponse detail(Property property) {
+        return PropertyDetailResponse.from(property, sellers.findById(property.getOwnerId()).orElse(null));
+    }
+
+    private void apply(Property property, UpsertPropertyRequest request) {
+        property.updateBasics(request.title().trim(), request.description(),
+                request.propertyType(), request.listingType());
+
+        // The price log is written here so the aggregate stays free of
+        // repositories. Same transaction as the price change, so they agree.
+        property.updatePricing(request.price(), request.maintenanceMonthly(),
+                        request.securityDeposit(), request.priceNegotiable())
+                .ifPresent(previous -> priceChanges.save(
+                        new PropertyPriceChange(property.getId(), previous, request.price())));
+
+        property.updateLayout(request.bedrooms(), request.bathrooms(), request.balconies(),
+                request.furnishing(), request.carpetAreaSqft(), request.builtUpAreaSqft(),
+                request.floorNumber(), request.totalFloors(), request.ageYears());
+
+        Locality locality = request.localityId() == null ? null
+                : localityRepository.findById(request.localityId())
+                        .orElseThrow(() -> NotFoundException.of("Locality", request.localityId()));
+
+        property.updateLocation(locality, request.addressLine(), request.city().trim(),
+                request.state().trim(), request.pincode(), request.latitude(), request.longitude());
+
+        property.setAvailableFrom(request.availableFrom());
+        property.setReraId(request.reraId());
+        property.updateAttributes(request.possessionStatus(), request.tenantPreference(), request.facing());
+
+        Set<Amenity> amenities = request.amenities() == null ? EnumSet.noneOf(Amenity.class) : request.amenities();
+        property.replaceAmenities(amenities);
+
+        if (request.images() != null) {
+            List<PropertyImage> images = request.images().stream().map(PropertyService::toImage).toList();
+            property.replaceImages(images);
+        }
+    }
+
+    private static PropertyImage toImage(ImagePayload payload) {
+        // Position comes from list order in the aggregate, never the request, so
+        // a client cannot create a positional collision.
+        return new PropertyImage(payload.url().trim(), payload.caption(), (short) 0,
+                payload.width(), payload.height());
+    }
+
+    /** Owners manage their own listings; admins manage anyone's. */
+    private static void requireCanManage(Property property, AppUserPrincipal principal) {
+        if (principal.getRole() == Role.ADMIN || property.isOwnedBy(principal.getId())) {
+            return;
+        }
+        throw new ForbiddenException("You can only manage your own listings");
+    }
+}

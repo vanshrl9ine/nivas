@@ -1,0 +1,47 @@
+package com.nivas.notification.template;
+
+import java.util.Map;
+
+/**
+ * Keeps one-time codes out of logs.
+ *
+ * <p>The logging providers stand in for a real SMS gateway, so the rendered
+ * message would otherwise be written to the log — and logs are shipped,
+ * retained and read by far more people than should be able to sign in as a
+ * user. The code is replaced wherever it appears in the text.
+ */
+public final class OtpMasking {
+
+    public static final String MASK = "******";
+
+    private OtpMasking() {
+    }
+
+    /** {@code text} with every occurrence of the {@code code} parameter masked. */
+    public static String mask(String text, Map<String, String> params) {
+        if (text == null || params == null) {
+            return text;
+        }
+        String code = params.get("code");
+        if (code == null || code.isBlank()) {
+            return text;
+        }
+        return text.replace(code, MASK);
+    }
+
+    /**
+     * A phone number or email recognisable to whoever is debugging, but not
+     * harvestable from the log: the last three characters of a number, the
+     * first character and domain of an email.
+     */
+    public static String maskAddress(String address) {
+        if (address == null || address.isBlank()) {
+            return address;
+        }
+        int at = address.indexOf('@');
+        if (at > 0) {
+            return address.charAt(0) + "***" + address.substring(at);
+        }
+        return address.length() <= 3 ? "***" : "***" + address.substring(address.length() - 3);
+    }
+}

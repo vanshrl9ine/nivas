@@ -1,20 +1,36 @@
 target/
+build/
 !.mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/
+!**/src/main/**/build/
+!**/src/test/**/build/
+HELP.md
+*.log
+.DS_Store
 
+# secrets
+.env
+*.env
+!infra/.env.example
+
+# IDEs
 .idea/
 *.iml
 *.ipr
 *.iws
 .vscode/
-.settings/
+.apt_generated
 .classpath
-.project
 .factorypath
-
-.DS_Store
-*.log
-*.env
-.env
-!infra/.env.example
+.project
+.settings/
+.springBeans
+.sts4-cache
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+__pycache__/
+*.bundle

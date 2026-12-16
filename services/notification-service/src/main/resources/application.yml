@@ -1,0 +1,78 @@
+spring:
+  application:
+    name: notification-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${NIVAS_DB_URL:jdbc:postgresql://localhost:5432/notification}
+    username: ${NIVAS_DB_USER:nivas}
+    password: ${NIVAS_DB_PASSWORD:nivas}
+    hikari:
+      pool-name: notification-cp
+      maximum-pool-size: 10
+      connection-timeout: 10000
+  flyway:
+    locations: classpath:db/messaging,classpath:db/migration
+  kafka:
+    bootstrap-servers: ${NIVAS_KAFKA_SERVERS:localhost:29092}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+    listener:
+      ack-mode: record
+  jackson:
+    default-property-inclusion: always
+
+server:
+  port: ${NIVAS_PORT:8088}
+  shutdown: graceful
+  error:
+    include-message: always
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      probability: 1.0
+
+nivas:
+  security:
+    issuer: nivas
+    jwk-set-uri: ${NIVAS_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+  outbox:
+    # notification-service publishes nothing; it uses only the inbox table.
+    relay-enabled: false
+  notification:
+    # Print OTP codes in delivery logs. Local development only: with logging
+    # providers standing in for a real SMS vendor, the log is the only place a
+    # developer can read the code. Never enable it anywhere logs are shipped.
+    log-otp-codes: ${NIVAS_LOG_OTP_CODES:false}
+    max-attempts: 5
+    # First retry after this, doubling each attempt (30s, 1m, 2m, 4m).
+    retry-initial-backoff: 30s
+    retry-max-backoff: 30m
+    retry-interval: PT15S
+    retry-batch-size: 50
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  level:
+    com.nivas: DEBUG

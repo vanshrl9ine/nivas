@@ -1,0 +1,125 @@
+spring:
+  application:
+    name: gateway
+  threads:
+    virtual:
+      enabled: true
+  data:
+    redis:
+      host: ${NIVAS_REDIS_HOST:localhost}
+      port: ${NIVAS_REDIS_PORT:6379}
+      timeout: 500ms
+  cloud:
+    gateway:
+      server:
+        webmvc:
+          # The EdgeFilter has already replaced any client-sent X-Forwarded-For
+          # with the address this server saw, so the header it passes on can be
+          # trusted as-is.
+          trusted-proxies: ".*"
+          # ---------------------------------------------------------------------
+          # Routes. Order matters: the specific paths that live under another
+          # service's tree (/properties/*/leads, /localities/*/reviews, ...) are
+          # declared, and ordered, before that tree's catch-all. Anything that
+          # matches no route is a 404 at the edge.
+          # ---------------------------------------------------------------------
+          routes:
+            - id: identity
+              uri: ${NIVAS_IDENTITY_URL:http://localhost:8081}
+              order: 10
+              predicates:
+                - Path=/api/v1/auth/**,/.well-known/jwks.json
+              filters:
+                # CORS is answered here; without this the service would add its
+                # own Access-Control-* headers and the browser would see two.
+                - RemoveRequestHeader=Origin
+            - id: lead
+              uri: ${NIVAS_LEAD_URL:http://localhost:8084}
+              order: 20
+              predicates:
+                - Path=/api/v1/properties/*/leads,/api/v1/leads/**
+              filters:
+                # CORS is answered here; without this the service would add its
+                # own Access-Control-* headers and the browser would see two.
+                - RemoveRequestHeader=Origin
+            - id: search
+              uri: ${NIVAS_SEARCH_URL:http://localhost:8083}
+              order: 30
+              predicates:
+                - Path=/api/v1/properties/*/similar,/api/v1/search/**,/api/v1/assistant/**,/api/v1/home/**,/api/v1/admin/index/**
+              filters:
+                # CORS is answered here; without this the service would add its
+                # own Access-Control-* headers and the browser would see two.
+                - RemoveRequestHeader=Origin
+            - id: engagement
+              uri: ${NIVAS_ENGAGEMENT_URL:http://localhost:8085}
+              order: 40
+              predicates:
+                - Path=/api/v1/localities/*/overview,/api/v1/localities/*/reviews/**,/api/v1/shortlist/**,/api/v1/compare,/api/v1/me/recently-viewed,/api/v1/saved-searches/**
+              filters:
+                # CORS is answered here; without this the service would add its
+                # own Access-Control-* headers and the browser would see two.
+                - RemoveRequestHeader=Origin
+            - id: monetization
+              uri: ${NIVAS_MONETIZATION_URL:http://localhost:8086}
+              order: 50
+              predicates:
+                - Path=/api/v1/packages/**,/api/v1/me/entitlements,/api/v1/checkout/**,/api/v1/orders/**,/api/v1/payments/**,/api/v1/admin/coupons/**
+              filters:
+                # CORS is answered here; without this the service would add its
+                # own Access-Control-* headers and the browser would see two.
+                - RemoveRequestHeader=Origin
+            - id: analytics
+              uri: ${NIVAS_ANALYTICS_URL:http://localhost:8087}
+              order: 60
+              predicates:
+                - Path=/api/v1/analytics/**
+              filters:
+                # CORS is answered here; without this the service would add its
+                # own Access-Control-* headers and the browser would see two.
+                - RemoveRequestHeader=Origin
+            - id: notification
+              uri: ${NIVAS_NOTIFICATION_URL:http://localhost:8088}
+              order: 70
+              predicates:
+                - Path=/api/v1/notifications/**
+              filters:
+                # CORS is answered here; without this the service would add its
+                # own Access-Control-* headers and the browser would see two.
+                - RemoveRequestHeader=Origin
+            - id: listing
+              uri: ${NIVAS_LISTING_URL:http://localhost:8082}
+              order: 80
+              predicates:
+                - Path=/api/v1/properties/**,/api/v1/localities/**
+              filters:
+                # CORS is answered here; without this the service would add its
+                # own Access-Control-* headers and the browser would see two.
+                - RemoveRequestHeader=Origin
+
+server:
+  port: ${NIVAS_PORT:8080}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  tracing:
+    sampling:
+      probability: 1.0
+
+nivas:
+  edge:
+    permits-per-window: ${NIVAS_EDGE_PERMITS:600}
+    window: 1m
+    blocked-prefixes: /internal,/oauth2,/actuator
+    allowed-origins: ${NIVAS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}

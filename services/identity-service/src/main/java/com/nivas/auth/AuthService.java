@@ -1,0 +1,245 @@
+package com.nivas.auth;
+
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jwt.JwtException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.nivas.auth.domain.User;
+import com.nivas.auth.dto.AuthDtos.LoginRequest;
+import com.nivas.auth.dto.AuthDtos.OtpRequestedResponse;
+import com.nivas.auth.dto.AuthDtos.OtpVerifyRequest;
+import com.nivas.auth.dto.AuthDtos.RegisterRequest;
+import com.nivas.auth.dto.AuthDtos.TokenResponse;
+import com.nivas.auth.dto.AuthDtos.UserResponse;
+import com.nivas.auth.jwt.JwtService;
+import com.nivas.common.exception.ConflictException;
+import com.nivas.contracts.events.EventTypes;
+import com.nivas.contracts.events.Topics;
+import com.nivas.contracts.events.UserChanged;
+import com.nivas.contracts.identity.Role;
+import com.nivas.messaging.OutboxRecorder;
+
+@Service
+public class AuthService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
+
+    /** BCrypt's input limit. */
+    static final int MAX_PASSWORD_BYTES = 72;
+
+    private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final JwtService jwtService;
+    private final RefreshTokenStore refreshTokenStore;
+    private final OtpClient otpClient;
+    private final OutboxRecorder outbox;
+
+    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtService jwtService,
+            RefreshTokenStore refreshTokenStore, OtpClient otpClient, OutboxRecorder outbox) {
+        this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.jwtService = jwtService;
+        this.refreshTokenStore = refreshTokenStore;
+        this.otpClient = otpClient;
+        this.outbox = outbox;
+    }
+
+    @Transactional
+    public TokenResponse register(RegisterRequest request) {
+        // BCrypt only reads 72 bytes and Spring's encoder throws beyond that,
+        // which surfaced as a 500. Bytes, not characters: 25 "€" are 75 bytes.
+        if (request.password().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
+            throw new com.nivas.common.exception.BadRequestException(
+                    "Password is too long; use at most 72 characters (fewer if it has non-Latin characters)");
+        }
+        if (userRepository.existsByEmailNormalised(request.email())) {
+            // The unique index is still the real guard against a concurrent
+            // duplicate; this check exists to return a decent message.
+            throw new ConflictException("An account with that email already exists");
+        }
+
+        User user = new User(
+                request.email().trim(),
+                passwordEncoder.encode(request.password()),
+                request.fullName().trim(),
+                request.phone() == null || request.phone().isBlank() ? null : normalisePhone(request.phone()),
+                selfAssignable(request.role()));
+
+        User saved = userRepository.saveAndFlush(user);
+        publish(saved, EventTypes.USER_REGISTERED);
+        log.info("Registered user {} with role {}", saved.getId(), saved.getRole());
+        return issueTokens(saved);
+    }
+
+    /**
+     * Verifies credentials directly rather than going through
+     * {@code AuthenticationManager}: the work is a repository lookup and one
+     * password comparison, and doing it here keeps the failure mode uniform.
+     */
+    @Transactional(readOnly = true)
+    public TokenResponse login(LoginRequest request) {
+        User user = userRepository.findByEmailNormalised(request.email()).orElse(null);
+
+        // Always run the encoder, even when the user does not exist or has no
+        // password, so the response time does not reveal which emails are registered.
+        String storedHash = user != null && user.getPasswordHash() != null ? user.getPasswordHash() : PLACEHOLDER_HASH;
+        boolean passwordMatches = passwordEncoder.matches(request.password(), storedHash);
+
+        if (user == null || user.getPasswordHash() == null || !passwordMatches) {
+            throw new BadCredentialsException("Invalid email or password");
+        }
+        if (!user.isEnabled()) {
+            throw new BadCredentialsException("This account has been disabled");
+        }
+        return issueTokens(user);
+    }
+
+    /**
+     * Step one of phone sign-in. The answer is the same whether or not the number
+     * has an account, so this endpoint cannot be used to enumerate users.
+     */
+    public OtpRequestedResponse requestOtp(String rawPhone) {
+        String phone = normalisePhone(rawPhone);
+        OtpClient.Sent sent = otpClient.send(phone);
+        return new OtpRequestedResponse(mask(phone), sent.resendAfterSeconds(), sent.expiresInSeconds());
+    }
+
+    /**
+     * Step two: a correct code signs the holder of that number in, creating the
+     * account on first use. otp-service decides whether the code is right;
+     * this service decides what a verified number means.
+     */
+    @Transactional
+    public TokenResponse verifyOtp(OtpVerifyRequest request) {
+        String phone = normalisePhone(request.phone());
+        if (!otpClient.verify(phone, request.code())) {
+            throw new BadCredentialsException("That code is wrong or has expired");
+        }
+
+        User user = userRepository.findByPhoneAndPhoneVerifiedTrue(phone).orElse(null);
+        if (user == null) {
+            String name = request.fullName() == null || request.fullName().isBlank()
+                    ? "Nivas user" : request.fullName().trim();
+            user = userRepository.saveAndFlush(User.fromVerifiedPhone(phone, name, selfAssignable(request.role())));
+            publish(user, EventTypes.USER_REGISTERED);
+            log.info("Created user {} by phone sign-in", user.getId());
+        }
+        if (!user.isEnabled()) {
+            throw new BadCredentialsException("This account has been disabled");
+        }
+        return issueTokens(user);
+    }
+
+    /**
+     * Exchanges a refresh token for a new pair, rotating the refresh token.
+     *
+     * <p>Rotation means a leaked refresh token is only useful until the legitimate
+     * client next refreshes, at which point the stolen one is already revoked.
+     */
+    @Transactional(readOnly = true)
+    public TokenResponse refresh(String refreshToken) {
+        JwtService.ParsedToken parsed;
+        try {
+            parsed = jwtService.parseRefreshToken(refreshToken);
+        } catch (JwtException | IllegalArgumentException ex) {
+            throw new BadCredentialsException("Invalid refresh token");
+        }
+
+        // Check-and-revoke in one atomic step, so concurrent refreshes of the same
+        // token cannot all succeed (see RefreshTokenStore#consume).
+        if (!refreshTokenStore.consume(parsed.userId(), parsed.tokenId())) {
+            throw new BadCredentialsException("This refresh token is no longer valid");
+        }
+
+        User user = userRepository.findById(parsed.userId())
+                .orElseThrow(() -> new BadCredentialsException("Invalid refresh token"));
+        if (!user.isEnabled()) {
+            refreshTokenStore.revokeAll(user.getId());
+            throw new BadCredentialsException("This account has been disabled");
+        }
+
+        return issueTokens(user);
+    }
+
+    public void logout(String refreshToken) {
+        try {
+            JwtService.ParsedToken parsed = jwtService.parseRefreshToken(refreshToken);
+            refreshTokenStore.revoke(parsed.userId(), parsed.tokenId());
+        } catch (JwtException | IllegalArgumentException ex) {
+            // Logging out with a token that is already invalid is a success from
+            // the caller's point of view; there is nothing left to revoke.
+            log.debug("Logout called with an unparseable refresh token: {}", ex.getMessage());
+        }
+    }
+
+    public long logoutEverywhere(UUID userId) {
+        return refreshTokenStore.revokeAll(userId);
+    }
+
+    @Transactional(readOnly = true)
+    public UserResponse currentUser(UUID userId) {
+        return userRepository.findById(userId)
+                .map(UserResponse::from)
+                // The token verified, so the user existed when it was issued.
+                // Reaching here means the account was deleted mid-session.
+                .orElseThrow(() -> new BadCredentialsException("This account no longer exists"));
+    }
+
+    private TokenResponse issueTokens(User user) {
+        UUID tokenId = UUID.randomUUID();
+        String accessToken = jwtService.issueAccessToken(user.getId(), user.getEmail(), user.getRole());
+        String refreshToken = jwtService.issueRefreshToken(user.getId(), tokenId);
+        refreshTokenStore.store(user.getId(), tokenId, jwtService.refreshTokenTtl());
+
+        return TokenResponse.of(accessToken, refreshToken, jwtService.accessTokenTtl().toSeconds(),
+                UserResponse.from(user));
+    }
+
+    /** Through the outbox, so other services learn of an account exactly when it commits. */
+    private void publish(User user, String type) {
+        outbox.record(Topics.USER, type, user.getId().toString(), user.getVersion(),
+                new UserChanged(user.getId(), user.getEmail(), user.getFullName(), user.getPhone(),
+                        user.isPhoneVerified(), user.getRole(), user.isEnabled()));
+    }
+
+    /** Self-registration cannot mint an ADMIN; anything unexpected becomes the least privileged role. */
+    private static Role selfAssignable(Role requested) {
+        return switch (requested == null ? Role.SEEKER : requested) {
+            case OWNER -> Role.OWNER;
+            case AGENT -> Role.AGENT;
+            default -> Role.SEEKER;
+        };
+    }
+
+    /**
+     * One spelling per number, so "98765 43210", "+919876543210" and
+     * "9876543210" are the same account. Ten digits are taken as Indian.
+     */
+    static String normalisePhone(String raw) {
+        String digits = raw.replaceAll("[^0-9]", "");
+        if (digits.length() == 10) {
+            digits = "91" + digits;
+        }
+        if (digits.length() < 11 || digits.length() > 15) {
+            throw new com.nivas.common.exception.BadRequestException("Enter a valid mobile number");
+        }
+        return "+" + digits;
+    }
+
+    static String mask(String phone) {
+        return phone.length() <= 4 ? phone : "*".repeat(phone.length() - 4) + phone.substring(phone.length() - 4);
+    }
+
+    /**
+     * A real BCrypt hash of a value nobody knows, used to keep the timing of a
+     * failed login roughly equal whether or not the account exists.
+     */
+    private static final String PLACEHOLDER_HASH =
+            "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
+}
