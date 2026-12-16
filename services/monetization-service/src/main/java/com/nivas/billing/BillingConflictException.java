@@ -14,6 +14,8 @@ public class BillingConflictException extends ApiException {
 
     public static final String PACKAGE_UNAVAILABLE = "package_unavailable";
     public static final String PAID_PLANS_DISABLED = "paid_plans_disabled";
+    /** Not enough free slots in the listing's scope for the package's dates (§3.14). */
+    public static final String SOLD_OUT = "sold_out";
 
     public BillingConflictException(String code, String message) {
         super(HttpStatus.CONFLICT, code, message);

@@ -226,15 +226,30 @@ public class PlacementService {
      */
     @Transactional(readOnly = true)
     public List<UUID> servableListingIds(Surface surface, String scope, LocalDate onDay) {
-        List<UUID> ids = livePropertyIds(surface, scope, onDay);
-        if (ids.isEmpty()) {
-            return ids;
+        return servable(surface, scope, onDay).stream()
+                .map(Placement::getPropertyId)
+                .distinct()
+                .toList();
+    }
+
+    /**
+     * The placements behind {@link #servableListingIds}, one per slot, in slot
+     * order: what search needs to sign a token per placement (BE2-14, §3.10).
+     * A listing holding several slots (an audience maximizer) appears once per
+     * slot.
+     */
+    @Transactional(readOnly = true)
+    public List<Placement> servable(Surface surface, String scope, LocalDate onDay) {
+        List<Placement> live = live(surface, scope, onDay);
+        if (live.isEmpty()) {
+            return live;
         }
+        List<UUID> ids = live.stream().map(Placement::getPropertyId).distinct().toList();
         Set<UUID> notLive = listings.findByIdIn(ids).stream()
                 .filter(ref -> !ref.isActive())
                 .map(ListingRef::getId)
                 .collect(Collectors.toSet());
-        return ids.stream().filter(id -> !notLive.contains(id)).toList();
+        return live.stream().filter(p -> !notLive.contains(p.getPropertyId())).toList();
     }
 
     /**
