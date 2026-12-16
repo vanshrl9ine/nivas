@@ -1,0 +1,10 @@
+A buyer viewed your number for {{params.listingTitle}}
+
+{{#params.leadName}}{{params.leadName}}{{/params.leadName}}{{^params.leadName}}A signed-in buyer{{/params.leadName}}, whose phone number is verified, viewed your number for "{{params.listingTitle}}"{{#params.city}} in {{params.city}}{{/params.city}}. Expect a call.
+{{#params.leadPhone}}
+Their phone: {{params.leadPhone}}
+{{/params.leadPhone}}
+The enquiry is saved in your leads, so you can follow up even if you miss the call.
+{{#cta}}
+
+{{label}}: {{url}}{{/cta}}

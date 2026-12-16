@@ -130,11 +130,33 @@ class EmailRendererTest {
         assertThat(email.text()).contains("Nivas").doesNotContain(" · ");
     }
 
+    @Test
+    void sellerLeadAlertsNameTheBuyerShowTheirPhoneAndOpenTheCrm() {
+        for (String id : List.of("lead.new", "lead.contact_revealed")) {
+            Map<String, String> params = new HashMap<>(Map.of("leadId", UUID.randomUUID().toString(),
+                    "listingTitle", "2 BHK in Baner", "city", "Pune", "url", "/dashboard/leads",
+                    "leadName", "Meera Iyer", "leadPhone", "+919812300001"));
+            EmailContent email = renderer.render(UUID.randomUUID(), id, UUID.randomUUID(), params);
+            String crm = SITE + "/dashboard/leads?utm_source=nivas&utm_medium=email&utm_campaign="
+                    + id.replace('.', '_');
+            for (String part : List.of(email.html(), email.text().replace("&", "&amp;"))) {
+                assertThat(part).as(id).contains("Meera Iyer", "+919812300001", "2 BHK in Baner", "Pune",
+                        crm.replace("&", "&amp;"), "Open your leads");
+            }
+            // Transactional: no unsubscribe header, nothing else to click but the site.
+            assertThat(email.headers()).as(id).doesNotContainKey("List-Unsubscribe");
+        }
+        Map<String, String> anonymous = new HashMap<>(Map.of("listingTitle", "2 BHK in Baner",
+                "url", "/dashboard/leads"));
+        assertThat(renderer.render(UUID.randomUUID(), "lead.contact_revealed", null, anonymous).text())
+                .contains("A signed-in buyer, whose phone number is verified").doesNotContain("Their phone");
+    }
+
     static Map<String, String> sample() {
         Map<String, String> params = new HashMap<>();
         for (String key : List.of("listingTitle", "city", "code", "expiresInMinutes", "matchCount", "savedSearchName",
                 "packageName", "currency", "amount", "orderId", "expiresOn", "reason", "outcome", "slaHours", "price",
-                "surface", "endsOn", "views", "leads", "field", "note")) {
+                "surface", "endsOn", "views", "leads", "field", "note", "leadName")) {
             params.put(key, "x");
         }
         params.put("listingTitle", "2 BHK in Baner");

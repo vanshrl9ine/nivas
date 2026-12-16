@@ -1,0 +1,5 @@
+<h1 style="margin:0 0 16px;font-size:20px;">A buyer viewed your number for {{params.listingTitle}}</h1>
+<p style="margin:0 0 16px;">{{#params.leadName}}{{params.leadName}}{{/params.leadName}}{{^params.leadName}}A signed-in buyer{{/params.leadName}}, whose phone number is verified, viewed your number for "{{params.listingTitle}}"{{#params.city}} in {{params.city}}{{/params.city}}. Expect a call.</p>
+{{#params.leadPhone}}<p style="margin:0 0 16px;">Their phone: {{params.leadPhone}}</p>{{/params.leadPhone}}
+<p style="margin:0 0 16px;">The enquiry is saved in your leads, so you can follow up even if you miss the call.</p>
+{{#cta}}<p style="margin:24px 0 0;"><a href="{{url}}" style="display:inline-block;padding:10px 18px;background:#b45309;color:#ffffff;text-decoration:none;border-radius:6px;">{{label}}</a></p>{{/cta}}

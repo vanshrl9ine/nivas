@@ -117,7 +117,7 @@ class LeadFlowIT {
                 WHERE payload -> 'payload' ->> 'leadId' = ?
                    OR payload -> 'payload' -> 'params' ->> 'leadId' = ?
                 ORDER BY id""", leadId, leadId);
-        assertThat(outbox).hasSize(2);
+        assertThat(outbox).hasSize(4);
         assertThat(outbox.get(0))
                 .containsEntry("topic", Topics.LEAD)
                 .containsEntry("event_type", EventTypes.LEAD_CREATED)
@@ -126,10 +126,13 @@ class LeadFlowIT {
                 .contains(ownerId.toString(), seekerId.toString(), "2BHK in Indiranagar")
                 // Contact details stay in lead-service.
                 .doesNotContain("asha@example.test", "9876543210");
-        assertThat(outbox.get(1))
-                .containsEntry("topic", Topics.NOTIFICATION)
-                .containsEntry("event_type", EventTypes.NOTIFICATION_REQUESTED);
-        assertThat((String) outbox.get(1).get("payload")).contains("lead.new", ownerId.toString(), "IN_APP");
+        // The seller's alert on each channel, with who asked and how to call back
+        // (theirs alone to see), but never the buyer's email.
+        assertSellerAlerts(outbox.subList(1, 4), "lead.new", ownerId, "lead:" + leadId + ":owner");
+        assertThat(outbox.subList(1, 4)).allSatisfy(row -> assertThat((String) row.get("payload"))
+                .contains("\"leadName\": \"Asha\"", "\"leadPhone\": \"+919876543210\"",
+                        "\"message\": \"Still available?\"", "\"url\": \"/dashboard/leads\"")
+                .doesNotContain("asha@example.test"));
 
         // The owner sees it in their stats; JPQL projection is exercised for real.
         mvc.perform(get("/api/v1/leads/stats")
@@ -246,7 +249,7 @@ class LeadFlowIT {
                 WHERE payload -> 'payload' ->> 'leadId' = ?
                    OR payload -> 'payload' -> 'params' ->> 'leadId' = ?
                 ORDER BY id""", leadId, leadId);
-        assertThat(outbox).hasSize(2);
+        assertThat(outbox).hasSize(4);
         assertThat(outbox.get(0)).containsEntry("topic", Topics.LEAD)
                 .containsEntry("event_type", EventTypes.LEAD_CREATED);
         assertThat((String) outbox.get(0).get("payload"))
@@ -254,10 +257,12 @@ class LeadFlowIT {
                 .contains("\"source\": \"CONTACT_REVEAL\"", "\"phoneVerified\": true",
                         "\"promotionToken\": \"v1.promo-token-from-a-sponsored-card\"")
                 .doesNotContain("9876543210", "9812300001");
-        assertThat(outbox.get(1)).containsEntry("topic", Topics.NOTIFICATION);
-        assertThat((String) outbox.get(1).get("payload"))
-                .contains("lead.contact_revealed", sellerId.toString(), "lead:" + leadId + ":revealed")
-                .doesNotContain("9876543210", "9812300001");
+        // The buyer's verified number is in the seller's alert (the seller is
+        // told to expect a call), the seller's own number is not.
+        assertSellerAlerts(outbox.subList(1, 4), "lead.contact_revealed", sellerId, "lead:" + leadId + ":revealed");
+        assertThat(outbox.subList(1, 4)).allSatisfy(row -> assertThat((String) row.get("payload"))
+                .contains("\"leadPhone\": \"+919812300001\"", "\"url\": \"/dashboard/leads\"")
+                .doesNotContain("9876543210"));
 
         // The seller's CRM shows where the lead came from.
         mvc.perform(get("/api/v1/leads")
@@ -438,4 +443,21 @@ class LeadFlowIT {
                 null, null, false, null, null, null, "Bengaluru", "Karnataka", null, null, null, null, null, false,
                 0, 0, null, 0, null, now, null, now, now);
     }
+
+    /** One {@code notification.requested} per seller channel, each with its own dedupe key. */
+    private static void assertSellerAlerts(List<Map<String, Object>> rows, String template, UUID sellerId,
+            String key) {
+        assertThat(rows).hasSize(3).allSatisfy(row -> {
+            assertThat(row).containsEntry("topic", Topics.NOTIFICATION)
+                    .containsEntry("event_type", EventTypes.NOTIFICATION_REQUESTED);
+            assertThat((String) row.get("payload")).contains("\"template\": \"" + template + "\"",
+                    "\"recipientId\": \"" + sellerId + "\"");
+        });
+        assertThat(rows).extracting(row -> (String) row.get("payload")).satisfiesExactly(
+                inApp -> assertThat(inApp).contains("\"channel\": \"IN_APP\"", "\"dedupeKey\": \"" + key + "\""),
+                email -> assertThat(email).contains("\"channel\": \"EMAIL\"",
+                        "\"dedupeKey\": \"" + key + ":email\""),
+                sms -> assertThat(sms).contains("\"channel\": \"SMS\"", "\"dedupeKey\": \"" + key + ":sms\""));
+    }
+
 }

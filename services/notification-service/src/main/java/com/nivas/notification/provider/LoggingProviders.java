@@ -17,7 +17,7 @@ import com.nivas.notification.template.OtpMasking;
  *
  * <p>OTP codes are masked unless {@code nivas.notification.log-otp-codes} is
  * set, which only local development should do: there the log is the only way
- * to read a code.
+ * to read a code. A lead alert's buyer name, phone and message are always masked.
  */
 @Configuration(proxyBeanMethods = false)
 public class LoggingProviders {
@@ -53,9 +53,10 @@ public class LoggingProviders {
                     printable(out.message().body(), out));
         }
 
-        /** What may be written to the log for this text. */
+        /** What may be written to the log for this text: never a buyer's details, codes only if asked. */
         String printable(String text, OutgoingMessage out) {
-            return logOtpCodes ? text : OtpMasking.mask(text, out.params());
+            String withoutPeople = OtpMasking.maskPersonal(text, out.params());
+            return logOtpCodes ? withoutPeople : OtpMasking.mask(withoutPeople, out.params());
         }
     }
 }

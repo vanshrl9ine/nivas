@@ -32,6 +32,28 @@ public final class OtpMasking {
         return masked;
     }
 
+    /**
+     * {@code text} with the buyer details a seller's lead alert carries
+     * ({@link #PERSONAL_PARAMS}) masked. Always applied to logged text, whatever
+     * {@code log-otp-codes} says: unlike a code, nobody needs them in a log.
+     */
+    public static String maskPersonal(String text, Map<String, String> params) {
+        if (text == null || params == null) {
+            return text;
+        }
+        String masked = text;
+        for (String personal : PERSONAL_PARAMS) {
+            String value = params.get(personal);
+            if (value != null && !value.isBlank()) {
+                masked = masked.replace(value.strip(), MASK);
+            }
+        }
+        return masked;
+    }
+
+    /** Parameters that identify a person: the buyer's name, phone and message in a lead alert. */
+    static final java.util.List<String> PERSONAL_PARAMS = java.util.List.of("leadName", "leadPhone", "message");
+
     /** Parameters whose values are secrets: one-time codes and password-reset link tokens. */
     static final java.util.List<String> SECRET_PARAMS = java.util.List.of("code", "token");
 
