@@ -38,11 +38,22 @@ public final class ListingSlugs {
      * used only when it belongs to that city.
      */
     public static Place placeOf(Property property, PlaceDirectory places) {
-        String citySlug = places.findActiveCity(property.getCity())
+        return placeOf(property.getCity(), property.getLocality() != null,
+                property.getLocality() == null ? null : property.getLocality().getId(), places);
+    }
+
+    /** {@link #placeOf(Property, PlaceDirectory)} from the raw columns, for bulk reads. */
+    public static Place placeOf(String city, java.util.UUID localityId, PlaceDirectory places) {
+        return placeOf(city, localityId != null, localityId, places);
+    }
+
+    private static Place placeOf(String city, boolean hasLocality, java.util.UUID localityId,
+            PlaceDirectory places) {
+        String citySlug = places.findActiveCity(city)
                 .map(PlaceDirectory.City::slug)
-                .orElseGet(() -> emptyToNull(Slugs.slugify(property.getCity())));
-        String localityUrlSlug = property.getLocality() == null ? null
-                : places.locality(property.getLocality().getId())
+                .orElseGet(() -> emptyToNull(Slugs.slugify(city)));
+        String localityUrlSlug = !hasLocality ? null
+                : places.locality(localityId)
                         .filter(locality -> locality.citySlug().equals(citySlug))
                         .map(PlaceDirectory.Locality::urlSlug)
                         .orElse(null);
