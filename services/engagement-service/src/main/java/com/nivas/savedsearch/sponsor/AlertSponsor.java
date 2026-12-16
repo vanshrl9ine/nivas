@@ -16,6 +16,7 @@ import org.springframework.stereotype.Component;
 
 import com.nivas.listingref.ListingRef;
 import com.nivas.listingref.ListingRefRepository;
+import com.nivas.savedsearch.ListingHeadline;
 import com.nivas.savedsearch.domain.SavedSearch;
 import com.nivas.searchclient.PromotedDtos.PromotedItem;
 import com.nivas.searchclient.PromotedDtos.PromotedListing;
@@ -41,6 +42,7 @@ public class AlertSponsor {
     static final Duration KEEP = Duration.ofHours(48);
 
     /** What the alert shows and tracks for the sponsored home. */
+    /** {@code title} is the generated {@link ListingHeadline}, never the seller's title (review B3-W2-2). */
     public record Sponsor(UUID placementId, UUID listingId, String ref, String slug, String title,
             String listingType, BigDecimal price, Short bedrooms, String localityName, String city,
             String coverImageUrl, String creativeSlot, String emailToken, String inAppToken) {
@@ -130,7 +132,9 @@ public class AlertSponsor {
         }
         try {
             return Optional.of(new Sponsor(UUID.fromString(item.placementId()), UUID.fromString(l.id()), l.ref(),
-                    l.slug(), l.title(), l.listingType(), l.price(), l.bedrooms(), l.localityName(), l.city(),
+                    l.slug(), ListingHeadline.of(l.propertyType(), l.bedrooms(), l.listingType(), l.localityName(),
+                            l.city()),
+                    l.listingType(), l.price(), l.bedrooms(), l.localityName(), l.city(),
                     l.coverImageUrl(), item.creativeSlot(), item.emailToken(), item.inAppToken()));
         } catch (IllegalArgumentException ex) {
             return Optional.empty();

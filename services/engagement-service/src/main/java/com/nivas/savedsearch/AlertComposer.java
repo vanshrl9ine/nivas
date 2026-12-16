@@ -72,7 +72,7 @@ public class AlertComposer {
             params.put("searchUrl", searchPath(criteria));
         }
         params.put("listingIds", matches.stream().map(m -> m.listingId().toString()).collect(Collectors.joining(",")));
-        params.put("headline", Objects.toString(matches.getFirst().title(), ""));
+        params.put("headline", cards.getFirst().headline());
         params.put("listings", cards.stream().limit(MAX_HOMES).map(AlertComposer::describe)
                 .collect(Collectors.joining("\n")));
         for (int i = 0; i < Math.min(MAX_HOMES, cards.size()); i++) {
@@ -80,7 +80,7 @@ public class AlertComposer {
             String prefix = "homes." + i + ".";
             put(params, prefix + "id", home.listingId().toString());
             put(params, prefix + "ref", home.ref());
-            put(params, prefix + "title", home.title());
+            put(params, prefix + "title", home.headline());
             put(params, prefix + "price", price(home.price(), home.listingType()));
             put(params, prefix + "bedrooms", home.bedrooms() == null ? null : home.bedrooms() + " BHK");
             put(params, prefix + "locality", place(home));
@@ -111,8 +111,8 @@ public class AlertComposer {
         put(params, "promotion.price", s.price() == null ? null : s.price().toPlainString());
         put(params, "promotion.priceText", price(s.price(), s.listingType()));
         put(params, "promotion.bedrooms", s.bedrooms() == null ? null : s.bedrooms().toString());
-        put(params, "promotion.localityName", s.localityName());
-        put(params, "promotion.city", s.city());
+        put(params, "promotion.localityName", ContactRedaction.redact(s.localityName()));
+        put(params, "promotion.city", ContactRedaction.redact(s.city()));
         put(params, "promotion.coverImageUrl", image(s.coverImageUrl()));
         return params;
     }
@@ -150,7 +150,7 @@ public class AlertComposer {
                 first(ref.getCoverImageUrl(), fallback == null ? null : fallback.coverImageUrl()),
                 ref.getPriceDropPercent() != null ? ref.getPriceDropPercent()
                         : fallback == null ? null : fallback.priceDropPercent(),
-                ref.getRef());
+                ref.getRef(), first(ref.getPropertyType(), fallback == null ? null : fallback.propertyType()));
     }
 
     /**
@@ -214,18 +214,16 @@ public class AlertComposer {
     }
 
     private static String place(AlertMatch m) {
-        if (m.localityName() != null && m.city() != null) {
-            return m.localityName() + ", " + m.city();
+        String locality = ContactRedaction.redact(m.localityName());
+        String city = ContactRedaction.redact(m.city());
+        if (locality != null && city != null) {
+            return locality + ", " + city;
         }
-        return m.localityName() != null ? m.localityName() : m.city();
+        return locality != null ? locality : city;
     }
 
     private static String describe(AlertMatch match) {
-        StringBuilder line = new StringBuilder(Objects.toString(match.title(), "A new listing"));
-        String place = match.localityName() != null ? match.localityName() : match.city();
-        if (place != null) {
-            line.append(" — ").append(place);
-        }
+        StringBuilder line = new StringBuilder(match.headline());
         String price = price(match.price(), match.listingType());
         if (price != null) {
             line.append(" — ").append(price);

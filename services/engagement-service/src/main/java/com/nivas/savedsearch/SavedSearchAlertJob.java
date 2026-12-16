@@ -254,7 +254,7 @@ public class SavedSearchAlertJob {
     private static AlertMatch toMatch(PropertySummary summary) {
         return new AlertMatch(UUID.fromString(summary.id()), summary.title(), summary.price(),
                 summary.localityName(), summary.city(), summary.bedrooms(), summary.listingType(),
-                summary.coverImageUrl(), summary.priceDropPercent(), null);
+                summary.coverImageUrl(), summary.priceDropPercent(), null, summary.propertyType());
     }
 
     private static SearchRequest withWindow(SearchRequest criteria, Instant since) {

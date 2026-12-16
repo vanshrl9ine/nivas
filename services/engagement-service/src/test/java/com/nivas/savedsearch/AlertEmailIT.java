@@ -400,13 +400,53 @@ class AlertEmailIT {
         assertThat(PROMOTED_REQUESTS.get(city.toLowerCase(Locale.ROOT))).as("search was asked").isNotEmpty();
     }
 
+    /**
+     * Review B3-W2-2: a seller who types a phone and an email into the title does not reach subscribers. Every home,
+     * the sponsored one included, is named by the generated headline, in the email and the in-app alert.
+     */
+    @Test
+    void aSellersTitleWithContactDetailsNeverReachesTheAlert() throws Exception {
+        UUID user = UUID.randomUUID();
+        String city = city();
+        save(user, "Homes in " + city, "DAILY", null, "{\"city\":\"%s\"}".formatted(city));
+        String title = "2BHK call 98765 43210 or ravi (at) mail (dot) com";
+        UUID match = UUID.randomUUID();
+        UUID sponsored = UUID.randomUUID();
+        golive(match, city, "NVTTL001", 30000, title);
+        golive(sponsored, city, "NVTTL002", 44000, title);
+        SEARCH_RESULTS.put(city.toLowerCase(Locale.ROOT), List.of(Map.of("id", match.toString(), "title", title,
+                "listingType", "RENT", "propertyType", "APARTMENT", "price", 30000, "bedrooms", 2,
+                "localityName", "Koramangala", "city", city, "publishedAt", Instant.now().toString(),
+                "priceDropPercent", 0)));
+        promote(city, sponsored, title);
+
+        runAlerts("DAILY");
+        List<JsonNode> alerts = awaitAlerts(user, 2);
+        assertThat(alerts).extracting(a -> a.get("channel").asString()).containsExactlyInAnyOrder("IN_APP", "EMAIL");
+        String headline = "2 BHK Apartment for rent in Koramangala, " + city;
+        for (JsonNode alert : alerts) {
+            JsonNode params = alert.get("params");
+            assertThat(params.get("headline").asString()).isEqualTo(headline);
+            assertThat(params.get("homes.0.title").asString()).isEqualTo(headline);
+            assertThat(params.get("promotion.title").asString()).isEqualTo(headline);
+            assertThat(params.toString()).doesNotContain("98765").doesNotContain("43210").doesNotContain("ravi")
+                    .doesNotContain("(at)");
+            assertNothingPersonal(params, user);
+        }
+    }
+
     // ---- helpers -----------------------------------------------------------------------------
 
     /** Makes the promoted stub offer {@code listing} for {@code city}; returns its placement id. */
     private static UUID promote(String city, UUID listing) {
+        return promote(city, listing, "Sponsored 2 BHK in " + city);
+    }
+
+    private static UUID promote(String city, UUID listing, String title) {
         UUID placement = UUID.randomUUID();
-        Map<String, Object> summary = Map.of("id", listing.toString(), "title", "Sponsored 2 BHK in " + city,
-                "listingType", "RENT", "price", 44000, "bedrooms", 2, "localityName", "Koramangala", "city", city,
+        Map<String, Object> summary = Map.of("id", listing.toString(), "title", title,
+                "listingType", "RENT", "propertyType", "APARTMENT", "price", 44000, "bedrooms", 2,
+                "localityName", "Koramangala", "city", city,
                 "coverImageUrl", "https://media.nivas.test/l/" + listing + "/cover.jpg");
         PROMOTED.put(city.toLowerCase(Locale.ROOT), Map.of("surface", "ALERT_EMAIL", "position", 1,
                 "creativeSlot", "alert_email_1", "placementId", placement.toString(),
@@ -432,8 +472,12 @@ class AlertEmailIT {
     }
 
     private void golive(UUID id, String city, String ref, int price) {
+        golive(id, city, ref, price, "2 BHK in " + city);
+    }
+
+    private void golive(UUID id, String city, String ref, int price, String title) {
         Map<String, Object> fields = TestListings.with(TestListings.listing(id), "city", city, "ref", ref,
-                "price", price, "title", "2 BHK in " + city, "coverImageUrl",
+                "price", price, "title", title, "coverImageUrl",
                 "https://media.nivas.test/l/" + id + "/cover.jpg", "localitySlug", city.toLowerCase(Locale.ROOT));
         var snapshot = TestListings.snapshot(fields);
         kafka.send(Topics.LISTING, id.toString(), codec.write(
