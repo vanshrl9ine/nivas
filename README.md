@@ -325,7 +325,7 @@ system working, so those are excluded from the failure rate.
 | `GET` | `/api/v1/search` | Filters, facets, geo, sorting |
 | `GET` | `/api/v1/properties/{id}` | Cached; records a de-duplicated view |
 | `POST` | `/api/v1/properties` | Creates a draft |
-| `PATCH` | `/api/v1/properties/{id}/status` | Publish / sold / rented |
+| `PATCH` | `/api/v1/properties/{id}/status` | Submit / publish / sold / rented. Submitting or publishing an incomplete listing is a 400 `validation_failed` listing every missing field |
 | `POST` | `/api/v1/properties/{id}/leads` | Anonymous, rate limited, idempotent |
 | `GET` | `/api/v1/leads` | The owner's enquiry inbox |
 | `GET` | `/api/v1/saved-searches` | Stored filters, each with a new-match count |

@@ -51,6 +51,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ProblemDetail> handleApiException(ApiException ex) {
         ProblemDetail problem = problem(ex.getStatus(), ex.getMessage(), ex.getCode());
+        if (!ex.getErrors().isEmpty()) {
+            problem.setProperty("errors", ex.getErrors().stream()
+                    .map(error -> Map.of("field", error.field(), "message", error.message()))
+                    .toList());
+        }
 
         HttpHeaders headers = new HttpHeaders();
         if (ex instanceof RateLimitExceededException rateLimited) {

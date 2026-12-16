@@ -71,6 +71,13 @@ class GlobalExceptionHandlerTest {
                     new UnknownPathException("Could not resolve attribute 'bogus' of 'Lead'"));
         }
 
+        @GetMapping("/incomplete")
+        String incomplete() {
+            throw new com.nivas.common.exception.ValidationException("Needs a photo and a price", List.of(
+                    new com.nivas.common.exception.ApiException.FieldError("images", "needs at least one photo"),
+                    new com.nivas.common.exception.ApiException.FieldError("price", "must be above zero")));
+        }
+
         @GetMapping("/misuse")
         String misuse() {
             throw new InvalidDataAccessApiUsageException("a programming error, not the caller's");
@@ -121,6 +128,16 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.detail").value("Cannot sort by 'bogus'"));
         mvc.perform(get("/sorted-jpql").accept(MediaType.APPLICATION_JSON)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("invalid_sort"));
+    }
+
+    @Test
+    @DisplayName("a validation exception carries every field problem, in the body-validation shape")
+    void validationExceptionListsFields() throws Exception {
+        mvc.perform(get("/incomplete")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("validation_failed"))
+                .andExpect(jsonPath("$.detail").value("Needs a photo and a price"))
+                .andExpect(jsonPath("$.errors[0].field").value("images"))
+                .andExpect(jsonPath("$.errors[1].message").value("must be above zero"));
     }
 
     @Test

@@ -171,6 +171,46 @@ class ListingFlowIT {
                 .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
+    /** PM-7: an incomplete draft cannot be submitted for review, and one answer lists everything missing. */
+    @Test
+    void submittingAnIncompleteDraftListsEverythingMissing() {
+        Map<String, Object> body = listingBody(List.of());
+        body.remove("latitude");
+        body.remove("longitude");
+        body.remove("bedrooms");
+        JsonNode created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken).body(body)
+                .retrieve().body(JsonNode.class);
+        UUID id = UUID.fromString(created.get("id").asString());
+
+        var refused = http.patch().uri("/api/v1/properties/{id}/status", id).header("Authorization", ownerToken)
+                .body(Map.of("status", "PENDING_REVIEW")).retrieve().toEntity(JsonNode.class);
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(refused.getBody().get("code").asString()).isEqualTo("validation_failed");
+        assertThat(refused.getBody().get("errors").valueStream().map(e -> e.get("field").asString()))
+                .containsExactlyInAnyOrder("latitude", "longitude", "images", "bedrooms");
+        assertThat(refused.getBody().get("detail").asString())
+                .contains("coordinates").contains("photo").contains("bedroom");
+        assertThat(jdbc.queryForObject("SELECT status FROM properties WHERE id = ?", String.class, id))
+                .isEqualTo("DRAFT");
+    }
+
+    /** PM-21: coordinates must be in the listing's city when the city's localities are known. */
+    @Test
+    void coordinatesFarFromTheCityAreRefused() {
+        JsonNode created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), Map.of("city", "Mumbai", "state", "Maharashtra")))
+                .retrieve().body(JsonNode.class);
+        UUID id = UUID.fromString(created.get("id").asString());
+
+        var refused = http.patch().uri("/api/v1/properties/{id}/status", id).header("Authorization", ownerToken)
+                .body(Map.of("status", "PENDING_REVIEW")).retrieve().toEntity(JsonNode.class);
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(refused.getBody().get("detail").asString()).contains("Mumbai");
+
+        // Bengaluru coordinates in Bengaluru, as everywhere else in this test, are fine.
+        assertThat(goLive(create()).getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
     /** API-2: concurrent publishes must not take a seller past their plan's limit. */
     @Test
     void concurrentPublishesRespectTheQuota() throws Exception {

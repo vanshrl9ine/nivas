@@ -142,6 +142,18 @@ def register_fresh_seller(api: Api) -> dict:
     return body["user"]
 
 
+# One seeded locality per city the demo lists in.
+CITY_CENTRES = {
+    "Bengaluru": (12.9352, 77.6245), "Mumbai": (19.1364, 72.8296), "Pune": (18.5912, 73.7389),
+    "Hyderabad": (17.4401, 78.3489), "Chennai": (12.9010, 80.2279), "Gurugram": (28.4930, 77.0920),
+    "Noida": (28.6270, 77.3720), "Delhi": (28.5245, 77.2066),
+}
+CITY_STATES = {
+    "Bengaluru": "Karnataka", "Mumbai": "Maharashtra", "Pune": "Maharashtra", "Hyderabad": "Telangana",
+    "Chennai": "Tamil Nadu", "Gurugram": "Haryana", "Noida": "Uttar Pradesh", "Delhi": "Delhi",
+}
+
+
 def create_listing(api: Api, title: str, city: str = "Bengaluru",
                    price: int | None = None) -> str:
     """
@@ -161,8 +173,10 @@ def create_listing(api: Api, title: str, city: str = "Bengaluru",
         "bedrooms": 2, "bathrooms": 2, "balconies": 1,
         "furnishing": "SEMI_FURNISHED",
         "carpetAreaSqft": 1100, "builtUpAreaSqft": 1350,
-        "city": city, "state": "Karnataka", "pincode": "560095",
-        "latitude": 12.9352, "longitude": 77.6245,
+        "city": city, "state": CITY_STATES.get(city, "Karnataka"), "pincode": "560095",
+        # Coordinates must be in the listing's city, or publishing is refused.
+        "latitude": CITY_CENTRES.get(city, CITY_CENTRES["Bengaluru"])[0],
+        "longitude": CITY_CENTRES.get(city, CITY_CENTRES["Bengaluru"])[1],
         "amenities": ["PARKING", "LIFT"],
         "images": [{"url": f"https://cdn.nivas.test/{i}.jpg"} for i in range(1, 4)],
     })

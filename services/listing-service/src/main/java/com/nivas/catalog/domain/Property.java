@@ -16,7 +16,9 @@ import java.util.UUID;
 import org.hibernate.annotations.BatchSize;
 
 import com.nivas.common.AuditableEntity;
+import com.nivas.common.exception.ApiException;
 import com.nivas.common.exception.BadRequestException;
+import com.nivas.common.exception.ValidationException;
 
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.CollectionTable;
@@ -324,22 +326,73 @@ public class Property extends AuditableEntity {
     }
 
     /**
+     * Submits a draft for review. The listing must already be complete: a
+     * draft that cannot be published has nothing to review, and finding out
+     * only at the last step left sellers with listings stuck "in review" (PM-7).
+     */
+    public void submitForReview() {
+        if (status != PropertyStatus.PENDING_REVIEW) {
+            requireComplete(List.of());
+        }
+        transitionTo(PropertyStatus.PENDING_REVIEW);
+    }
+
+    /**
      * A listing must be good enough to show a stranger before it can go live.
-     * Enforced on publish rather than on save so drafts can be saved half-finished.
+     * Enforced on submission and publish rather than on save, so drafts can be
+     * saved half-finished.
      */
     private void requireComplete() {
-        if (price == null || price.signum() <= 0) {
-            throw new BadRequestException("A listing needs a price above zero before it can be published");
+        requireComplete(List.of());
+    }
+
+    /**
+     * @param more problems the caller found that the aggregate cannot see on
+     *             its own (coordinates outside the city, say), reported in the
+     *             same answer
+     * @throws ValidationException listing every problem, not just the first
+     */
+    public void requireComplete(List<Completeness> more) {
+        List<Completeness> problems = new ArrayList<>(completenessProblems());
+        problems.addAll(more);
+        if (problems.isEmpty()) {
+            return;
         }
-        if (latitude == null || longitude == null) {
-            throw new BadRequestException("A listing needs coordinates before it can be published");
+        String needs = problems.stream().map(Completeness::need).distinct()
+                .collect(java.util.stream.Collectors.joining(", "));
+        throw new ValidationException("This listing is not ready to publish yet. It needs " + needs + ".",
+                problems.stream().map(p -> new ApiException.FieldError(p.field(), p.message())).toList());
+    }
+
+    /** Everything missing before this listing could be published, in form order. */
+    public List<Completeness> completenessProblems() {
+        List<Completeness> problems = new ArrayList<>();
+        if (price == null || price.signum() <= 0) {
+            problems.add(new Completeness("price", "must be above zero", "a price above zero"));
+        }
+        if (latitude == null) {
+            problems.add(new Completeness("latitude", "is required to publish", "coordinates"));
+        }
+        if (longitude == null) {
+            problems.add(new Completeness("longitude", "is required to publish", "coordinates"));
         }
         if (images.isEmpty()) {
-            throw new BadRequestException("A listing needs at least one photo before it can be published");
+            problems.add(new Completeness("images", "needs at least one photo", "at least one photo"));
         }
         if (!propertyType.isLand() && !propertyType.isCommercial() && bedrooms == null) {
-            throw new BadRequestException("A residential listing needs a bedroom count before it can be published");
+            problems.add(new Completeness("bedrooms", "is required for a residential listing", "a bedroom count"));
         }
+        return problems;
+    }
+
+    /**
+     * One reason a listing cannot be published.
+     *
+     * @param field   the request field to fix
+     * @param message what is wrong with it, for that field
+     * @param need    the same, as a phrase in the combined sentence
+     */
+    public record Completeness(String field, String message, String need) {
     }
 
     public void verify() {
