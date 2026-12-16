@@ -978,8 +978,123 @@
       },
       "notes": "send rawBody byte for byte; the response body is not specified"
     },
+    "payments.webhook.invalid_signature": {
+      "shape": "problem:invalid_signature:401",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/payments/webhook",
+        "body": {
+          "entity": "event",
+          "account_id": "acc_QA1BadSignature",
+          "event": "payment.captured",
+          "contains": [
+            "payment"
+          ],
+          "payload": {
+            "payment": {
+              "entity": {
+                "id": "pay_QA1BadSignature",
+                "entity": "payment",
+                "amount": 49900,
+                "currency": "INR",
+                "status": "captured",
+                "order_id": "order_QA1BadSignature",
+                "method": "upi"
+              }
+            }
+          },
+          "created_at": 1797433261
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Unauthorized",
+          "status": 401,
+          "detail": "The webhook signature is not valid",
+          "code": "invalid_signature",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "notes": "stored as {bodySha256, bodyBytes, signatureSha256} only; nothing paid"
+    },
+    "payments.webhook.payload_too_large": {
+      "shape": "problem:payload_too_large:413",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/payments/webhook"
+      },
+      "response": {
+        "status": 413,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Content Too Large",
+          "status": 413,
+          "detail": "The webhook body is larger than 64 KiB",
+          "code": "payload_too_large",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "webhook-too-large",
+      "notes": "also for a chunked body"
+    },
+    "payments.webhook.rate_limited": {
+      "shape": "problem:rate_limited:429",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/payments/webhook"
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "Content-Type": "application/problem+json",
+          "Retry-After": "60"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Too Many Requests",
+          "status": 429,
+          "detail": "Too many requests",
+          "code": "rate_limited",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "webhook-bad-signature-flood",
+      "notes": "more than 30 bad signatures a minute from one address"
+    },
+    "checkout.idempotency_key_reused": {
+      "shape": "problem:idempotency_key_reused:409",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/checkout",
+        "auth": "S"
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Conflict",
+          "status": 409,
+          "detail": "This Idempotency-Key was already used for a different checkout",
+          "code": "idempotency_key_reused",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "idempotency-key-reused",
+      "notes": "the same key with the same purchase answers the first order again; a malformed key is 400"
+    },
     "admin.billing.job": {
-      "shape": "NoBody",
+      "shape": "BillingJob",
       "request": {
         "method": "POST",
         "path": "/api/v1/admin/billing/jobs/order-expiry/run",
@@ -987,10 +1102,15 @@
       },
       "response": {
         "status": 202,
-        "headers": {},
-        "body": null
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "job": "order-expiry",
+          "expired": 0
+        }
       },
-      "notes": "404 when NIVAS_ENV=production"
+      "notes": "404 when NIVAS_ENV=production; plan-expiry is 404 until BE2-22"
     },
     "placements.mine": {
       "shape": "MyPlacements",
