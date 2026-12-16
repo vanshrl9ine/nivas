@@ -1,0 +1,58 @@
+package com.nivas.gateway;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.StringRedisTemplate;
+
+/** The edge decisions that need no server: trusted-key matching and the blocked paths. */
+class EdgeFilterTest {
+
+    private static EdgeFilter filter(String trustedKey) {
+        return new EdgeFilter(new EdgeProperties(null, null, null, null, trustedKey, null),
+                mock(StringRedisTemplate.class));
+    }
+
+    @Test
+    void unsetKeyTurnsTheTrustedLaneOff() {
+        for (String unset : new String[] { null, "", "   " }) {
+            EdgeFilter filter = filter(unset);
+            assertThat(filter.isTrusted("")).isFalse();
+            assertThat(filter.isTrusted("anything")).isFalse();
+            assertThat(filter.isTrusted(null)).isFalse();
+        }
+    }
+
+    @Test
+    void onlyTheExactKeyIsTrusted() {
+        EdgeFilter filter = filter("s3cret-edge-key-0123456789");
+        assertThat(filter.isTrusted("s3cret-edge-key-0123456789")).isTrue();
+        assertThat(filter.isTrusted("s3cret-edge-key-012345678")).isFalse();
+        assertThat(filter.isTrusted("s3cret-edge-key-01234567890")).isFalse();
+        assertThat(filter.isTrusted("S3CRET-EDGE-KEY-0123456789")).isFalse();
+        assertThat(filter.isTrusted(null)).isFalse();
+        assertThat(filter.isTrusted("")).isFalse();
+    }
+
+    @Test
+    void propertiesNeverPrintTheKey() {
+        EdgeProperties properties = new EdgeProperties(null, null, null, List.of(), "s3cret-edge-key", null);
+        assertThat(properties.toString()).doesNotContain("s3cret").contains("trustedKey=set");
+        assertThat(properties.trustedPermitsPerWindow()).isEqualTo(30_000);
+    }
+
+    @Test
+    void managementPathsAreBlockedExceptTheBareHealthStatus() {
+        EdgeFilter filter = filter(null);
+        assertThat(filter.isBlocked("/actuator/health")).isFalse();
+        assertThat(filter.isBlocked("/actuator/prometheus")).isTrue();
+        assertThat(filter.isBlocked("/actuator/health/liveness")).isTrue();
+        assertThat(filter.isBlocked("/actuator")).isTrue();
+        assertThat(filter.isBlocked("/internal/places")).isTrue();
+        assertThat(filter.isBlocked("/api/v1/search")).isFalse();
+        assertThat(filter.isBlocked("/internalish")).isFalse();
+    }
+}

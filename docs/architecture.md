@@ -58,6 +58,23 @@ fallback. The index is still derived: `POST /api/v1/admin/index/rebuild` on
 search pages every listing out of `listing-service` into a fresh index and swaps
 an alias, so it can be thrown away and rebuilt at any time.
 
+## The edge
+
+The gateway is the only public entry point. **Deploy the services so that they
+are reachable only through it** (private network or security group): several
+controls rely on headers that only the gateway may set, and the gateway
+removes any client-sent copy before routing.
+
+| Concern | Rule |
+| --- | --- |
+| Routing | `services/gateway/src/main/resources/application.yml`, one route per service. Paths that live inside another service's tree (`/properties/*/leads`, `/properties/*/contact-reveal`, `/properties/*/similar`, `/seo/sitemap/buckets`, `/localities/*/reviews`) are ordered before that tree's catch-all. No route → 404 `not_found`. `/internal/**`, `/oauth2/**` and `/actuator/**` → 404 at the edge. `GatewayRoutingTest` pins every row. |
+| Errors made by the gateway | `application/problem+json` with `type, title, status, detail, code, timestamp`: 404 `not_found`, 429 `rate_limited`, 502 `upstream_unavailable`. |
+| `X-Robots-Tag: noindex` | On every response, errors and preflights included. API URLs are never search results. |
+| Client address | Any client `X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `X-Forwarded-Host/Proto/Port` is replaced with the address the gateway saw. With `NIVAS_ENV=production` the `production` profile sets `server.forward-headers-strategy=native` and trusts `X-Forwarded-For` only from `NIVAS_LB_CIDR_REGEX` (required there), so users behind the load balancer do not share one bucket. |
+| Edge rate limit | 600 requests per minute per client IP (`NIVAS_EDGE_PERMITS`), fixed window in Redis, fails open. |
+| Trusted server-side rendering | The website's server sends `X-Nivas-Edge-Key: $NIVAS_INTERNAL_API_KEY`. When it equals the gateway's `NIVAS_EDGE_TRUSTED_KEY` (constant-time compare of SHA-256 digests), the request uses one shared bucket of `NIVAS_EDGE_TRUSTED_PERMITS` (30,000 per minute) and the service receives `X-Nivas-Edge-Trusted: true`; `RateLimitSubject` then returns `edge:trusted`, which `RateLimiter` never limits (anonymous per-IP service limits do not apply). The key is always stripped; a client-sent `X-Nivas-Edge-Trusted` is always dropped; a wrong key is simply untrusted and never logged. Unset key: feature off. |
+| Metrics | Actuator runs on `management.server.port` (`NIVAS_MANAGEMENT_PORT`, default 8180), which is never published. Prometheus scrapes the gateway there. The public port answers only `GET /actuator/health` with `{"status":"UP"}`. |
+
 ## The write path
 
 Publishing a listing is the case everything else is designed around. The listing
