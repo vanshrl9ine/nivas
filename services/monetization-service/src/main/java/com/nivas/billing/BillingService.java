@@ -20,6 +20,7 @@ import com.nivas.billing.domain.SalesPackage;
 import com.nivas.billing.domain.Subscription;
 import com.nivas.billing.domain.SubscriptionStatus;
 import com.nivas.common.exception.BadRequestException;
+import com.nivas.common.exception.ConflictException;
 import com.nivas.common.exception.NotFoundException;
 import com.nivas.contracts.events.EntitlementChanged;
 import com.nivas.contracts.events.EventTypes;
@@ -136,6 +137,38 @@ public class BillingService {
 
         return new Quota(subscription.getSalesPackage().getCode(), allowed, used,
                 Math.max(0, allowed - used));
+    }
+
+    /**
+     * Refuses, before any money is taken, a listing pack that would replace a
+     * running paid plan with one too small for what the seller has live.
+     *
+     * <p>A different pack replaces the current plan when it is paid for (see
+     * {@link #grantSubscription}), so a 5-pack bought on a 25-pack with twenty
+     * live listings used to leave the seller fifteen over quota (API-9, PM-8).
+     * Renewing the same pack, or switching to one that fits, is unaffected.
+     *
+     * @throws ConflictException naming the live count and the new limit
+     */
+    @Transactional(readOnly = true)
+    public void requireFitsCurrentListings(UUID userId, SalesPackage target) {
+        if (target.getPackageType() != PackageType.LISTING || target.getListingQuota() == null) {
+            return;
+        }
+        Instant now = clock.instant();
+        Optional<Subscription> current = subscriptionRepository.findByUserIdAndStatus(userId,
+                SubscriptionStatus.ACTIVE).filter(s -> s.isActiveAt(now));
+        if (current.isEmpty() || current.get().getSalesPackage().isFree()
+                || current.get().getSalesPackage().getId().equals(target.getId())) {
+            return;
+        }
+        long live = listings.countByOwnerIdAndStatus(userId, PropertyStatus.ACTIVE);
+        int allowed = target.getListingQuota();
+        if (live > allowed) {
+            throw new ConflictException(
+                    "You have %d live listings; this pack allows %d. Archive some first or choose a bigger pack."
+                            .formatted(live, allowed));
+        }
     }
 
     /**

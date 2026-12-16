@@ -133,6 +133,8 @@ public class OrderService {
                     "The free plan does not need paying for. It is granted automatically.");
         }
 
+        billingService.requireFitsCurrentListings(userId, salesPackage);
+
         UUID propertyId = null;
         String scope = null;
 

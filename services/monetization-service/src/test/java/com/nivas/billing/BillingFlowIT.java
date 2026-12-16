@@ -447,6 +447,39 @@ class BillingFlowIT {
         assertThat(own.getStatusCode().value()).as("%s", own.getBody()).isEqualTo(201);
     }
 
+    /** API-9 / PM-8: a smaller pack that would strand live listings is refused before payment. */
+    @Test
+    void aDowngradeThatWouldStrandLiveListingsIsRefused() {
+        UUID seller = UUID.randomUUID();
+        JsonNode big = checkout(seller, Map.of("packageCode", "LISTING_25"));
+        assertThat(pay(big.path("gatewayOrderId").asString(), "evt_" + UUID.randomUUID())
+                .path("fulfilled").asBoolean()).isTrue();
+        List<UUID> live = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            UUID listing = UUID.randomUUID();
+            publishListing(listing, seller, 1, PropertyStatus.ACTIVE, "Packpur");
+            live.add(listing);
+        }
+        await().atMost(Duration.ofSeconds(30)).until(() -> live.stream().allMatch(id -> listingStatus(id) != null));
+
+        var refused = post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "LISTING_5"));
+        assertThat(refused.getStatusCode().value()).isEqualTo(409);
+        assertThat(refused.getBody().path("detail").asString())
+                .isEqualTo("You have 6 live listings; this pack allows 5. Archive some first or choose a bigger pack.");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM orders WHERE user_id = ?", Long.class, seller))
+                .isEqualTo(1);
+        assertThat(get("/api/v1/me/entitlements", seller).getBody().path("packageCode").asString())
+                .isEqualTo("LISTING_25");
+
+        // Renewing the same pack, or anything that still fits, is unaffected.
+        assertThat(post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "LISTING_25"))
+                .getStatusCode().value()).isEqualTo(201);
+        publishListing(live.getFirst(), seller, 2, PropertyStatus.ARCHIVED, "Packpur");
+        await().atMost(Duration.ofSeconds(30)).until(() -> "ARCHIVED".equals(listingStatus(live.getFirst())));
+        assertThat(post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "LISTING_5"))
+                .getStatusCode().value()).isEqualTo(201);
+    }
+
     // -- expiry --------------------------------------------------------------
 
     @Test

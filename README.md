@@ -101,7 +101,10 @@ flowchart LR
 
 **One listing free, and the gate is on publish.** The quota counts what is *live*,
 not what was ever created, so archiving frees a slot. Publishing past the limit
-returns a 409 whose message says what to do about it.
+returns a 409 whose message says what to do about it. Buying a smaller listing pack
+while a paid plan is running replaces that plan when paid for, so checkout
+refuses one with a 409 if it would leave more listings live than the new pack
+allows.
 
 **An Audience Maximizer is not a special case.** It buys *every* slot on a city's
 home page. Exclusivity therefore needs no code — once the slots are gone there is
