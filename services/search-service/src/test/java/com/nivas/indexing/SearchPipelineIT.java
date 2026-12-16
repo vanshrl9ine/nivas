@@ -7,6 +7,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -159,6 +160,7 @@ class SearchPipelineIT {
         UUID advertiser = UUID.randomUUID();
         UUID other = UUID.randomUUID();
         String city = "Takeoverville" + Math.abs(advertiser.getLeastSignificantBits() % 100000);
+        registerCity(city.toLowerCase(), city);
         org.mockito.Mockito.when(placements.live(org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyString())).thenAnswer(call -> new com.nivas.placement.PlacementClient
                         .LivePlacements(call.getArgument(0), call.getArgument(1),
@@ -275,14 +277,120 @@ class SearchPipelineIT {
         UUID upper = UUID.randomUUID();
         String citySlug = "spellville" + Math.abs(lower.getLeastSignificantBits() % 100000);
         String name = "Spellville" + citySlug.substring("spellville".length());
-        places.replace(new com.nivas.places.PlacesClient.Directory(1,
-                List.of(new com.nivas.places.PlacesClient.City(citySlug, name, "Karnataka", true)), List.of()));
+        registerCity(citySlug, name);
         publish(snapshot(lower, 1, PropertyStatus.ACTIVE, citySlug));
         publish(snapshot(upper, 1, PropertyStatus.ACTIVE, citySlug.toUpperCase()));
         await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(name)).hasSize(2));
 
         assertThat(search(name).results().content()).extracting(s -> s.city()).containsOnly(name);
         assertThat(search(citySlug.toUpperCase()).results().content()).hasSize(2);
+    }
+
+    /** BE2-02: only active registry cities have a home page; any spelling answers with the canonical city. */
+    @Test
+    void cityHomeResolvesTheCityOr404s() {
+        UUID id = UUID.randomUUID();
+        String citySlug = "homeville" + Math.abs(id.getLeastSignificantBits() % 100000);
+        String name = "Homeville" + citySlug.substring("homeville".length());
+        registerCity(citySlug, name);
+        org.mockito.Mockito.when(placements.live(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any())).thenAnswer(call -> new com.nivas.placement.PlacementClient
+                        .LivePlacements(call.getArgument(0), call.getArgument(1), List.of(), false));
+        publish(snapshot(id, 1, PropertyStatus.ACTIVE, name));
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(citySlug)).hasSize(1));
+
+        for (String spelling : List.of(citySlug, citySlug.toUpperCase(), name)) {
+            var response = lenient().get().uri("/api/v1/home/{city}", spelling).retrieve()
+                    .toEntity(tools.jackson.databind.JsonNode.class);
+            assertThat(response.getStatusCode().value()).as(spelling).isEqualTo(200);
+            assertThat(response.getHeaders().getCacheControl()).isEqualTo("public, max-age=60, s-maxage=300");
+            assertThat(response.getBody().get("city").get("slug").asString()).isEqualTo(citySlug);
+            assertThat(response.getBody().get("city").get("name").asString()).isEqualTo(name);
+            assertThat(response.getBody().get("sections").valueStream()
+                    .filter(section -> "recent".equals(section.get("id").asString()))
+                    .flatMap(section -> section.get("listings").valueStream())
+                    .map(listing -> listing.get("id").asString())).containsExactly(id.toString());
+        }
+        // Placement scopes are city slugs, whatever the visitor typed.
+        org.mockito.Mockito.verify(placements, org.mockito.Mockito.atLeastOnce())
+                .live(com.nivas.placement.PlacementClient.CITY_HOME_HERO, citySlug);
+
+        for (String unknown : List.of("atlantis", "qatown18588")) {
+            var response = lenient().get().uri("/api/v1/home/{city}", unknown).retrieve().toEntity(String.class);
+            assertThat(response.getStatusCode().value()).as(unknown).isEqualTo(404);
+            assertThat(response.getBody()).contains("\"code\":\"city_not_found\"");
+        }
+
+        var national = lenient().get().uri("/api/v1/home").retrieve().toEntity(String.class);
+        assertThat(national.getStatusCode().value()).isEqualTo(200);
+        assertThat(national.getHeaders().getCacheControl()).isEqualTo("public, max-age=60, s-maxage=300");
+        assertThat(national.getBody()).contains("\"city\":null");
+        var trending = lenient().get().uri("/api/v1/search/trending?city=" + citySlug).retrieve()
+                .toEntity(String.class);
+        assertThat(trending.getHeaders().getCacheControl()).isEqualTo("public, max-age=60, s-maxage=300");
+    }
+
+    /**
+     * BE2-02: the controllers set Cache-Control and Spring Security does not
+     * overwrite it; a signed-in caller's search is never publicly cacheable.
+     */
+    @Test
+    void cacheHeadersSurviveSecurity() {
+        var anonymous = lenient().get().uri("/api/v1/search?city=bengaluru").retrieve().toEntity(String.class);
+        assertThat(anonymous.getStatusCode().value()).isEqualTo(200);
+        assertThat(anonymous.getHeaders().get("Cache-Control")).containsExactly("public, max-age=30");
+        assertThat(anonymous.getHeaders().getPragma()).isNull();
+
+        var signedIn = lenient().get().uri("/api/v1/search?city=bengaluru")
+                .header("Authorization", com.nivas.testsupport.TestTokens.bearer(com.nivas.testsupport.TestTokens
+                        .user(UUID.randomUUID(), com.nivas.contracts.identity.Role.SEEKER)))
+                .retrieve().toEntity(String.class);
+        assertThat(signedIn.getStatusCode().value()).isEqualTo(200);
+        assertThat(signedIn.getHeaders().get("Cache-Control")).containsExactly("private, no-store");
+
+        var similar = lenient().get().uri("/api/v1/properties/{id}/similar", UUID.randomUUID()).retrieve()
+                .toEntity(String.class);
+        assertThat(similar.getStatusCode().value()).isEqualTo(200);
+        assertThat(similar.getHeaders().get("Cache-Control")).containsExactly("public, max-age=300");
+    }
+
+    /** BE2-02: stable error codes the web branches on. */
+    @Test
+    void searchErrorsCarryTheirOwnCodes() {
+        Map<String, String> cases = new java.util.LinkedHashMap<>();
+        cases.put("page=1000&size=20", "result_window_exceeded");
+        cases.put("page=10000&size=1", "result_window_exceeded");
+        cases.put("minPrice=50000&maxPrice=1000", "invalid_parameter");
+        cases.put("bedrooms=-1", "invalid_parameter");
+        cases.put("minAreaSqft=900&maxAreaSqft=100", "invalid_parameter");
+        cases.put("listingType=CASTLE", "invalid_parameter");
+        cases.put("size=500", "invalid_parameter");
+        cases.put("topLeftLat=12&topLeftLon=77&bottomRightLat=13&bottomRightLon=78", "invalid_parameter");
+        cases.forEach((query, code) -> {
+            var response = lenient().get().uri("/api/v1/search?" + query).retrieve().toEntity(String.class);
+            assertThat(response.getStatusCode().value()).as(query).isEqualTo(400);
+            assertThat(response.getBody()).as(query).contains("\"code\":\"" + code + "\"");
+        });
+        var equal = lenient().get().uri("/api/v1/search?minPrice=1000&maxPrice=1000").retrieve()
+                .toEntity(String.class);
+        assertThat(equal.getStatusCode().value()).isEqualTo(200);
+    }
+
+    private RestClient lenient() {
+        return RestClient.builder().baseUrl("http://localhost:" + port)
+                .defaultStatusHandler(status -> true, (request, response) -> { }).build();
+    }
+
+    /** Cities known to the places directory in this context; tests add theirs. */
+    private static final java.util.Map<String, String> REGISTERED = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private void registerCity(String slug, String name) {
+        REGISTERED.put(slug, name);
+        places.replace(new com.nivas.places.PlacesClient.Directory(REGISTERED.size(),
+                REGISTERED.entrySet().stream()
+                        .map(e -> new com.nivas.places.PlacesClient.City(e.getKey(), e.getValue(), "Karnataka", true))
+                        .toList(),
+                List.of()));
     }
 
     private List<String> idsIn(String city, String tenantPreference, String sellerType) {

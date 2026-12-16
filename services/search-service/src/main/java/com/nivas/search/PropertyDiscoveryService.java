@@ -262,6 +262,20 @@ public class PropertyDiscoveryService {
                 .toList();
     }
 
+    /**
+     * Trending, narrowed to one city (canonical slug). The Redis counter is
+     * national, so a wider ranking is read and filtered rather than recomputed.
+     */
+    public List<PropertySummary> trendingIn(String citySlug, int limit) {
+        if (citySlug == null || citySlug.isBlank()) {
+            return trending(limit);
+        }
+        return trending(Math.min(limit * 3, 50)).stream()
+                .filter(summary -> citySlug.equals(summary.citySlug()))
+                .limit(limit)
+                .toList();
+    }
+
     // -- similar listings ----------------------------------------------------
 
     /**

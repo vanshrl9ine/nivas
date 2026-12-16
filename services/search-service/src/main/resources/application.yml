@@ -88,6 +88,9 @@ nivas:
     max-page-size: 100
     default-page-size: 20
     locality-refresh: PT5M
+    # How long the places directory (GET /internal/places on listing-service) is
+    # used before it is refreshed; on a failed refresh the stale copy is kept.
+    places-refresh: ${NIVAS_PLACES_REFRESH:PT5M}
 
 springdoc:
   swagger-ui:
