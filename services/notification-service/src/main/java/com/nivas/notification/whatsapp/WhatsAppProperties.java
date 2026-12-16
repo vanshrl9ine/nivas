@@ -23,6 +23,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *                             comma-separated, e.g. {@code otp.sign_in=nivas_sign_in_code,lead.new=nivas_new_enquiry}
  * @param language             language code of templates that do not name one
  * @param dailyCap             messages the platform sends per rolling day, all destinations together
+ * @param webhookMaxBytes      {@code NIVAS_WHATSAPP_WEBHOOK_MAX_BYTES}: larger webhook bodies are 413, never read whole
  */
 @ConfigurationProperties(prefix = "nivas.whatsapp")
 public record WhatsAppProperties(
@@ -38,7 +39,8 @@ public record WhatsAppProperties(
         @DefaultValue("5") int perDestinationHourly,
         @DefaultValue("10") int perDestinationDaily,
         @DefaultValue("1s") Duration connectTimeout,
-        @DefaultValue("3s") Duration readTimeout) {
+        @DefaultValue("3s") Duration readTimeout,
+        @DefaultValue("65536") int webhookMaxBytes) {
 
     public static final String DEFAULT_API_BASE = "https://graph.facebook.com/v21.0";
 
@@ -49,6 +51,11 @@ public record WhatsAppProperties(
     /** Switched on and able to send: the flag, a sending number and a token. */
     public boolean active() {
         return Boolean.TRUE.equals(enabled) && !blank(phoneNumberId) && !blank(token);
+    }
+
+    /** Whether a webhook delivery could be genuine at all: WhatsApp on and an app secret to check it with. */
+    public boolean acceptsWebhooks() {
+        return active() && !blank(appSecret);
     }
 
     /** Switched on by the flag but missing what it needs to send. */

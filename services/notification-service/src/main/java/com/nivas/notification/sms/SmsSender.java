@@ -127,7 +127,7 @@ public class SmsSender {
             meters.counter("nivas.sms.sent", "provider", gateway.name(), "kind", kind.name()).increment();
             return result;
         } catch (SmsRefused refused) {
-            caps.release(to);
+            caps.release(to, canonical);
             meters.counter("nivas.sms.failed", "provider", gateway.name(), "reason", refused.reason().name())
                     .increment();
             throw refused;

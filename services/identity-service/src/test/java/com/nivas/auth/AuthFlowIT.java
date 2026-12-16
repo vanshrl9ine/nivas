@@ -89,6 +89,8 @@ class AuthFlowIT {
     private static final String VALID_CODE = "424242";
     /** 202 for normal behaviour; 429 or 500 to simulate otp-service refusing or failing. */
     private static volatile int otpSendStatus = 202;
+    /** What the otp stub answers a WhatsApp code (BE3-20). */
+    private static volatile int whatsappSendStatus = 202;
     private static final HttpServer OTP = otpStub();
 
     /** The one address on NIVAS_ADMIN_EMAILS, spelled differently from how the account registers it. */
@@ -134,6 +136,7 @@ class AuthFlowIT {
         // Exactly what listing-service et al. are configured with in production.
         viaJwks = NivasJwtDecoders.forJwkSetUri("http://localhost:" + port + "/.well-known/jwks.json", "nivas");
         otpSendStatus = 202;
+        whatsappSendStatus = 202;
         OTP_CALLS.clear();
     }
 
@@ -961,7 +964,7 @@ class AuthFlowIT {
         assertThat(sent.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
         assertThat(OTP_CALLS.getLast().body().get("channel").asString()).isEqualTo("WHATSAPP");
 
-        otpSendStatus = 400;
+        whatsappSendStatus = 400;
         ResponseEntity<JsonNode> refused = http.post().uri("/api/v1/auth/otp/request").header("X-Forwarded-For", randomIp())
                 .body(Map.of("phone", randomMobile(), "channel", "WHATSAPP")).retrieve().toEntity(JsonNode.class);
         assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
@@ -972,6 +975,34 @@ class AuthFlowIT {
                 .body(Map.of("phone", randomMobile(), "channel", "FAX")).retrieve().toEntity(JsonNode.class);
         assertThat(unknown.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(OTP_CALLS).hasSize(calls);
+    }
+
+    /**
+     * Review B3-W3-2: WhatsApp refusals (WhatsApp off) are answers, not failures, and a WhatsApp
+     * outage has its own breaker: neither stops SMS sign-in.
+     */
+    @Test
+    void whatsAppRefusalsAndOutagesLeaveSmsSignInWorking() {
+        whatsappSendStatus = 400;
+        for (int i = 0; i < 25; i++) {
+            assertThat(otpRequest(randomMobile(), "WHATSAPP").getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+        String first = randomMobile();
+        assertThat(otpRequest(first, "SMS").getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(verifyOtp(first, VALID_CODE, "Kavya").getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        whatsappSendStatus = 503;
+        for (int i = 0; i < 25; i++) {
+            ResponseEntity<JsonNode> down = otpRequest(randomMobile(), "WHATSAPP");
+            assertThat(down.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+            assertThat(down.getBody().get("code").asString()).isEqualTo("sms_unavailable");
+        }
+        assertThat(otpRequest(randomMobile(), "SMS").getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+    }
+
+    private ResponseEntity<JsonNode> otpRequest(String phone, String channel) {
+        return http.post().uri("/api/v1/auth/otp/request").header("X-Forwarded-For", randomIp())
+                .body(Map.of("phone", phone, "channel", channel)).retrieve().toEntity(JsonNode.class);
     }
 
     // ---- deleting and deactivating accounts (BE3-04) ------------------------------------------
@@ -1429,7 +1460,7 @@ class AuthFlowIT {
         int status;
         String response;
         if (path.equals("/internal/otp/send")) {
-            status = otpSendStatus;
+            status = "WHATSAPP".equals(body.path("channel").asString()) ? whatsappSendStatus : otpSendStatus;
             response = switch (status) {
                 case 202 -> "{\"resendAfterSeconds\":30,\"expiresInSeconds\":600}";
                 case 429 -> {

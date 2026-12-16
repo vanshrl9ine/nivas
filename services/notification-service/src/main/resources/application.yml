@@ -153,6 +153,8 @@ nivas:
     # ourTemplate=approvedName[:language],... e.g. otp.sign_in=nivas_sign_in_code,lead.new=nivas_new_enquiry
     templates: ${NIVAS_WHATSAPP_TEMPLATES:}
     daily-cap: ${NIVAS_WHATSAPP_DAILY_CAP:2000}
+    # Larger status-webhook bodies are 413 and never read whole (review B3-W3-1).
+    webhook-max-bytes: ${NIVAS_WHATSAPP_WEBHOOK_MAX_BYTES:65536}
     per-destination-hourly: 5
     per-destination-daily: 10
 

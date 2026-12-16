@@ -88,6 +88,8 @@ class OtpFlowIT {
     private static final List<String> SMS_AUTHORIZATION = new java.util.concurrent.CopyOnWriteArrayList<>();
     /** 202 normally; 429 or 503 to make notification-service refuse; 0 to answer too late. */
     private static volatile int notifyStatus = 202;
+    /** What notification-service answers a WhatsApp code: 400 channel_unavailable (WhatsApp off) by default. */
+    private static volatile int whatsappStatus = 400;
     private static final HttpServer NOTIFICATION = notificationStub();
 
     @DynamicPropertySource
@@ -118,6 +120,7 @@ class OtpFlowIT {
                 .build();
         phone = "+9198" + String.format("%08d", ThreadLocalRandom.current().nextInt(100_000_000));
         notifyStatus = 202;
+        whatsappStatus = 400;
         if (consumer == null) {
             consumer = consumer(kafka.getBootstrapServers());
         }
@@ -369,6 +372,29 @@ class OtpFlowIT {
         assertThat(SMS.get(phone).getLast().get("purpose").asString()).isEqualTo("VERIFY_PHONE");
     }
 
+    /**
+     * Review B3-W3-2: WhatsApp refusals (WhatsApp off) and a WhatsApp outage never open the
+     * breaker SMS codes go through, and a refusal is an answer, not a failure.
+     */
+    @Test
+    void whatsAppRefusalsAndOutagesLeaveSmsCodesWorking() {
+        for (int i = 0; i < 25; i++) {
+            ResponseEntity<JsonNode> refused = sendOn("LOGIN", otherPhone(), "WHATSAPP");
+            assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(refused.getBody().get("code").asString()).isEqualTo("channel_unavailable");
+        }
+        assertThat(send("LOGIN", phone).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+
+        whatsappStatus = 503;
+        for (int i = 0; i < 25; i++) {
+            assertThat(sendOn("LOGIN", otherPhone(), "WHATSAPP").getStatusCode())
+                    .isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        String another = otherPhone();
+        assertThat(send("LOGIN", another).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(SMS.get(another).getLast().get("channel").asString()).isEqualTo("SMS");
+    }
+
     @Test
     void notificationServiceTooSlowToAnswerIsSmsUnavailable() {
         notifyStatus = 0;
@@ -448,9 +474,17 @@ class OtpFlowIT {
     }
 
     private ResponseEntity<JsonNode> send(String purpose, String address) {
+        return sendOn(purpose, address, "SMS");
+    }
+
+    private ResponseEntity<JsonNode> sendOn(String purpose, String address, String channel) {
         return http.post().uri("/internal/otp/send").header("Authorization", SERVICE)
-                .body(Map.of("purpose", purpose, "address", address, "channel", "SMS"))
+                .body(Map.of("purpose", purpose, "address", address, "channel", channel))
                 .retrieve().toEntity(JsonNode.class);
+    }
+
+    private static String otherPhone() {
+        return "+9197" + String.format("%08d", ThreadLocalRandom.current().nextInt(100_000_000));
     }
 
     private ResponseEntity<JsonNode> verify(String purpose, String address, String code) {
@@ -551,7 +585,12 @@ class OtpFlowIT {
         SMS.computeIfAbsent(body.get("address").asString(), k -> new java.util.concurrent.ConcurrentLinkedDeque<>())
                 .addLast(body);
         SMS_AUTHORIZATION.add(exchange.getRequestHeaders().getFirst("Authorization"));
-        int status = notifyStatus;
+        boolean whatsApp = "WHATSAPP".equals(body.path("channel").asString());
+        int status = whatsApp ? whatsappStatus : notifyStatus;
+        if (whatsApp && status == 400) {
+            respond(exchange, 400, "{\"code\":\"channel_unavailable\"}");
+            return;
+        }
         switch (status) {
             case 202 -> respond(exchange, 202, "{}");
             case 429 -> {
