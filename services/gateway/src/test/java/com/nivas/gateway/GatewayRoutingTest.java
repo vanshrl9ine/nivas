@@ -76,6 +76,7 @@ class GatewayRoutingTest {
             "GET,  /api/v1/localities/cities, listing",
             "POST, /api/v1/properties/11111111-1111-1111-1111-111111111111/leads, lead",
             "GET,  /api/v1/leads/follow-ups, lead",
+            "GET,  /api/v1/me/enquiries, lead",
             "GET,  /api/v1/properties/11111111-1111-1111-1111-111111111111/similar, search",
             "GET,  /api/v1/search, search",
             "GET,  /api/v1/search/suggest, search",

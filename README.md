@@ -328,6 +328,7 @@ system working, so those are excluded from the failure rate.
 | `PATCH` | `/api/v1/properties/{id}/status` | Submit / publish / sold / rented. Submitting or publishing an incomplete listing is a 400 `validation_failed` listing every missing field |
 | `POST` | `/api/v1/properties/{id}/leads` | Anonymous, rate limited, idempotent |
 | `GET` | `/api/v1/leads` | The owner's enquiry inbox |
+| `GET` | `/api/v1/me/enquiries` | Enquiries the signed-in user has sent (listing, title, date) |
 | `GET` | `/api/v1/saved-searches` | Stored filters, each with a new-match count |
 | `POST` | `/api/v1/saved-searches` | Saves criteria; optional alerting |
 | `GET` | `/api/v1/search/suggest` | Type-ahead from the completion suggester |

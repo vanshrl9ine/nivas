@@ -22,6 +22,7 @@ import com.nivas.lead.domain.Lead;
 import com.nivas.lead.domain.LeadStatus;
 import com.nivas.lead.dto.LeadDtos.CreateLeadRequest;
 import com.nivas.lead.dto.LeadDtos.LeadResponse;
+import com.nivas.lead.dto.LeadDtos.SentEnquiryResponse;
 import com.nivas.listing.ListingDirectory;
 import com.nivas.listing.ListingRef;
 import com.nivas.listing.ListingRefRepository;
@@ -141,6 +142,12 @@ public class LeadService {
     @Transactional(readOnly = true)
     public PageResponse<LeadResponse> listForOwner(UUID ownerId, Pageable pageable) {
         return PageResponse.from(leadRepository.findByOwnerId(ownerId, pageable), LeadResponse::from);
+    }
+
+    /** What the caller has asked about, for "You enquired on ..." on the listing page. */
+    @Transactional(readOnly = true)
+    public PageResponse<SentEnquiryResponse> listSentBy(UUID seekerId, Pageable pageable) {
+        return PageResponse.from(leadRepository.findBySeekerId(seekerId, pageable), SentEnquiryResponse::from);
     }
 
     @Transactional

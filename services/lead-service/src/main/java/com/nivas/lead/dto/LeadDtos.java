@@ -73,6 +73,20 @@ public final class LeadDtos {
     }
 
     /** What the enquirer gets back — deliberately no owner contact details. */
+    /**
+     * An enquiry as its sender sees it. Deliberately leaves out the seller's CRM
+     * fields (status, follow-up, notes): marking a lead spam or lost is the
+     * seller's private bookkeeping.
+     */
+    public record SentEnquiryResponse(UUID id, UUID propertyId, String propertyTitle, String message,
+            Instant createdAt) {
+
+        public static SentEnquiryResponse from(Lead lead) {
+            return new SentEnquiryResponse(lead.getId(), lead.getListing().getId(), lead.getListing().getTitle(),
+                    lead.getMessage(), lead.getCreatedAt());
+        }
+    }
+
     public record LeadAcceptedResponse(UUID id, LeadStatus status, Instant createdAt) {
 
         public static LeadAcceptedResponse from(Lead lead) {

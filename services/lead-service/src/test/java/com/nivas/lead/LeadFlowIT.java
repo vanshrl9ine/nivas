@@ -137,6 +137,41 @@ class LeadFlowIT {
                 .andExpect(status().isForbidden());
     }
 
+    /** PM-23: a seeker can list what they have asked about; nobody else's enquiries show up. */
+    @Test
+    void seekersSeeTheEnquiriesTheySent() throws Exception {
+        UUID listingId = UUID.randomUUID();
+        UUID seekerId = UUID.randomUUID();
+        publish(snapshot(listingId, UUID.randomUUID(), 1, PropertyStatus.ACTIVE, "3BHK in Baner"));
+        await().atMost(Duration.ofSeconds(60)).until(() -> jdbc.queryForObject(
+                "SELECT count(*) FROM listing_ref WHERE id = ?", Long.class, listingId) == 1);
+
+        String userToken = TestTokens.bearer(TestTokens.user(seekerId, Role.SEEKER));
+        String leadId = mvc.perform(post("/api/v1/properties/{id}/leads", listingId)
+                        .header("Authorization", userToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"name":"Ravi","email":"ravi@example.test","phone":"+919812345678","message":"Visit Sunday?"}"""))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString()
+                .replaceAll(".*\"id\"\\s*:\\s*\"([^\"]+)\".*", "$1");
+        // Someone typing the same email without signing in is not this account.
+        mvc.perform(post("/api/v1/properties/{id}/leads", listingId)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"name":"Not Ravi","email":"ravi@example.test","phone":"+919800000001"}"""))
+                .andExpect(status().isCreated());
+
+        mvc.perform(get("/api/v1/me/enquiries").header("Authorization", userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(leadId))
+                .andExpect(jsonPath("$.content[0].propertyId").value(listingId.toString()))
+                .andExpect(jsonPath("$.content[0].propertyTitle").value("3BHK in Baner"))
+                .andExpect(jsonPath("$.content[0].createdAt").exists())
+                .andExpect(jsonPath("$.content[0].status").doesNotExist());
+
+        mvc.perform(get("/api/v1/me/enquiries")).andExpect(status().isUnauthorized());
+    }
+
     private void publish(ListingSnapshot snapshot) throws Exception {
         EventEnvelope envelope = codec.envelope(EventTypes.LISTING_CHANGED, snapshot.id().toString(),
                 snapshot.version(), snapshot);

@@ -37,7 +37,7 @@ spring:
               uri: ${NIVAS_LEAD_URL:http://localhost:8084}
               order: 20
               predicates:
-                - Path=/api/v1/properties/*/leads,/api/v1/leads/**
+                - Path=/api/v1/properties/*/leads,/api/v1/leads/**,/api/v1/me/enquiries
               filters:
                 # CORS is answered here; without this the service would add its
                 # own Access-Control-* headers and the browser would see two.
