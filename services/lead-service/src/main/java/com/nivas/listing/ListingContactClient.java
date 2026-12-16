@@ -29,6 +29,11 @@ public class ListingContactClient {
     public record ListingContact(UUID ownerId, String status, String contactPreference, String addressVisibility,
             String addressLine, String pincode) {
 
+        /** F-46 (BE3-21): the seller takes enquiries only and never shows a number. */
+        public boolean enquiriesOnly() {
+            return "ENQUIRY_ONLY".equalsIgnoreCase(contactPreference);
+        }
+
         public boolean privateAddress() {
             return "PRIVATE".equalsIgnoreCase(addressVisibility) && addressLine != null && !addressLine.isBlank();
         }

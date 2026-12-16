@@ -72,6 +72,8 @@ class LeadFlowIT {
      * says otherwise; the snapshot fallback {@code /internal/listings/{id}} answers 503 ("unreachable").
      */
     static final Set<UUID> PRIVATE_ADDRESS = ConcurrentHashMap.newKeySet();
+    /** Listings whose seller takes enquiries only (F-46). */
+    static final Set<UUID> ENQUIRIES_ONLY = ConcurrentHashMap.newKeySet();
     static final Set<UUID> CONTACT_FAILING = ConcurrentHashMap.newKeySet();
     /** Ids listing-service answers 404 for (otherwise its snapshot endpoint is "unreachable", 503). */
     static final Set<UUID> UNKNOWN_LISTINGS = ConcurrentHashMap.newKeySet();
@@ -110,7 +112,9 @@ class LeadFlowIT {
                         status = 500;
                     } else {
                         status = 200;
-                        json = "{\"status\":\"ACTIVE\",\"contactPreference\":\"PHONE_AND_ENQUIRY\",\"addressVisibility\":\""
+                        json = "{\"status\":\"ACTIVE\",\"contactPreference\":\""
+                                + (ENQUIRIES_ONLY.contains(id) ? "ENQUIRY_ONLY" : "PHONE_AND_ENQUIRY")
+                                + "\",\"addressVisibility\":\""
                                 + (PRIVATE_ADDRESS.contains(id) ? "PRIVATE" : "PUBLIC")
                                 + "\",\"addressLine\":\"14, 3rd Main, HSR Layout\",\"pincode\":\"560102\"}";
                     }
@@ -695,6 +699,44 @@ class LeadFlowIT {
                 .as("no lead without the lookup").isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE listing_id = ?", Long.class, hidden))
                 .isEqualTo(1L);
+    }
+
+    /**
+     * BE3-21 (F-46, UAT-240): a seller who takes enquiries only is never revealed, not even on a repeat after the
+     * switch, and nothing is counted; enquiries still arrive. Other listings are unchanged.
+     */
+    @Test
+    void anEnquiriesOnlySellerIsNotRevealedButTakesEnquiries() throws Exception {
+        UUID sellerId = UUID.randomUUID();
+        UUID buyerId = UUID.randomUUID();
+        UUID quiet = UUID.randomUUID();
+        UUID open = UUID.randomUUID();
+        publishUser(new UserChanged(sellerId, "s21@example.test", "Lata Nair", "+919876500021", true,
+                Role.OWNER, true, true, null, null, null), 1);
+        publishUser(new UserChanged(buyerId, null, "Om", "+919812300021", true, Role.SEEKER, true, false,
+                null, null, null), 1);
+        publish(snapshot(quiet, sellerId, 1, PropertyStatus.ACTIVE, "2BHK in Wakad"));
+        publish(snapshot(open, sellerId, 1, PropertyStatus.ACTIVE, "3BHK in Wakad"));
+        awaitReplicated(quiet, sellerId, buyerId);
+        awaitReplicated(open, sellerId, buyerId);
+
+        mvc.perform(post(REVEAL, quiet).header("Authorization", bearer(buyerId))).andExpect(status().isOk());
+        ENQUIRIES_ONLY.add(quiet);
+        mvc.perform(post(REVEAL, quiet).header("Authorization", bearer(buyerId)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("seller_enquiries_only"))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("9876500021"))));
+        mvc.perform(post(REVEAL, open).header("Authorization", bearer(buyerId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.phone").value("+919876500021"));
+
+        mvc.perform(post("/api/v1/properties/{id}/leads", quiet).header("Authorization", bearer(buyerId))
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"name":"Om","email":"om.21@example.test","phone":"+919812300021","message":"Visit?"}"""))
+                .andExpect(status().isCreated());
+        assertThat(jdbc.queryForList("SELECT source FROM leads WHERE listing_id = ? ORDER BY created_at",
+                String.class, quiet)).containsExactly("CONTACT_REVEAL", "ENQUIRY");
     }
 
     /** BE3-09 (F-08): an enquiry's promotion token is stored and forwarded; the CRM shows each lead's kind. */

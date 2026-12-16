@@ -149,7 +149,10 @@ public class ContactRevealService {
         return answer(listing, seller, revealedAt, address);
     }
 
-    /** The private address, only when the listing keeps it private; null for a public one. */
+    /**
+     * The private address, only when the listing keeps it private; null for a public one. Refuses a listing whose
+     * seller takes enquiries only (BE3-21).
+     */
     private Address address(UUID listingId) {
         ListingContact contact;
         try {
@@ -162,6 +165,11 @@ public class ContactRevealService {
         // listing-service is the source of truth on status; the replica may lag a takedown.
         if (contact.status() != null && !"ACTIVE".equalsIgnoreCase(contact.status())) {
             throw new ListingNotFound();
+        }
+        // F-46 (BE3-21): asked on every reveal, repeats included, so switching to
+        // enquiries only takes effect at once; enquiries are still accepted.
+        if (contact.enquiriesOnly()) {
+            throw new SellerEnquiriesOnly();
         }
         return contact.privateAddress() ? new Address(contact.addressLine().strip(), contact.pincode()) : null;
     }
