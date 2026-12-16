@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -419,6 +420,34 @@ class LeadFlowIT {
         mvc.perform(post(REVEAL, first).header("Authorization", bearer(buyerId)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("seller_enquiries_only"));
+
+        // DEC-64 (B3-W1-1): a number the seller never verified is not shown either; enquiries still work.
+        UUID unverifiedSeller = UUID.randomUUID();
+        UUID third = UUID.randomUUID();
+        publishUser(new UserChanged(unverifiedSeller, "unv@example.test", "Not Verified", "+919876500064", false,
+                Role.OWNER, true, true, null, null, null), 1);
+        publish(snapshot(third, unverifiedSeller, 1, PropertyStatus.ACTIVE, "1BHK"));
+        awaitReplicated(third, unverifiedSeller);
+        mvc.perform(post(REVEAL, third).header("Authorization", bearer(buyerId)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("seller_enquiries_only"))
+                .andExpect(jsonPath("$.phone").doesNotExist())
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("9876500064"))));
+        // Verified later: the next user.updated is enough, no re-publish (another buyer, so this
+        // test's buyer still ends with no leads).
+        UUID laterBuyer = UUID.randomUUID();
+        publishUser(new UserChanged(laterBuyer, "b3@example.test", "C", "+919812300064", true, Role.SEEKER, true,
+                true, null, null, null), 1);
+        publishUser(new UserChanged(unverifiedSeller, "unv@example.test", "Not Verified", "+919876500064", true,
+                Role.OWNER, true, true, null, null, null), 2);
+        awaitReplicated(third, laterBuyer);
+        await().atMost(Duration.ofSeconds(60)).untilAsserted(() -> mvc.perform(post(REVEAL, third)
+                        .header("Authorization", bearer(laterBuyer)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.phone").value("+919876500064")));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE listing_id = ?", Long.class, third))
+                .isEqualTo(1L);
         mvc.perform(post(REVEAL, second).header("Authorization", bearer(buyerId)))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("temporarily_unavailable"));

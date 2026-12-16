@@ -110,7 +110,10 @@ public class ContactRevealService {
         if (!seller.enabled()) {
             throw new ListingNotFound();
         }
-        if (seller.phone() == null || seller.phone().isBlank()) {
+        // DEC-64: only the account's current OTP-verified number is shown. No phone,
+        // an unverified one or a changed number not yet re-verified all answer
+        // like a seller with no phone; checked on repeats too.
+        if (!seller.hasVerifiedPhone()) {
             throw new SellerEnquiriesOnly();
         }
         // F-27 (BE3-15): asked before anything is counted, so a failed lookup costs
