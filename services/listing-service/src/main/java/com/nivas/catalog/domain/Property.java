@@ -220,6 +220,10 @@ public class Property extends AuditableEntity {
     @Column(name = "public_ref", length = 8)
     private String publicRef;
 
+    /** SimHash of the description for the copied-text check (BE1-18); null under 200 characters. */
+    @Column(name = "description_simhash")
+    private Long descriptionSimhash;
+
     /** Whether the street address may be shown publicly (F-27, BE1-16). */
     @Enumerated(EnumType.STRING)
     @Column(name = "address_visibility", nullable = false, length = 8)
@@ -846,6 +850,14 @@ public class Property extends AuditableEntity {
 
     public void setReraId(String reraId) {
         this.reraId = reraId;
+    }
+
+    public Long getDescriptionSimhash() {
+        return descriptionSimhash;
+    }
+
+    public void setDescriptionSimhash(Long descriptionSimhash) {
+        this.descriptionSimhash = descriptionSimhash;
     }
 
     public AddressVisibility getAddressVisibility() {

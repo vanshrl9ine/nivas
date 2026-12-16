@@ -1,0 +1,76 @@
+package com.nivas.common.text;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/** F-26 (BE1-18, UAT-217): contact details in a seller's text, and what is not one. */
+class ContactDetailsTest {
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "Call 98 765 43210",
+            "Call 9876543210 for a visit",
+            "+91-98765-43210",
+            "+91 98765 43210",
+            "+919876543210",
+            "091 98765 43210",
+            "098765-43210",
+            "(98765) 43210",
+            "98.765.432.10",
+            "9 8 7 6 5 4 3 2 1 0",
+            "Contact: 98765/43210",
+            "nine eight seven six five four three two one zero",
+            "Nine Eight Seven Six Five, four three two one zero",
+            "nine eight double seven six five four three two one",
+            "98765 four three two one zero",
+            "ｃａｌｌ ９８７６５４３２１０",
+            "call 98765​43210",
+            "Owner number is 7 0 2 2 8 8 1 1 4 4, call after six",
+            "९८७६५४३२१० call",
+    })
+    void phoneNumbersAreFound(String text) {
+        assertThat(ContactDetails.find(text)).as(text).contains(ContactDetails.Kind.PHONE);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "Mail priya.s@example.in for details | EMAIL",
+            "priya dot s at gmail dot com | EMAIL",
+            "write to priya (at) gmail (dot) com | EMAIL",
+            "priya [at] gmail [dot] com | EMAIL",
+            "See https://example.com/flat | LINK",
+            "More photos on www.example.com | LINK",
+            "Listed also on mybroker.in | LINK",
+            "chat at wa.me/919876543210 | LINK",
+            "WhatsApp me for photos | MESSAGING",
+            "Whatsapp: available all day | MESSAGING",
+            "message on WhatsApp for a visit | MESSAGING",
+    })
+    void otherContactDetailsAreFound(String text, ContactDetails.Kind kind) {
+        assertThat(ContactDetails.find(text)).as(text).contains(kind);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "1200 sqft carpet, 1450 sqft built-up, 3 BHK",
+            "Rent ₹45,000 a month, deposit ₹2,70,000",
+            "Price 1,25,00,000 negotiable",
+            "Rent 65000-70000 depending on furnishing",
+            "Expected 75,00,000 / 80,00,000",
+            "PIN 560034, built in 2019, renovated 2023",
+            "Flat 12, 9th floor of 14, 2 lifts, 4 wheeler parking",
+            "Near Koramangala.In the evening the street is quiet",
+            "Five minutes from the metro, two parks nearby, one covered parking",
+            "Maintenance 3500 per month, 6 months deposit, available from 1 January 2027",
+            "RERA PRM/KA/RERA/1251/309/PR/180209/001539",
+            "Society has a WhatsApp group for residents",
+            "Distance: 2.5 km to Silk Board, 1.2 km to Forum Mall",
+            "Areas 1100 1250 1400 1600 sqft available",
+    })
+    void ordinaryListingTextIsNot(String text) {
+        assertThat(ContactDetails.find(text)).as(text).isEmpty();
+    }
+}

@@ -78,6 +78,14 @@ nivas:
     ttls:
       property-public: 10m
       localities: 6h
+  # Calls to other services: search-service's price stats for the publish
+  # checks (BE1-18). The client is the identity-registered listing-service.
+  client:
+    id: listing-service
+    secret: ${NIVAS_CLIENT_SECRET:dev-listing-secret}
+    token-uri: ${NIVAS_TOKEN_URI:http://localhost:8081/oauth2/token}
+  services:
+    search: ${NIVAS_SEARCH_URL:http://localhost:8083}
   listing:
     active-period: 60d
     refresh-cooldown: 24h
@@ -85,6 +93,8 @@ nivas:
     # States (codes such as MH, or names) where an under-construction sale needs a
     # project RERA id (F-30). Legal confirms the list; empty means none.
     rera-required-states: ${NIVAS_RERA_REQUIRED_STATES:}
+    # The price outlier check gives search-service this long, then skips (§3.12).
+    price-stats-timeout: PT0.3S
   analytics:
     view-flush-interval: 30000
     # Server-side GA4 listing_published (BE1-20, F-36). Off by default; sends

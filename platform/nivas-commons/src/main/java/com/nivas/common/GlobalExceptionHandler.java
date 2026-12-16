@@ -54,6 +54,7 @@ public class GlobalExceptionHandler {
         if (!ex.getErrors().isEmpty()) {
             problem.setProperty("errors", ex.getErrors().stream().map(GlobalExceptionHandler::fieldError).toList());
         }
+        ex.getExtraProperties().forEach(problem::setProperty);
 
         HttpHeaders headers = new HttpHeaders();
         if (ex instanceof RateLimitExceededException rateLimited) {

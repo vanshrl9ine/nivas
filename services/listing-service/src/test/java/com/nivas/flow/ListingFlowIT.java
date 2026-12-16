@@ -105,9 +105,10 @@ class ListingFlowIT {
         assertThat(goLive(first).getStatusCode()).isEqualTo(HttpStatus.OK);
 
         // Snapshots in the outbox carry the committed version, newest last.
+        // (Notices to the seller share the aggregate id; BE1-19 sends listing.live on the first publish.)
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT event_type, payload FROM outbox_events WHERE aggregate_id = ? ORDER BY id",
-                first.toString());
+                "SELECT event_type, payload FROM outbox_events WHERE aggregate_id = ? AND event_type <> ? ORDER BY id",
+                first.toString(), EventTypes.NOTIFICATION_REQUESTED);
         assertThat(rows).isNotEmpty().allSatisfy(r -> assertThat(r.get("event_type")).isEqualTo("listing.changed"));
         JsonNode latest = codec.read(json(rows.getLast().get("payload"))).payload();
         assertThat(latest.get("status").asString()).isEqualTo("ACTIVE");
@@ -240,37 +241,78 @@ class ListingFlowIT {
                 .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
-    /** PM-11: the seller hears once, three days before, and once when the listing has expired. */
+    /**
+     * PM-11 and BE1-19 (UAT-226 API): the seller hears when the listing goes live, once three days before it
+     * expires and once when it has, in the app and by email. The admin trigger runs the job now.
+     */
     @Test
-    void sellersAreToldBeforeAndWhenAListingExpires() {
+    void sellersAreToldWhenAListingGoesLiveIsExpiringAndHasExpired() {
         UUID id = create();
         assertThat(goLive(id).getStatusCode()).isEqualTo(HttpStatus.OK);
+        String ref = jdbc.queryForObject("SELECT public_ref FROM properties WHERE id = ?", String.class, id);
         UUID other = UUID.randomUUID();
+        String admin = TestTokens.bearer(TestTokens.user(UUID.randomUUID(), Role.ADMIN));
+
+        List<JsonNode> live = notifications(id, "listing.live");
+        assertThat(live).extracting(n -> n.get("channel").asString()).containsExactlyInAnyOrder("IN_APP", "EMAIL");
+        assertThat(live).extracting(n -> n.get("dedupeKey").asString()).doesNotHaveDuplicates();
+        assertThat(live.getFirst().get("recipientId").asString()).isEqualTo(owner.toString());
+        assertThat(live.getFirst().get("params").get("ref").asString()).isEqualTo(ref);
+        assertThat(live.getFirst().get("params").get("listingUrl").asString()).startsWith("/properties/")
+                .endsWith("-" + ref);
+        // Back to draft and live again is not news.
+        http.patch().uri("/api/v1/properties/{id}/status", id).header("Authorization", ownerToken)
+                .body(Map.of("status", "DRAFT")).retrieve().toBodilessEntity();
+        assertThat(goLive(id).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(notifications(id, "listing.live")).hasSize(2);
 
         // Not yet due: still more than three days to go.
         jdbc.update("UPDATE properties SET expires_at = now() + interval '10 days' WHERE id = ?", id);
-        expiryNotices.remindExpiring();
+        assertThat(runExpiryJob(admin).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
         assertThat(notifications(id, "listing.expiring")).isEmpty();
 
         jdbc.update("UPDATE properties SET expires_at = now() + interval '2 days' WHERE id = ?", id);
-        expiryNotices.remindExpiring();
+        runExpiryJob(admin);
+        runExpiryJob(admin);
         expiryNotices.remindExpiring();
         List<JsonNode> expiring = notifications(id, "listing.expiring");
-        assertThat(expiring).singleElement().satisfies(n -> {
+        assertThat(expiring).extracting(n -> n.get("channel").asString())
+                .containsExactlyInAnyOrder("IN_APP", "EMAIL");
+        assertThat(expiring).allSatisfy(n -> {
             assertThat(n.get("recipientId").asString()).isEqualTo(owner.toString());
-            assertThat(n.get("channel").asString()).isEqualTo("IN_APP");
-            assertThat(n.get("params").get("url").asString()).isEqualTo("/dashboard/listings/" + id);
+            assertThat(n.get("params").get("url").asString())
+                    .isEqualTo("/dashboard/listings/" + id + "?action=refresh");
+            assertThat(n.get("params").get("ref").asString()).isEqualTo(ref);
             assertThat(n.get("params").get("listingTitle").asString()).isEqualTo("Bright 2 BHK near the metro");
             assertThat(n.get("params").get("expiresOn").asString()).isNotBlank();
         });
 
         jdbc.update("UPDATE properties SET expires_at = now() - interval '1 minute' WHERE id = ?", id);
-        assertThat(propertyService.expire(id)).isTrue();
+        var run = runExpiryJob(admin);
+        assertThat(run.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(run.getBody().get("expired").asInt()).isGreaterThanOrEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT status FROM properties WHERE id = ?", String.class, id))
+                .isEqualTo("EXPIRED");
         assertThat(propertyService.expire(id)).isFalse();
-        assertThat(notifications(id, "listing.expired")).singleElement()
-                .satisfies(n -> assertThat(n.get("params").get("url").asString())
-                        .isEqualTo("/dashboard/listings/" + id));
+        List<JsonNode> expired = notifications(id, "listing.expired");
+        assertThat(expired).extracting(n -> n.get("channel").asString())
+                .containsExactlyInAnyOrder("IN_APP", "EMAIL");
+        assertThat(expired).allSatisfy(n -> assertThat(n.get("params").get("url").asString())
+                .isEqualTo("/dashboard/listings/" + id));
         assertThat(notifications(other, "listing.expiring")).isEmpty();
+
+        // Reposting an expired listing is not a first publish either.
+        http.post().uri("/api/v1/properties/{id}/repost", id).header("Authorization", ownerToken).retrieve()
+                .toBodilessEntity();
+        assertThat(notifications(id, "listing.live")).hasSize(2);
+
+        // Admins only.
+        assertThat(runExpiryJob(ownerToken).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    private org.springframework.http.ResponseEntity<JsonNode> runExpiryJob(String token) {
+        return http.post().uri("/api/v1/admin/listings/jobs/expiry/run").header("Authorization", token).retrieve()
+                .toEntity(JsonNode.class);
     }
 
     private List<JsonNode> notifications(UUID listing, String template) {

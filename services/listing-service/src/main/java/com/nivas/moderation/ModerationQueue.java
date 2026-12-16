@@ -149,7 +149,9 @@ public class ModerationQueue {
             case REPORTS -> "EXISTS (SELECT 1 FROM listing_reports r WHERE r.property_id = p.id AND r.status = 'OPEN')";
             case NEW_SELLERS -> "EXISTS (SELECT 1 FROM listing_flags f WHERE f.property_id = p.id "
                     + "AND f.code = 'NEW_SELLER' AND f.resolved_at IS NULL AND f.acknowledged_at IS NULL)";
-            case AUTO_FLAGGED -> "EXISTS (SELECT 1 FROM listing_flags f WHERE f.property_id = p.id "
+            // A flagged draft (a confirmed price warning) waits until it is published.
+            case AUTO_FLAGGED -> "p.status <> 'DRAFT' AND EXISTS (SELECT 1 FROM listing_flags f "
+                    + "WHERE f.property_id = p.id "
                     + "AND f.code <> 'NEW_SELLER' AND f.resolved_at IS NULL AND f.acknowledged_at IS NULL)";
         };
     }
