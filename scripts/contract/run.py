@@ -97,10 +97,9 @@ def main(argv=None) -> int:
             print(f"FAIL    fixture {e}")
         for s in stale:
             print(f"FAIL    fixture file {s} is out of date: run --build-fixtures")
-        unknown = [k for k in pending if not any(c.id == k or (k.endswith('*') and c.id.startswith(k[:-1]))
-                                                 for c in checks)]
+        unknown = runner.validate_pending_file(runner.PENDING_FILE, {c.id for c in checks})
         for k in unknown:
-            print(f"FAIL    pending.json entry {k!r} matches no check")
+            print(f"FAIL    pending.json {k}")
         ok = not errs and not stale and not unknown
         print(f"{n} fixtures in {len(fixtures.load())} files: {'valid' if ok else 'INVALID'}")
         return 0 if ok else 1

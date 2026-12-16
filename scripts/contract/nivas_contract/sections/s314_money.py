@@ -88,7 +88,9 @@ BILLING = Check(Obj(required={"legalName": Str(), "gstin": Nullable(Str()), "add
                                                             gst.state_code(v["gstin"]) == v.get("stateCode"))
                 else "gstin fails the checksum or stateCode is not derived from it", "GSTIN")
 
-SHAPES = {"Packages": PACKAGES, "CheckoutRequest": CHECKOUT_REQ, "Checkout": CHECKOUT, "ConfirmRequest": CONFIRM_REQ,
+BILLING_JOB = Obj(required={"job": Str(enum=["order-expiry"]), "expired": Int(min=0)})
+
+SHAPES = {"BillingJob": BILLING_JOB, "Packages": PACKAGES, "CheckoutRequest": CHECKOUT_REQ, "Checkout": CHECKOUT, "ConfirmRequest": CONFIRM_REQ,
           "OrderStatus": ORDER_STATUS, "Order": ORDER, "Delivery": DELIVERY, "DeliveryCsv": CSV,
           "MyPlacements": MY_PLACEMENTS, "MoveRequest": MOVE_REQ, "Placement": PLACEMENT, "BillingDetails": BILLING,
           "Pdf": Str()}
@@ -119,6 +121,18 @@ def webhook_example():
             "headers": {"Content-Type": "application/json", "X-Razorpay-Signature": sig,
                         "X-Razorpay-Event-Id": "evt_QA1Fixture0001"},
             "note": "signature = hex HMAC-SHA256(secret, raw body); 64 KB cap (413); amount/currency checked"}
+
+
+def bad_signature_webhook() -> dict:
+    """A capture for an order nobody has, signed with the wrong secret on both gateways' headers (DEC-63)."""
+    body = json.loads(webhook_example()["rawBody"])
+    body.update(account_id="acc_QA1BadSignature", created_at=1797433261)
+    body["payload"]["payment"]["entity"].update(id="pay_QA1BadSignature", order_id="order_QA1BadSignature")
+    return body
+
+
+BAD_SIGNATURE_HEADERS = {"X-Razorpay-Signature": "0" * 64, "X-Razorpay-Event-Id": "evt_QA1BadSignature",
+                         "X-Nivas-Signature": "0" * 64}
 
 
 def checkout_signature(order_id: str, payment_id: str, secret: str = "dev-only-razorpay-key-secret-change-me") -> str:
@@ -242,8 +256,26 @@ def _fixtures():
                                req_headers={k: v for k, v in EXAMPLES["razorpayWebhook"]["headers"].items()
                                             if k != "Content-Type"},
                                notes="send rawBody byte for byte; the response body is not specified")
-    F["admin.billing.job"] = fx("NoBody", 202, None, method="POST", path="/api/v1/admin/billing/jobs/order-expiry/run",
-                                auth="A", notes="404 when NIVAS_ENV=production")
+    # DEC-63 and BE2-08: a bad signature is 401 (the provider retries), the body is capped at 64 KiB, and more than
+    # 30 bad signatures a minute from one address is 429. Razorpay reads X-Razorpay-Signature, the mock gateway
+    # X-Nivas-Signature only.
+    F["payments.webhook.invalid_signature"] = err(
+        "invalid_signature", 401, "The webhook signature is not valid", method="POST", path="/api/v1/payments/webhook",
+        req=bad_signature_webhook(), notes="stored as {bodySha256, bodyBytes, signatureSha256} only; nothing paid")
+    F["payments.webhook.payload_too_large"] = err(
+        "payload_too_large", 413, "The webhook body is larger than 64 KiB", method="POST",
+        path="/api/v1/payments/webhook", scenario="webhook-too-large", notes="also for a chunked body")
+    F["payments.webhook.rate_limited"] = err(
+        "rate_limited", 429, "Too many requests", method="POST", path="/api/v1/payments/webhook",
+        headers={"Retry-After": "60"}, scenario="webhook-bad-signature-flood",
+        notes="more than 30 bad signatures a minute from one address")
+    F["checkout.idempotency_key_reused"] = err(
+        "idempotency_key_reused", 409, "This Idempotency-Key was already used for a different checkout",
+        method="POST", path="/api/v1/checkout", auth="S", scenario="idempotency-key-reused",
+        notes="the same key with the same purchase answers the first order again; a malformed key is 400")
+    F["admin.billing.job"] = fx("BillingJob", 202, {"job": "order-expiry", "expired": 0}, method="POST",
+                                path="/api/v1/admin/billing/jobs/order-expiry/run", auth="A",
+                                notes="404 when NIVAS_ENV=production; plan-expiry is 404 until BE2-22")
     # boosts
     F["placements.mine"] = fx("MyPlacements", 200, [dict(placement, surfaceName="Top of search", impressions=98,
                                                          clicks=4, ctr=0.0408, leads=1, days=days,
@@ -359,6 +391,12 @@ def c_admin_cancel_seeker(ctx, a):
               403, "forbidden")
 
 
+def c_webhook_bad_signature(ctx, a):
+    """DEC-63: a wrongly signed webhook is 401 invalid_signature (it was 200), whichever gateway is configured."""
+    r = ctx.request("POST", "/payments/webhook", body=bad_signature_webhook(), headers=BAD_SIGNATURE_HEADERS)
+    a.problem(r, 401, "invalid_signature")
+
+
 def c_admin_jobs_seeker(ctx, a):
     a.problem(ctx.request("POST", "/admin/billing/jobs/order-expiry/run", auth="seeker"), 403, "forbidden")
 
@@ -390,6 +428,8 @@ CHECKS = [
     LiveCheck("3.14.delivery-not-mine", "someone else's delivery report -> 404", c_delivery_not_mine),
     LiveCheck("3.14.placements-mine-anonymous", "GET /placements/mine anonymous -> 401", c_placements_mine_anon),
     LiveCheck("3.14.admin-placement-cancel-seeker", "admin placement cancel as seeker -> 403", c_admin_cancel_seeker),
+    LiveCheck("3.14.webhook-bad-signature", "a wrongly signed payment webhook -> 401 invalid_signature (DEC-63)",
+              c_webhook_bad_signature, writes=True),
     LiveCheck("3.14.admin-billing-jobs-seeker", "admin billing job as seeker -> 403", c_admin_jobs_seeker, writes=True),
     LiveCheck("3.14.billing-details-get", "GET /me/billing-details -> 200 or 204, private", c_billing_get),
     LiveCheck("3.14.billing-details-invalid-gstin", "PUT an invalid GSTIN -> 400 invalid_gstin", c_billing_invalid,

@@ -267,12 +267,108 @@ class Ctx:
                       "(the seeded closed listing arrives with QA1-D)")
 
 
+# DEC-75: a pending line names an open item by id, the lane that fixes it and its priority.
+LANES = ("be1", "be2", "be3", "fe1", "fe2", "qa1", "qa2")
+PRIORITIES = ("P0", "P1", "P2")
+PENDING_ITEM = re.compile(r"""^(?:
+      (?P<ticket>(?:BE[1-3]|FE[12])-\d{2})          # backlog ticket: BE1-10
+    | (?P<qa>QA[12]-[A-Z]{1,2})                      # QA backlog ticket: QA1-D
+    | (?P<defect>W\d+-QA[12]-(?:BE[1-3]|FE[12])-\d+) # filed defect: W2-QA1-BE2-1
+    | (?P<web>W\d+-(?:BE[1-3]|FE[12]|QA[12])-\d+)    # review finding: W1-FE1-1
+    | (?P<lane>[BFQ][1-3]-W\d+-\d+)                   # review finding: B1-W1-3, Q1-W1-2
+)$""", re.X)
+PENDING_KEYS = {"ticket", "owner", "priority", "note"}
+
+
+def item_owner(item: str) -> str | None:
+    """The lane that owns an item id (BE2-04 -> be2, B1-W1-3 -> be1, W2-QA1-BE2-1 -> be2)."""
+    m = PENDING_ITEM.match(item)
+    if not m:
+        return None
+    if m["ticket"] or m["qa"] or m["web"]:
+        return item.split("-")[-2 if m["web"] else 0].lower()
+    if m["defect"]:
+        return item.split("-")[2].lower()
+    return {"B": "be", "F": "fe", "Q": "qa"}[item[0]] + item[1]
+
+
+def parse_pending_value(value: str) -> dict:
+    """The it-pending.properties form: 'BE1-10[,B1-W1-3] | owner=be1 | priority=P1[ | note]'."""
+    parts = [p.strip() for p in value.split("|")]
+    entry: dict = {"ticket": parts[0]}
+    notes = []
+    for part in parts[1:]:
+        k, sep, v = part.partition("=")
+        if sep and k.strip() in ("owner", "priority"):
+            entry[k.strip()] = v.strip()
+        else:
+            notes.append(part)
+    if notes:
+        entry["note"] = " | ".join(notes)
+    return entry
+
+
+def pending_problems(key: str, value) -> list[str]:
+    """Why a pending line breaks DEC-75 (empty when it is fine). The caller checks the key names a check."""
+    if isinstance(value, str):
+        value = parse_pending_value(value)
+    if not isinstance(value, dict):
+        return ["the value is not an object {ticket, owner, priority, note?}"]
+    problems = [f"unknown field {k!r}" for k in value if k not in PENDING_KEYS]
+    items = [i.strip() for i in str(value.get("ticket", "")).split(",") if i.strip()]
+    if not items:
+        problems.append("names no ticket, review finding or filed defect")
+    for i in items:
+        if not PENDING_ITEM.match(i):
+            problems.append(f"{i!r} is not a backlog ticket, review finding or filed defect id")
+    owner = value.get("owner")
+    if owner not in LANES:
+        problems.append(f"owner {owner!r} is not one of {', '.join(LANES)}")
+    elif items and all(PENDING_ITEM.match(i) for i in items) and owner not in {item_owner(i) for i in items}:
+        problems.append(f"owner {owner} fixes none of {', '.join(items)}")
+    if value.get("priority") not in PRIORITIES:
+        problems.append(f"priority {value.get('priority')!r} is not P0, P1 or P2")
+    if "note" in value and not isinstance(value["note"], str):
+        problems.append("note is not text")
+    return problems
+
+
+def pending_key_matches(key: str, check_ids) -> bool:
+    if key.endswith("*"):
+        return any(c.startswith(key[:-1]) for c in check_ids)
+    return key in check_ids
+
+
+def validate_pending_file(path: Path, check_ids) -> list[str]:
+    """Every problem in a *pending.json file: a line without an allowed id, owner or priority, or no real check."""
+    data = json.loads(path.read_text())
+    out = []
+    for key, value in data.items():
+        if key.startswith("_"):
+            continue
+        if not pending_key_matches(key, check_ids):
+            out.append(f"{key}: matches no check")
+        if not isinstance(value, dict):
+            out.append(f"{key}: write it as {{\"ticket\": ..., \"owner\": ..., \"priority\": ..., \"note\": ...}}")
+            continue
+        out.extend(f"{key}: {p}" for p in pending_problems(key, value))
+    return out
+
+
 def load_pending(path: Path | None = None) -> dict:
     path = path or PENDING_FILE
     if not path.exists():
         return {}
     data = json.loads(path.read_text())
     return {k: v for k, v in data.items() if not k.startswith("_")}
+
+
+def describe_pending(value) -> str:
+    """'BE1-10 (be1, P1) note' for reports, JUnit and --list."""
+    if isinstance(value, str):
+        value = parse_pending_value(value)
+    text = f"{value.get('ticket', '?')} ({value.get('owner', '?')}, {value.get('priority', '?')})"
+    return text + (f" {value['note']}" if value.get("note") else "")
 
 
 def waiting_on(pending: dict, check_id: str) -> str | None:
@@ -283,8 +379,7 @@ def waiting_on(pending: dict, check_id: str) -> str | None:
                 best = (key, v)
     if best is None:
         return None
-    v = best[1]
-    return v if isinstance(v, str) else v.get("waitingOn", "?")
+    return describe_pending(best[1])
 
 
 def run_checks(ctx: Ctx, checks: list[LiveCheck], pending: dict) -> list[Result]:
@@ -340,6 +435,13 @@ def report(results: list[Result], out=None, verbose: bool = False, pending_name:
             line += f"\n          {d}"
         print(line, file=out)
     total = len(results)
+    waiting = [r for r in results if r.status == "PENDING"]
+    if waiting:
+        # DEC-75 (e): every run prints its pending list with id, owner, priority and the first failure line
+        print(f"\npending ({pending_name}):", file=out)
+        for r in waiting:
+            first = (r.detail or "").split("; ")[0][:200]
+            print(f"  {r.check.id}  {r.waiting_on}  | {first}", file=out)
     summary = ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
     print(f"\n{total} checks: {summary}", file=out)
     return counts

@@ -1,6 +1,5 @@
 """scripts/uat: placements.py (QA1-J), vendors.py (QA1-K) and trust.py (QA1-L) wiring, without a stack."""
 import importlib.util
-import json
 import pathlib
 import subprocess
 import sys
@@ -26,40 +25,11 @@ runner = placements.runner
 
 
 class PendingFilesTest(unittest.TestCase):
-    def test_every_pending_line_names_a_real_row_and_a_ticket(self):
-        ids = {c.id for c in placements.CHECKS} | {"uat.placements.UAT-141"}
-        data = json.loads((UAT / "placements-pending.json").read_text())
-        for key, value in data.items():
-            if key.startswith("_"):
-                continue
-            with self.subTest(key=key):
-                self.assertIn(key, ids)
-                self.assertRegex(value, r"BE\d-\d+")
+    """The DEC-75 form of every UAT pending line is checked in test_pending_lines.py."""
 
-    def test_vendor_pending_lines_name_real_rows(self):
-        ids = {c.id for c in vendors.CHECKS}
-        data = json.loads((UAT / "vendors-pending.json").read_text())
-        for key, value in data.items():
-            if not key.startswith("_"):
-                with self.subTest(key=key):
-                    self.assertIn(key, ids)
-                    self.assertRegex(value, r"BE\d-\d+")
-
-    def test_trust_pending_lines_name_real_rows(self):
-        ids = {c.id for c in trust.CHECKS}
-        data = json.loads((UAT / "trust-pending.json").read_text())
-        for key, value in data.items():
-            if not key.startswith("_"):
-                with self.subTest(key=key):
-                    self.assertIn(key, ids)
-                    self.assertRegex(value, r"\b(BE\d-\d+|B\d-W\d-\d+)")  # a ticket or a review fix
-
-    def test_every_trust_row_is_listed_or_reads_only(self):
-        """A row that is not pending must be runnable today; all of QA1-L's rows wait on a ticket."""
-        data = json.loads((UAT / "trust-pending.json").read_text())
+    def test_trust_rows_are_unique_and_name_their_uat_row(self):
         rows = [c.id for c in trust.CHECKS if c.id != "uat.trust.teardown"]
         self.assertEqual(len(rows), len(set(rows)))
-        self.assertEqual(sorted(r for r in rows if r not in data), [])
         for c in trust.CHECKS:
             self.assertTrue(c.title.startswith(c.id.rsplit(".", 1)[-1]), c.id)
 

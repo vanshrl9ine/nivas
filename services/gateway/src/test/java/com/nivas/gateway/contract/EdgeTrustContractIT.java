@@ -189,6 +189,22 @@ class EdgeTrustContractIT {
     }
 
     /**
+     * §3.11 / BE2-16: link-click intake is a POST that only the website's own server may make (analytics answers
+     * 401 {@code edge_only} unless the gateway marks the request trusted). After B1-W1-2 the gateway marks only
+     * reads, so every promoted click from the web's {@code /r/} handler is refused and nothing is counted. Filed as
+     * W2-QA1-BE1-2; whichever side carries the fix, the click intake must still learn that the website sent it.
+     */
+    @Test
+    @Order(9)
+    void theWebsitesClickIntakeIsMarkedTrusted() throws Exception {
+        HttpResponse<String> r = send("POST", "/api/v1/analytics/promotion-clicks",
+                Map.of("X-Nivas-Edge-Key", EDGE_KEY));
+        assertThat(r.body()).startsWith("analytics|").doesNotContain(EDGE_KEY);
+        assertThat(header(r.body(), "x-nivas-edge-trusted")).as("a click sent by the website's server")
+                .isEqualTo("true");
+    }
+
+    /**
      * Review B1-W1-2: the edge key lifts read limits only. A POST with the key is not marked trusted downstream
      * (the services' write buckets then key on the client address) and is held to the per-IP flood limit, so an
      * anonymous enquiry sent through the web server, or with a leaked key, still gets 429.
@@ -302,12 +318,9 @@ class EdgeTrustContractIT {
                 throw new TestAbortedException("PENDING " + id + " waiting on " + ticket + ": "
                         + why.substring(0, Math.min(400, why.length())), e);
             }
-            String fixed = "FIXED " + id + " passes but is listed as waiting on " + ticket
-                    + ": delete its line in scripts/contract/it-pending.properties";
-            if (STRICT) {
-                throw new AssertionError(fixed);
-            }
-            System.out.println(fixed);
+            // DEC-75 (a): a listed test that passes fails the build, strict or not, until its line is deleted
+            throw new AssertionError("FIXED " + id + " passes but is listed as waiting on " + ticket
+                    + ": delete its line in scripts/contract/it-pending.properties");
         }
 
         static String waitingOn(String id) {

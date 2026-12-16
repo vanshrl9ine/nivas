@@ -34,7 +34,7 @@ python3 scripts/smoke-api.py --list                           # checks and the t
   gating and no paid "verified"; `/internal/**` and `/actuator/prometheus` not reachable at the edge; the
   gateway's problem+json; the test-data guard; a phone/email scan over every anonymous GET body; and
   `X-Robots-Tag: noindex` on every response.
-- Lines: `PASS`, `FAIL`, `WARN` (the test-data guard outside `--rc`), `PENDING` (waiting on a ticket listed in
+- Lines: `PASS`, `FAIL`, `WARN` (the test-data guard outside `--rc`), `PENDING` (waiting on an open item listed in
   `contract/smoke-pending.json`), `FIXED` (listed but passes: delete the line), `NOTRUN` (needs `--write`,
   `--gone-ref`, credentials). Exit 1 on any `FAIL`; `--strict` also fails on `PENDING`, `FIXED`, `NOTRUN`.
 - `--write` registers `e2e+qa1-<runId>-{owner,seeker}@nivas.test`, publishes `E2E qa1-<runId> smoke 2 BHK`,
@@ -102,6 +102,15 @@ python3 scripts/demo-billing.py                                           # paid
 - Tests: `python3 -m unittest scripts/contract/tests/test_seed_scripts.py` (an in-process fake API; never the
   shared stack).
 
+## UAT stacks with round-1 data
+
+On a stack migrated from round-1 data, before any UAT script: as ADMIN run
+`POST /api/v1/admin/listings/snapshots/republish` (B1-W1-4, answers `{"republished": n}`) and
+`POST /api/v1/admin/users/republish` (B3-W1-2, answers `{"published": n}`), wait for consumer lag 0 on
+`nivas.listing.v1` and `nivas.user.v1`, then rebuild search (`docs/runbooks/launch-backfill.md` step 2). Without it,
+lead and listing do not know pre-existing users (reveals of verified sellers are 403) and SEO ETags and search
+cards miss round-2 fields. A fresh stack seeded with `seed-demo.py` needs neither.
+
 ## Placement UAT (`uat/placements.py`, QA1-J)
 
 ```sh
@@ -120,7 +129,7 @@ python3 scripts/uat/placements.py --read-only                            # gate 
   then closes (UAT-171 reads its release and credit note). UAT-238 runs last whatever failed: ADMIN cancels every
   placement the run bought, archives the run's listings and compares free slots with the snapshot taken first.
 - Needs: the fixture manifest (`--fixtures`), ADMIN credentials for UAT-167/238, `--surfaces-live` and
-  `--email-enabled` matching the stack (UAT-139). Rows waiting on a ticket are in `uat/placements-pending.json`.
+  `--email-enabled` matching the stack (UAT-139). Rows waiting on an open item are in `uat/placements-pending.json`.
   UAT-164 (alert negatives) and UAT-168 (ineligible days, needs a backdating trigger) report NOTRUN with the
   reason.
 
@@ -185,12 +194,30 @@ python3 scripts/uat/trust.py --only UAT-212,UAT-215 --junit trust.xml
 
 Launch-contract integration tests live next to each service's own ITs
 (`services/<svc>/src/test/java/com/nivas/contract/*ContractIT.java`, gateway in `com.nivas.gateway.contract`) and
-run with every `./mvnw verify`. Tests that wait on an unmerged ticket are listed in
-`contract/it-pending.properties` (`Class.method = ticket`, or `Class.* = ticket`): a listed test that fails is
-reported as skipped with `PENDING … waiting on <ticket>: <first failure line>`; one that passes prints `FIXED … delete
-its line`. `-Dnivas.pending.strict=true` (or `NIVAS_PENDING_STRICT=true`) fails both, for release candidates
-(DEC-33). Delete a line in the change that lands the feature; never add one to hide a regression.
-`python3 -m unittest discover -s scripts/contract/tests` checks that every line names a real test and a ticket.
+run with every `./mvnw verify`. Tests that wait on an open item are listed in `contract/it-pending.properties`
+(`Class.method = BE1-10 | owner=be1 | priority=P1[ | note]`, or `Class.* = …`): a listed test that fails is reported
+as skipped with `PENDING … waiting on <value>: <first failure line>`; one that passes fails the build with `FIXED …
+delete its line` (DEC-75 a). `-Dnivas.pending.strict=true` (or `NIVAS_PENDING_STRICT=true`) also fails the pending
+ones, for release candidates (DEC-33). Delete a line in the change that lands the item; never add one to hide a
+regression.
+
+### Pending lines (DEC-75)
+
+Every pending list (`contract/pending.json`, `contract/smoke-pending.json`, `contract/it-pending.properties`,
+`uat/*-pending.json`) names, for each check, one or more open items by id, the lane that fixes them and a
+priority. In JSON: `"check.id": { "ticket": "BE2-20", "owner": "be2", "priority": "P1", "note": "…" }` (several
+ids comma-separated); in the properties file the same after `=`, separated by `|`.
+- Allowed ids: an unmerged backlog ticket (`BE1-10`, `QA1-D`), an open review finding (`B1-W1-3`, `Q1-W1-2`,
+  `W1-FE1-1`) or a defect filed in `TEAM/requests/qa1-to-<lane>.md` (`W2-QA1-BE1-2`). Never a decision (`DEC-64`)
+  or free text. The owner must own one of the ids; priority is P0, P1 or P2 (test-strategy 6.2; BLOCKING or S1
+  is P0, fixed in the wave it is filed).
+- At each wave integration qa1 deletes the backend lines whose item merged; a check that still fails gets a new
+  filed defect, unless it passed before on the target branch: then it is a regression and is never listed.
+- Lines describe the integration branch: against a stack built from an older commit (the shared stack) checks
+  whose item has merged since fail until that stack is redeployed.
+- Every run prints its pending list (id, item, owner, priority, first failure line).
+  `python3 -m unittest discover -s scripts/contract/tests` (`test_pending_lines.py`) fails on a line without an
+  allowed id, an owner or a priority, or that names no real check or test.
 
 ```sh
 ./mvnw -q -pl services/search-service -am verify -Dit.test=SearchContractIT   # one IT

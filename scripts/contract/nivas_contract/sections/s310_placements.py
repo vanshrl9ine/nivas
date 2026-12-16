@@ -238,7 +238,8 @@ def _fixtures():
         notes="forged, expired or another purpose: nothing in the batch counted")
     F["promotion-events.invalid_parameter"] = err(
         "invalid_parameter", 400, "At most 10 events", method="POST", path="/api/v1/analytics/promotion-events",
-        notes="more than 10 events or a malformed pageViewId")
+        notes="more than 10 events or a malformed pageViewId; the shape is checked before the tokens, so 11 events "
+              "with a bad token are invalid_parameter too (DEC-44)")
     F["promotion-clicks.live"] = fx("PromotionClickLive", 200, {"state": "LIVE", "ref": LISTINGS["P2"][1],
                                                                 "slug": slug_of("P2"), "citySlug": "bengaluru"},
                                     method="POST", path="/api/v1/analytics/promotion-clicks", auth="edge",
@@ -341,6 +342,16 @@ def c_events_too_many(ctx, a):
     a.problem(r, 400, "invalid_parameter")
 
 
+def c_events_too_many_bad_token(ctx, a):
+    """be2: the batch shape is checked before any token, so a bad token does not change the answer (DEC-44)."""
+    t = _fake_token()
+    body, sig = t.rsplit(".", 1)
+    forged = f"{body}.{'A' if sig[0] != 'A' else 'B'}{sig[1:]}"
+    events = [{"token": forged, "type": "IMPRESSION"}] + [{"token": _fake_token(i), "type": "IMPRESSION"}
+                                                          for i in range(1, 11)]
+    a.problem(_events(ctx, {"pageViewId": _pv(), "events": events}), 400, "invalid_parameter")
+
+
 def c_events_forged(ctx, a):
     t = _fake_token()
     body, sig = t.rsplit(".", 1)
@@ -408,6 +419,8 @@ CHECKS = [
     LiveCheck("3.10.internal-not-at-edge", "internal serve/live/stats paths are 404 at the gateway", c_internal),
     LiveCheck("3.11.events-malformed-page-view", "malformed pageViewId -> 400 invalid_parameter", c_events_malformed),
     LiveCheck("3.11.events-too-many", "11 events -> 400 invalid_parameter", c_events_too_many),
+    LiveCheck("3.11.events-too-many-bad-token", "11 events, one with a bad token -> 400 invalid_parameter",
+              c_events_too_many_bad_token),
     LiveCheck("3.11.events-forged", "forged signature -> 400 invalid_token", c_events_forged),
     LiveCheck("3.11.events-expired", "expired token -> 400 invalid_token", c_events_expired),
     LiveCheck("3.11.events-wrong-purpose", "token of another purpose -> 400 invalid_token", c_events_wrong_purpose),
