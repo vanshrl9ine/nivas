@@ -3,7 +3,8 @@
 - ``pii_findings(obj)``: Indian mobile numbers and email addresses anywhere in a
   parsed JSON value (keys and string values; URLs are skipped for the email rule
   only, because image names like ``photo@2x.jpg`` look like addresses). The
-  phone rules are the ones in test-strategy §2.3.
+  phone rules are the ones in test-strategy §2.3 (ten digits in a row, with or without +91/91, and the
+  formatted forms with one space or hyphen between groups: "+91 98765 43210", "98765-43210").
 - ``exponent_numbers(raw)``: numbers written with an exponent (``1.54E+7``);
   §3.0.1 says money is a plain JSON number.
 """
@@ -15,6 +16,9 @@ import re
 PHONE_PATTERNS = (
     re.compile(r"\+?91[ -]?[6-9]\d{9}(?!\d)"),
     re.compile(r"(?<![\w.+-])[6-9]\d{9}(?!\w)"),
+    # Formatted numbers: one optional space or hyphen between groups, as in our own display format
+    # "+91 98765 43210" and "98765-43210" (review Q1-W0-1).
+    re.compile(r"(?<![\w.+-])(?:\+?91[ -]?)?[6-9]\d{4}[ -]?\d{5}(?!\w)"),
 )
 EMAIL_PATTERN = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 _STRING = re.compile(r'"(?:\\.|[^"\\])*"')
@@ -44,7 +48,8 @@ def _walk(v, path, out):
     if isinstance(v, dict):
         for k, x in v.items():
             _scan_str(str(k), f"{path}<key {k}>", out)
-            if isinstance(x, int) and not isinstance(x, bool) and 6_000_000_000 <= x <= 9_999_999_999:
+            if isinstance(x, int) and not isinstance(x, bool) and (
+                    6_000_000_000 <= x <= 9_999_999_999 or 916_000_000_000 <= x <= 919_999_999_999):
                 if not any(m in str(k).lower() for m in _MONEY_KEYS):
                     out.append(f"{path}.{k}: phone-like number {_mask(str(x))}")
             _walk(x, f"{path}.{k}", out)
