@@ -126,6 +126,20 @@ class LeadServiceDedupeTest {
         verify(events).created(result);
     }
 
+    /** API-21: a seller asking about their own listing only inflates their own numbers. */
+    @Test
+    void ownersCannotEnquireAboutTheirOwnListing() {
+        UUID owner = UUID.randomUUID();
+        when(listing.isOwnedBy(owner)).thenReturn(true);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.create(listingId, request("9000000000"),
+                        AppUserPrincipal.fromClaims(owner, "o@example.test", Role.OWNER), null))
+                .isInstanceOf(com.nivas.common.exception.BadRequestException.class)
+                .hasMessageContaining("your own listing");
+        verify(leads, never()).saveAndFlush(any());
+        verifyNoInteractions(events);
+    }
+
     private Lead lead(String dedupeKey) {
         return new Lead(listing, null, "A", "a@example.test", "9876543210", null, null, null, dedupeKey);
     }

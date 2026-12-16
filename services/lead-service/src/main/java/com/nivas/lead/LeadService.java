@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.nivas.common.exception.BadRequestException;
 import com.nivas.common.PageResponse;
 import com.nivas.common.exception.NotFoundException;
 import com.nivas.config.LeadProperties;
@@ -83,6 +84,10 @@ public class LeadService {
         }
 
         ListingRef listing = listingDirectory.requireEnquirable(listingId);
+        if (LeadAccess.isOwner(listing, principal)) {
+            // It would only inflate the seller's own lead numbers.
+            throw new BadRequestException("You cannot send an enquiry about your own listing");
+        }
 
         try {
             return transactions.execute(status -> insertUnlessDuplicate(listing, seekerId, naturalKey, request,

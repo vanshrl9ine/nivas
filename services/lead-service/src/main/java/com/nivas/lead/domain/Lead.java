@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 
+import com.nivas.common.exception.BadRequestException;
 import com.nivas.common.AuditableEntity;
 import com.nivas.listing.ListingRef;
 
@@ -108,6 +109,9 @@ public class Lead extends AuditableEntity {
     public boolean moveTo(LeadStatus target) {
         if (status == target) {
             return false;
+        }
+        if (!status.canTransitionTo(target)) {
+            throw new BadRequestException("Cannot move an enquiry from " + status + " to " + target);
         }
         this.status = target;
         // A reminder to chase a lead that is closed or spam is only noise.
