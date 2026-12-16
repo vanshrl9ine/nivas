@@ -82,7 +82,7 @@ public class LeadEvents {
         ListingRef listing = lead.getListing();
         return new LeadEvent(lead.getId(), listing.getId(), listing.getOwnerId(), lead.getSeekerId(),
                 lead.getStatus().name(), listing.getTitle(), listing.getCity(), lead.getCreatedAt(),
-                lead.getFirstRespondedAt());
+                lead.getFirstRespondedAt(), lead.getVersion());
     }
 
     private static Map<String, String> params(Lead lead) {

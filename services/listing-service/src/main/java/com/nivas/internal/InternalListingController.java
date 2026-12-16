@@ -38,7 +38,14 @@ import io.swagger.v3.oas.annotations.Hidden;
 @RequestMapping("/internal")
 public class InternalListingController {
 
-    private static final UUID START = new UUID(Long.MIN_VALUE, Long.MIN_VALUE);
+    /**
+     * The smallest UUID as Postgres orders them: byte by byte, unsigned. Not
+     * {@code new UUID(Long.MIN_VALUE, Long.MIN_VALUE)}, the smallest in Java's
+     * signed order, which Postgres reads as {@code 80000000-…} — that started
+     * the walk halfway, and an index rebuild silently dropped every listing
+     * whose id began with 0–7.
+     */
+    private static final UUID START = new UUID(0L, 0L);
     static final int MAX_PAGE = 500;
 
     private final PropertyRepository properties;

@@ -12,6 +12,10 @@ import java.util.UUID;
  *
  * @param firstRespondedAt when the seller first moved the lead out of NEW; the
  *                         basis of the response-time metric
+ * @param version          the lead's committed row version. The envelope's
+ *                         aggregate is the listing (so a listing's leads share
+ *                         a partition), so its version cannot order one lead's
+ *                         events; this does. 0 when unknown.
  */
 public record LeadEvent(
         UUID leadId,
@@ -22,5 +26,6 @@ public record LeadEvent(
         String listingTitle,
         String city,
         Instant createdAt,
-        Instant firstRespondedAt) {
+        Instant firstRespondedAt,
+        long version) {
 }

@@ -42,6 +42,10 @@ public class SellerEntitlement {
     @Column(name = "as_of", nullable = false)
     private Instant asOf;
 
+    /** The producer's per-seller version; 0 until a versioned event arrives. */
+    @Column(name = "source_version", nullable = false)
+    private long sourceVersion;
+
     protected SellerEntitlement() {
     }
 
@@ -50,11 +54,25 @@ public class SellerEntitlement {
         this.asOf = Instant.EPOCH;
     }
 
-    /** @return false when {@code occurredAt} is older than what is already held */
+    /**
+     * Applies a change unless it is older than what is held.
+     *
+     * <p>Versioned events are ordered by version alone. {@code occurredAt} is
+     * only a fallback for an unversioned (version 0) event, such as one
+     * published before versions existed; it trusts the producer's clock.
+     *
+     * @return false when the change is older than what is already held
+     */
     public boolean apply(String packageCode, int listingLimit, boolean autoVerify, Instant validUntil,
-            Instant occurredAt) {
-        if (occurredAt.isBefore(asOf)) {
+            Instant occurredAt, long version) {
+        boolean stale = version > 0
+                ? version <= sourceVersion
+                : sourceVersion > 0 || occurredAt.isBefore(asOf);
+        if (stale) {
             return false;
+        }
+        if (version > 0) {
+            this.sourceVersion = version;
         }
         this.packageCode = packageCode;
         this.listingLimit = listingLimit;

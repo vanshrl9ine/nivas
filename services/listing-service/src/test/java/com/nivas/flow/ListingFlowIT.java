@@ -124,7 +124,8 @@ class ListingFlowIT {
     @Test
     void internalSnapshotWalkNeedsAServiceToken() {
         UUID id = create();
-        goLive(id);
+        var live = goLive(id);
+        assertThat(live.getStatusCode()).as("go live: %s", live.getBody()).isEqualTo(HttpStatus.OK);
 
         var asUser = http.get().uri("/internal/listings/{id}", id).header("Authorization", ownerToken)
                 .retrieve().toBodilessEntity();
@@ -135,6 +136,20 @@ class ListingFlowIT {
                 .retrieve().body(JsonNode.class);
         assertThat(page.get("items").valueStream().map(n -> n.get("id").asString()))
                 .contains(id.toString());
+
+        // Every live listing is reached, whatever its id: Postgres orders UUIDs
+        // as unsigned bytes, so a walk must start below 00000000-…, not at
+        // Java's signed minimum (which Postgres puts in the middle).
+        UUID low = UUID.fromString("00000000-0000-4000-8000-" + id.toString().substring(24));
+        // Children first: their foreign keys cascade on delete, not on update.
+        for (String child : List.of("property_amenities", "property_images", "property_price_changes")) {
+            jdbc.update("DELETE FROM " + child + " WHERE property_id = ?", id);
+        }
+        jdbc.update("UPDATE properties SET id = ? WHERE id = ?", low, id);
+        JsonNode again = http.get().uri("/internal/listings/snapshots?limit=500").header("Authorization", service)
+                .retrieve().body(JsonNode.class);
+        assertThat(again.get("items").valueStream().map(n -> n.get("id").asString()))
+                .contains(low.toString());
     }
 
     @Test

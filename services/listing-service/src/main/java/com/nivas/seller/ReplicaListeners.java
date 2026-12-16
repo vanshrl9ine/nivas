@@ -67,7 +67,7 @@ public class ReplicaListeners {
         UUID userId = change.userId();
         SellerEntitlement entitlement = entitlements.findById(userId).orElseGet(() -> new SellerEntitlement(userId));
         if (entitlement.apply(change.packageCode(), change.listingLimit(), change.autoVerify(),
-                change.validUntil(), event.occurredAt())) {
+                change.validUntil(), event.occurredAt(), event.aggregateVersion())) {
             entitlements.save(entitlement);
             log.info("Seller {} is now on {} ({} listings)", userId, change.packageCode(), change.listingLimit());
         }

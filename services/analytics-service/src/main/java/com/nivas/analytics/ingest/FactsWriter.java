@@ -127,8 +127,9 @@ public class FactsWriter {
         Instant createdAt = lead.createdAt() != null ? lead.createdAt() : occurredAt;
         boolean inserted = jdbc.sql("""
                 INSERT INTO lead_facts (lead_id, listing_id, owner_id, status, created_at, first_responded_at,
-                        last_event_at)
-                VALUES (:leadId, :listingId, :ownerId, :status, :createdAt, :firstRespondedAt, :occurredAt)
+                        last_event_at, last_version)
+                VALUES (:leadId, :listingId, :ownerId, :status, :createdAt, :firstRespondedAt, :occurredAt,
+                        :version)
                 ON CONFLICT (lead_id) DO NOTHING
                 """)
                 .param("leadId", lead.leadId())
@@ -138,6 +139,7 @@ public class FactsWriter {
                 .param("createdAt", timestamp(createdAt))
                 .param("firstRespondedAt", timestamp(lead.firstRespondedAt()))
                 .param("occurredAt", timestamp(occurredAt))
+                .param("version", lead.version())
                 .update() == 1;
 
         if (inserted) {
@@ -154,8 +156,13 @@ public class FactsWriter {
 
         jdbc.sql("""
                 UPDATE lead_facts SET
-                    status = CASE WHEN last_event_at <= :occurredAt AND :status IS NOT NULL
+                    -- Newest wins: by the lead's version when the event has
+                    -- one, by timestamp only for an unversioned (old) event.
+                    status = CASE WHEN :status IS NOT NULL AND (
+                                      (:version > 0 AND :version > last_version)
+                                      OR (:version = 0 AND last_version = 0 AND last_event_at <= :occurredAt))
                                   THEN :status ELSE status END,
+                    last_version = greatest(last_version, :version),
                     last_event_at = greatest(last_event_at, :occurredAt),
                     first_responded_at = coalesce(first_responded_at, :firstRespondedAt)
                 WHERE lead_id = :leadId
@@ -164,6 +171,7 @@ public class FactsWriter {
                 .param("status", new SqlParameterValue(Types.VARCHAR, lead.status()))
                 .param("occurredAt", timestamp(occurredAt))
                 .param("firstRespondedAt", timestamp(lead.firstRespondedAt()))
+                .param("version", lead.version())
                 .update();
         return false;
     }

@@ -110,14 +110,18 @@ class AnalyticsFlowIT {
         UUID old = UUID.randomUUID();
         Instant twentyDaysAgo = now.minus(Duration.ofDays(20));
         send(Topics.LEAD, EventTypes.LEAD_CREATED, listing, 0,
-                new LeadEvent(answered, listing, owner, UUID.randomUUID(), "NEW", "Flat", "Pune", now, null));
+                new LeadEvent(answered, listing, owner, UUID.randomUUID(), "NEW", "Flat", "Pune", now, null, 1));
         send(Topics.LEAD, EventTypes.LEAD_CREATED, listing, 0,
-                new LeadEvent(unanswered, listing, owner, UUID.randomUUID(), "NEW", "Flat", "Pune", now, null));
+                new LeadEvent(unanswered, listing, owner, UUID.randomUUID(), "NEW", "Flat", "Pune", now, null, 1));
         send(Topics.LEAD, EventTypes.LEAD_UPDATED, listing, 0,
                 new LeadEvent(answered, listing, owner, null, "CONTACTED", "Flat", "Pune", now,
-                        now.plus(Duration.ofMinutes(30))));
+                        now.plus(Duration.ofMinutes(30)), 2));
+        // A redelivered older event with the same timestamp: ordering by time
+        // alone would move the lead back to NEW; its version says it is older.
+        send(Topics.LEAD, EventTypes.LEAD_UPDATED, listing, 0,
+                new LeadEvent(answered, listing, owner, null, "NEW", "Flat", "Pune", now, null, 1));
         send(Topics.LEAD, EventTypes.LEAD_CREATED, listing, 0,
-                new LeadEvent(old, listing, owner, UUID.randomUUID(), "NEW", "Flat", "Pune", twentyDaysAgo, null));
+                new LeadEvent(old, listing, owner, UUID.randomUUID(), "NEW", "Flat", "Pune", twentyDaysAgo, null, 1));
 
         await().atMost(WAIT).untilAsserted(() -> {
             assertThat(count("SELECT coalesce(sum(views), 0) FROM listing_view_daily WHERE listing_id = :id", listing))
@@ -129,6 +133,18 @@ class AnalyticsFlowIT {
             assertThat(count("SELECT count(*) FROM listing_facts WHERE status = 'ACTIVE' AND locality_id = :id",
                     locality)).isEqualTo(6);
         });
+        // The stale v1 for the answered lead came after v2 on the same partition.
+        // A marker sent behind it proves it has been consumed, so the status
+        // check below is not just early.
+        UUID marker = UUID.randomUUID();
+        send(Topics.LEAD, EventTypes.LEAD_CREATED, listing, 0,
+                new LeadEvent(marker, listing, owner, UUID.randomUUID(), "NEW", "Flat", "Pune",
+                        now.minus(Duration.ofDays(400)), null, 1));
+        await().atMost(WAIT).untilAsserted(() -> assertThat(
+                count("SELECT count(*) FROM lead_facts WHERE lead_id = :id", marker)).isEqualTo(1));
+        assertThat(jdbc.sql("SELECT status FROM lead_facts WHERE lead_id = :id").param("id", answered)
+                .query(String.class).single()).isEqualTo("CONTACTED");
+
         // Both snapshots were consumed (the views topic proves the consumers are
         // running); the late v1 must not have replaced v2.
         await().atMost(WAIT).untilAsserted(() -> assertThat(jdbc

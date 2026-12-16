@@ -57,6 +57,7 @@ public class BillingService {
     private final ListingRefRepository listings;
     private final PlacementService placementService;
     private final OutboxRecorder outbox;
+    private final EntitlementVersions versions;
     private final Clock clock;
 
     public BillingService(SalesPackageRepository packageRepository,
@@ -64,12 +65,14 @@ public class BillingService {
             ListingRefRepository listings,
             PlacementService placementService,
             OutboxRecorder outbox,
+            EntitlementVersions versions,
             Clock clock) {
         this.packageRepository = packageRepository;
         this.subscriptionRepository = subscriptionRepository;
         this.listings = listings;
         this.placementService = placementService;
         this.outbox = outbox;
+        this.versions = versions;
         this.clock = clock;
     }
 
@@ -272,8 +275,10 @@ public class BillingService {
 
     private void record(EntitlementChanged change) {
         // Keyed by user: every entitlement event for one seller lands on one
-        // partition and is consumed in order.
-        outbox.record(Topics.BILLING, EventTypes.ENTITLEMENT_CHANGED, change.userId().toString(), 0, change);
+        // partition. The version lets a consumer ignore an older one even if
+        // it arrives later (a replay, or a relay that published out of order).
+        outbox.record(Topics.BILLING, EventTypes.ENTITLEMENT_CHANGED, change.userId().toString(),
+                versions.next(change.userId()), change);
     }
 
     public record Quota(String packageCode, int allowed, long used, long remaining) {

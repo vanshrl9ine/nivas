@@ -179,10 +179,12 @@ both, so services cannot drift apart.
   `monetization-service` for exactly that reason: the boundary was drawn
   around the transaction, not around a noun.
 
-- **Ordering is per aggregate, and not every aggregate has a version yet.**
-  Listing events carry the row version and are applied newest-wins.
-  Entitlement and lead events carry version 0 and are ordered by `occurredAt`,
-  which is good enough on one partition per key but not a guarantee.
+- **Every consumer orders by a version, which the producer must supply.**
+  Listing events carry the row version. An entitlement is not one row (it is
+  whichever subscription is current), so monetization keeps a per-seller
+  counter bumped in the same transaction. Lead events are keyed by listing for
+  partitioning, so the lead's own row version travels in the payload.
+  Timestamps are only a fallback for events that predate versions.
 
 ## Migrating existing data
 
