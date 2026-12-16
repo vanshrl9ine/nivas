@@ -182,14 +182,15 @@ public class DeliveryService {
                 sends, days, ineligible);
     }
 
-    /** The last day a placement ran or runs: today, the day before its release, or its last booked day. */
+    /** The last day a placement ran or runs: today, the day before its release or move, or its last booked day. */
     static LocalDate lastServedDay(Placement placement, LocalDate today) {
         LocalDate last = placement.getEndsOn().minusDays(1);
         if (today.isBefore(last)) {
             last = today;
         }
-        if (placement.getReleasedOn() != null && placement.getReleasedOn().minusDays(1).isBefore(last)) {
-            last = placement.getReleasedOn().minusDays(1);
+        LocalDate endedEarly = placement.endedEarlyOn();
+        if (endedEarly != null && endedEarly.minusDays(1).isBefore(last)) {
+            last = endedEarly.minusDays(1);
         }
         return last;
     }

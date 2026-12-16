@@ -60,6 +60,13 @@ public class PropertyDiscoveryService {
     /** The most similar homes one request returns; a larger {@code size} is capped (BE2-17, DEC-45). */
     public static final int MAX_SIMILAR = 12;
 
+    /**
+     * How many of the week's most-viewed listings a trending rail is chosen
+     * from. A city's rail filters the national ranking, so a small city needs
+     * this to be wide; past it, a listing is not trending anywhere.
+     */
+    static final int TRENDING_CANDIDATES = 500;
+
     private final ElasticsearchOperations operations;
     private final TrendingViews viewCounter;
     private final SuggestCityScope cityScope;
@@ -233,7 +240,27 @@ public class PropertyDiscoveryService {
      * other.
      */
     public List<PropertySummary> trending(int limit) {
-        List<TrendingViews.TrendingEntry> ranked = viewCounter.trendingToday(limit);
+        return hydrate(viewCounter.trendingToday(limit));
+    }
+
+    /**
+     * The home pages' trending rail (BE2-25, F-23): live listings with at
+     * least {@code minViews} views over the last seven days, most viewed
+     * first, in one city or (null) anywhere. The caller decides whether there
+     * are enough of them to show.
+     */
+    public List<PropertySummary> trendingThisWeek(String citySlug, long minViews, int limit) {
+        List<TrendingViews.TrendingEntry> qualifying = viewCounter.trendingThisWeek(TRENDING_CANDIDATES).stream()
+                .filter(entry -> entry.views() >= minViews)
+                .toList();
+        return hydrate(qualifying).stream()
+                .filter(summary -> citySlug == null || citySlug.equals(summary.citySlug()))
+                .limit(limit)
+                .toList();
+    }
+
+    /** Listings in the ranking's order; the ones no longer live are dropped. */
+    private List<PropertySummary> hydrate(List<TrendingViews.TrendingEntry> ranked) {
         if (ranked.isEmpty()) {
             return List.of();
         }

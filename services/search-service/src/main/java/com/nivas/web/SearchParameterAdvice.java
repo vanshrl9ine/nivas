@@ -34,7 +34,9 @@ import jakarta.validation.ConstraintViolationException;
  */
 @RestControllerAdvice(assignableTypes = { SearchController.class, DiscoveryController.class,
         HomeController.class, com.nivas.seo.SitemapBucketsController.class,
-        com.nivas.promoted.PromotedController.class })
+        com.nivas.promoted.PromotedController.class, com.nivas.stats.PlaceStatsController.class,
+        com.nivas.stats.InternalPriceStatsController.class, com.nivas.relax.RelaxationController.class,
+        com.nivas.map.MapController.class })
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class SearchParameterAdvice {
 
@@ -57,7 +59,8 @@ public class SearchParameterAdvice {
                 SearchApiException.INVALID_PARAMETER, detail, errors));
     }
 
-    @ExceptionHandler({ HandlerMethodValidationException.class, ConstraintViolationException.class })
+    @ExceptionHandler({ HandlerMethodValidationException.class, ConstraintViolationException.class,
+            org.springframework.web.bind.MissingServletRequestParameterException.class })
     public ResponseEntity<ProblemDetail> handleParameter(Exception ex) {
         return shared.handleApiException(SearchApiException.invalidParameter("A query parameter is not valid"));
     }

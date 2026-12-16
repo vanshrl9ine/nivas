@@ -18,6 +18,7 @@ import com.nivas.search.dto.SearchDtos.SortOption;
 import co.elastic.clients.elasticsearch._types.DistanceUnit;
 import co.elastic.clients.elasticsearch._types.FieldValue;
 import co.elastic.clients.elasticsearch._types.GeoDistanceType;
+import co.elastic.clients.elasticsearch._types.GeoShapeRelation;
 import co.elastic.clients.elasticsearch._types.SortOptions;
 import co.elastic.clients.elasticsearch._types.SortOrder;
 import co.elastic.clients.elasticsearch._types.Time;
@@ -29,6 +30,7 @@ import co.elastic.clients.elasticsearch._types.query_dsl.FunctionScore;
 import co.elastic.clients.elasticsearch._types.query_dsl.FunctionScoreMode;
 import co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import co.elastic.clients.elasticsearch._types.query_dsl.TextQueryType;
+import co.elastic.clients.json.JsonData;
 
 /**
  * Turns a {@link SearchRequest} into an Elasticsearch query.
@@ -336,8 +338,27 @@ public class PropertyQueryBuilder {
         } else if (request.hasGeoPoint()) {
             filters.add(geoDistanceFilter(request));
         }
+        // A drawn area narrows whatever else applies, a box included (BE2-27).
+        if (request.hasPolygon()) {
+            filters.add(polygonFilter(request.polygonVertices()));
+        }
 
         return filters;
+    }
+
+    /**
+     * Listings inside a drawn polygon: a {@code geo_shape} query against the
+     * {@code geo_point} field (the {@code geo_polygon} query is gone from
+     * Elasticsearch 9). GeoJSON order is lon, lat, and the ring is closed here.
+     */
+    public static Query polygonFilter(List<double[]> vertices) {
+        List<List<Double>> ring = new ArrayList<>(vertices.size() + 1);
+        vertices.forEach(v -> ring.add(List.of(v[1], v[0])));
+        ring.add(List.of(vertices.getFirst()[1], vertices.getFirst()[0]));
+        Map<String, Object> shape = Map.of("type", "polygon", "coordinates", List.of(ring));
+        return Query.of(q -> q.geoShape(g -> g
+                .field("location")
+                .shape(sh -> sh.shape(JsonData.of(shape)).relation(GeoShapeRelation.Intersects))));
     }
 
     /**

@@ -110,14 +110,58 @@ public class PlacesClient {
         if (loaded == null) {
             return key;
         }
+        Locality locality = findLocality(loaded, null, key);
+        if (locality == null && citySlug != null) {
+            locality = findLocality(loaded, citySlug, key);
+        }
+        return locality == null ? null : locality.slug();
+    }
+
+    /**
+     * The locality this global slug ({@code bengaluru-koramangala}) or, within
+     * {@code citySlug}, URL slug ({@code koramangala}) denotes. With a city given,
+     * a global slug of another city's locality is not found. Empty when the
+     * directory has never loaded, too: callers check {@link #isLoaded()}.
+     */
+    public Optional<Locality> locality(String citySlug, String input) {
+        String key = Slugs.slugify(input == null ? "" : input.trim());
+        Loaded loaded = key.isEmpty() ? null : refreshIfStale();
+        if (loaded == null) {
+            return Optional.empty();
+        }
+        Locality locality = findLocality(loaded, citySlug, key);
+        if (locality != null && citySlug != null && !citySlug.equals(locality.citySlug())) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(locality);
+    }
+
+    /** Every locality of this city in the directory as loaded (empty before the first load). */
+    public List<Locality> localitiesOf(String citySlug) {
+        Loaded loaded = refreshIfStale();
+        if (loaded == null || citySlug == null) {
+            return List.of();
+        }
+        return loaded.directory().localities().stream().filter(l -> citySlug.equals(l.citySlug())).toList();
+    }
+
+    /** Whether the directory has loaded at least once; until then places are taken on trust. */
+    public boolean isLoaded() {
+        return refreshIfStale() != null;
+    }
+
+    private static Locality findLocality(Loaded loaded, String citySlug, String key) {
         for (Locality locality : loaded.directory().localities()) {
             if (key.equals(locality.slug())) {
-                return locality.slug();
+                return locality;
             }
         }
+        if (citySlug == null) {
+            return null;
+        }
         for (Locality locality : loaded.directory().localities()) {
-            if (citySlug != null && citySlug.equals(locality.citySlug()) && key.equals(locality.urlSlug())) {
-                return locality.slug();
+            if (citySlug.equals(locality.citySlug()) && key.equals(locality.urlSlug())) {
+                return locality;
             }
         }
         return null;
