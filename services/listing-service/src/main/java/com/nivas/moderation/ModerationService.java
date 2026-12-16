@@ -54,10 +54,15 @@ public class ModerationService {
     private final OutboxRecorder outbox;
     private final Clock clock;
     private final Duration ackSla;
+    private final com.nivas.media.ListingMedia media;
+    private final com.nivas.media.MediaAttachments attachments;
 
     public ModerationService(PropertyRepository properties, PropertyService propertyService, ListingReports reports,
             ListingFlags flags, ModerationAudit audit, ModerationQueue queue, OutboxRecorder outbox, Clock clock,
-            @Value("${nivas.moderation.report-ack-sla:PT24H}") Duration ackSla) {
+            @Value("${nivas.moderation.report-ack-sla:PT24H}") Duration ackSla,
+            com.nivas.media.ListingMedia media, com.nivas.media.MediaAttachments attachments) {
+        this.media = media;
+        this.attachments = attachments;
         this.properties = properties;
         this.propertyService = propertyService;
         this.reports = reports;
@@ -94,7 +99,12 @@ public class ModerationService {
         propertyService.moderate(listing, property -> property.takeDown(reason.name(), now));
         List<UUID> reporters = reports.resolve(listingId, ReportStatus.ACTIONED, now);
         flags.resolve(listingId, now);
-        audit.record(listingId, adminId, ModerationAudit.Action.TAKEDOWN, reason.name(), note, now);
+        // B1-W2-6: the photos stop being the listing's; for a legal request or
+        // prohibited content their public files go at once.
+        boolean purge = reason == TakedownReason.LEGAL_REQUEST || reason == TakedownReason.PROHIBITED_CONTENT;
+        int photos = media.release(listingId, purge);
+        audit.record(listingId, adminId, ModerationAudit.Action.TAKEDOWN, reason.name(),
+                withMediaNote(note, photos, purge), now);
 
         Map<String, String> params = params(listing);
         params.put("reasonCode", reason.name());
@@ -114,7 +124,9 @@ public class ModerationService {
             throw new ConflictException("This listing was not taken down or held for review");
         }
         Instant now = clock.instant();
+        media.dropDeleted(listing);
         propertyService.restore(listing);
+        attachments.attached(listing);
         // Restoring a listing that reports hid means those reports were not founded:
         // left open, a single further report would hide it again at once.
         List<UUID> reporters = reports.resolve(listingId, ReportStatus.DISMISSED, now);
@@ -168,5 +180,20 @@ public class ModerationService {
         outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, listing.getId().toString(), 0,
                 new NotificationRequested("listing:" + listing.getId() + ":" + key, template, recipient, null,
                         "IN_APP", params));
+    }
+
+    private static String withMediaNote(String note, int photos, boolean purged) {
+        if (photos == 0) {
+            return note;
+        }
+        String media = purged ? photos + " photo(s) removed from public storage"
+                : photos + " photo(s) taken off; deleted after the grace period";
+        if (note == null || note.isBlank()) {
+            return media;
+        }
+        String suffix = " [" + media + "]";
+        // The column holds 1000 characters; the moderator's note gives way.
+        return note.length() + suffix.length() <= 1000 ? note + suffix
+                : note.substring(0, 1000 - suffix.length()) + suffix;
     }
 }

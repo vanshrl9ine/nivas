@@ -77,12 +77,14 @@ public class PropertyService {
     private final com.nivas.media.MediaAttachments attachments;
     private final com.nivas.moderation.ListingFlags flags;
     private final org.springframework.cache.CacheManager cacheManager;
+    private final com.nivas.media.ListingMedia listingMedia;
 
     public PropertyService(PropertyRepository propertyRepository, PropertyPriceChangeRepository priceChanges,
             LocalityRepository localityRepository, SellerProfileRepository sellers, ListingQuota quota,
             ListingSnapshots snapshots, ListingProperties settings, ListingExpiryNotices expiryNotices,
             Clock clock, PlaceDirectory places, com.nivas.media.MediaAttachments attachments,
-            com.nivas.moderation.ListingFlags flags, org.springframework.cache.CacheManager cacheManager) {
+            com.nivas.moderation.ListingFlags flags, org.springframework.cache.CacheManager cacheManager,
+            com.nivas.media.ListingMedia listingMedia) {
         this.propertyRepository = propertyRepository;
         this.priceChanges = priceChanges;
         this.localityRepository = localityRepository;
@@ -96,6 +98,7 @@ public class PropertyService {
         this.attachments = attachments;
         this.flags = flags;
         this.cacheManager = cacheManager;
+        this.listingMedia = listingMedia;
     }
 
     // -- reads ---------------------------------------------------------------
@@ -340,6 +343,8 @@ public class PropertyService {
         for (Property property : open) {
             property.archiveForDisabledSeller(now);
             saveAndPublish(property);
+            // Their photos stop being shown with it and are deleted after the grace period (B1-W2-6).
+            listingMedia.release(property.getId(), false);
             if (details != null) {
                 details.evict(property.getId());
             }

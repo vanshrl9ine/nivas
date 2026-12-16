@@ -107,6 +107,29 @@ public class MediaUploads {
     }
 
     /**
+     * Takes every upload off a listing that is taken down (review B1-W2-6); each
+     * starts its detached clock at {@code at}.
+     *
+     * @return the uploads taken off
+     */
+    public List<UUID> detachAll(UUID propertyId, Instant at) {
+        return jdbc.queryForList("""
+                UPDATE media_uploads SET attached_property_id = NULL, detached_at = ?
+                WHERE attached_property_id = ? RETURNING id
+                """, UUID.class, Timestamp.from(at), propertyId);
+    }
+
+    /** Which of these uploads are already deleted. */
+    public java.util.Set<UUID> deleted(Collection<UUID> ids) {
+        if (ids.isEmpty()) {
+            return java.util.Set.of();
+        }
+        return new java.util.HashSet<>(jdbc.queryForList(
+                "SELECT id FROM media_uploads WHERE id = ANY (?) AND status = 'DELETED'", UUID.class,
+                (Object) ids.toArray(UUID[]::new)));
+    }
+
+    /**
      * Uploads to clean up: never attached and older than {@code orphanBefore},
      * or taken off a listing before {@code detachedBefore}.
      */
