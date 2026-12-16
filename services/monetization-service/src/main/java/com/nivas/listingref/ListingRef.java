@@ -72,6 +72,10 @@ public class ListingRef {
     @Column(name = "bedrooms")
     private Short bedrooms;
 
+    /** The listing's public ref (BE2-22 notice links); null until its next snapshot after V12. */
+    @Column(name = "ref", length = 32)
+    private String ref;
+
     @Column(name = "source_version", nullable = false)
     private long sourceVersion;
 
@@ -106,6 +110,7 @@ public class ListingRef {
         this.listingType = snapshot.listingType() == null ? null : snapshot.listingType().name();
         this.propertyType = snapshot.propertyType() == null ? null : snapshot.propertyType().name();
         this.bedrooms = snapshot.bedrooms();
+        this.ref = truncate(snapshot.ref(), 32);
         this.sourceVersion = snapshot.version();
         this.updatedAt = Instant.now();
         return true;
@@ -174,6 +179,10 @@ public class ListingRef {
 
     public Short getBedrooms() {
         return bedrooms;
+    }
+
+    public String getRef() {
+        return ref;
     }
 
     public long getSourceVersion() {

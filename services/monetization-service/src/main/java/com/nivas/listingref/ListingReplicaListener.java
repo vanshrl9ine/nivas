@@ -8,6 +8,7 @@ import com.nivas.contracts.events.EventEnvelope;
 import com.nivas.contracts.events.EventTypes;
 import com.nivas.contracts.events.ListingSnapshot;
 import com.nivas.contracts.events.Topics;
+import com.nivas.billing.lifecycle.BillingNotices;
 import com.nivas.messaging.EventCodec;
 import com.nivas.messaging.InboxGuard;
 import com.nivas.placement.PlacementReleaseService;
@@ -29,9 +30,11 @@ public class ListingReplicaListener {
     private final InboxGuard inbox;
     private final ListingRefRepository listings;
     private final PlacementReleaseService releases;
+    private final BillingNotices notices;
 
     public ListingReplicaListener(EventCodec codec, InboxGuard inbox, ListingRefRepository listings,
-            PlacementReleaseService releases) {
+            PlacementReleaseService releases, BillingNotices notices) {
+        this.notices = notices;
         this.codec = codec;
         this.inbox = inbox;
         this.listings = listings;
@@ -51,11 +54,15 @@ public class ListingReplicaListener {
             throw new EventCodec.MalformedEventException("listing.changed without id, owner or status", null);
         }
         ListingRef ref = listings.findById(snapshot.id()).orElseGet(() -> new ListingRef(snapshot.id()));
+        boolean wasLive = ref.isActive();
         if (ref.apply(snapshot)) {
-            listings.save(ref);
+            listings.saveAndFlush(ref);
             // A listing that is no longer live gives its placements back (BE2-04).
             if (!ref.isActive()) {
                 releases.releaseForListing(ref.getId());
+            } else if (!wasLive) {
+                // Going live may have used the seller's last listing slot (BE2-22).
+                notices.quotaReachedIfFull(ref.getOwnerId());
             }
         }
     }

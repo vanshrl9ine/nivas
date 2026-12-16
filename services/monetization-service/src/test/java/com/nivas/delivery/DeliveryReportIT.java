@@ -43,6 +43,8 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.client.RestClient;
 
 import com.nivas.billing.gateway.MockPaymentGateway;
+import com.nivas.billing.lifecycle.BillingNoticeJob;
+import com.nivas.billing.lifecycle.BillingNotices;
 import com.nivas.client.ServiceTokenProvider;
 import com.nivas.contracts.events.EventTypes;
 import com.nivas.contracts.events.ListingSnapshot;
@@ -50,6 +52,7 @@ import com.nivas.contracts.events.Topics;
 import com.nivas.contracts.identity.Role;
 import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.messaging.EventCodec;
+import com.nivas.placement.PlacementService;
 import com.nivas.testsupport.Containers;
 import com.nivas.testsupport.RequiresDocker;
 import com.nivas.testsupport.TestTokens;
@@ -103,6 +106,12 @@ class DeliveryReportIT {
 
     @Autowired
     EventCodec codec;
+
+    @Autowired
+    BillingNoticeJob noticeJob;
+
+    @Autowired
+    PlacementService placementService;
 
     RestClient http;
 
@@ -275,6 +284,87 @@ class DeliveryReportIT {
     }
 
     // -- helpers ------------------------------------------------------------------------
+
+    /**
+     * BE2-22: a boost is announced when it starts, once, and when it ends, once, with what it delivered over
+     * the days it ran (F-08 totals).
+     */
+    @Test
+    void aBoostIsAnnouncedWhenItStartsAndWhenItEndsWithWhatItDelivered() {
+        UUID seller = UUID.randomUUID();
+        UUID listing = UUID.randomUUID();
+        String city = "Noticepur-" + UUID.randomUUID().toString().substring(0, 8);
+        String orderId = buy(seller, listing, city, "BOOST_CITY_HOME").path("orderId").asString();
+        UUID placement = placementsOf(orderId).getFirst();
+
+        noticeJob.boostsStarted();
+        noticeJob.boostsStarted();
+        List<JsonNode> started = notices(seller, BillingNotices.BOOST_STARTED);
+        assertThat(started).hasSize(1);
+        JsonNode params = started.getFirst().path("params");
+        assertThat(params.path("listingTitle").asString()).isEqualTo("A test home");
+        assertThat(params.path("listingId").asString()).isEqualTo(listing.toString());
+        assertThat(params.path("surface").asString()).isEqualTo("City home featured");
+        assertThat(params.path("orderId").asString()).isEqualTo(orderId);
+        assertThat(params.path("endsOn").asString()).isEqualTo(jdbc.queryForObject(
+                "SELECT ends_on::text FROM placements WHERE id = ?", String.class, placement));
+        assertThat(notices(seller, BillingNotices.BOOST_ENDED)).isEmpty();
+
+        // It ran for five days and ended today; today's figures are not its own.
+        LocalDate today = LocalDate.now(IST);
+        jdbc.update("UPDATE placements SET starts_on = ?, ends_on = ? WHERE id = ?", today.minusDays(5), today,
+                placement);
+        FIGURES.put(placement.toString(), Map.of(today.minusDays(3), new long[] { 5, 2, 1, 1 },
+                today.minusDays(1), new long[] { 3, 1, 0, 1 }, today, new long[] { 100, 50, 9, 1 }));
+        placementService.expireFinished();
+        noticeJob.boostsEnded();
+        noticeJob.boostsEnded();
+
+        List<JsonNode> ended = notices(seller, BillingNotices.BOOST_ENDED);
+        assertThat(ended).hasSize(1);
+        JsonNode totals = ended.getFirst().path("params");
+        assertThat(totals.path("impressions").asString()).isEqualTo("8");
+        assertThat(totals.path("clicks").asString()).isEqualTo("3");
+        assertThat(totals.path("leads").asString()).isEqualTo("1");
+        assertThat(totals.path("endedOn").asString()).isEqualTo(today.toString());
+        assertThat(totals.path("surface").asString()).isEqualTo("City home featured");
+        assertThat(ended.getFirst().toString()).doesNotContain("seeker", "phone", "email");
+    }
+
+    /** BE2-22: without analytics the end notice waits a day for the figures, then goes without them. */
+    @Test
+    void anEndNoticeWaitsADayForFiguresThenGoesWithoutThem() {
+        UUID seller = UUID.randomUUID();
+        UUID listing = UUID.randomUUID();
+        String city = "Quietpur-" + UUID.randomUUID().toString().substring(0, 8);
+        String orderId = buy(seller, listing, city, "BOOST_CITY_HOME").path("orderId").asString();
+        UUID placement = placementsOf(orderId).getFirst();
+        LocalDate today = LocalDate.now(IST);
+        jdbc.update("UPDATE placements SET starts_on = ?, ends_on = ? WHERE id = ?", today.minusDays(4), today,
+                placement);
+        placementService.expireFinished();
+
+        ANALYTICS_DOWN.set(true);
+        noticeJob.boostsEnded();
+        assertThat(notices(seller, BillingNotices.BOOST_ENDED)).isEmpty();
+
+        // Three days on, still nothing from analytics.
+        jdbc.update("UPDATE placements SET starts_on = ?, ends_on = ? WHERE id = ?", today.minusDays(7),
+                today.minusDays(3), placement);
+        noticeJob.boostsEnded();
+        List<JsonNode> ended = notices(seller, BillingNotices.BOOST_ENDED);
+        assertThat(ended).hasSize(1);
+        assertThat(ended.getFirst().path("params").has("impressions")).isFalse();
+        assertThat(ended.getFirst().path("params").path("listingTitle").asString()).isEqualTo("A test home");
+    }
+
+    private List<JsonNode> notices(UUID user, String template) {
+        return jdbc.queryForList("SELECT payload::text FROM outbox_events WHERE event_type = ? AND aggregate_id = ?",
+                String.class, EventTypes.NOTIFICATION_REQUESTED, user.toString()).stream()
+                .map(row -> JSON.readTree(row).path("payload"))
+                .filter(payload -> template.equals(payload.path("template").asString()))
+                .toList();
+    }
 
     private JsonNode buy(UUID seller, UUID listing, String city, String packageCode) {
         publishListing(listing, seller, city);
