@@ -141,13 +141,28 @@ public class ModerationService {
         return new AdminListing(listingId, listing.getStatus().name());
     }
 
-    /** The reports were not founded: close them and tell signed-in reporters. The listing is left as it is. */
+    /**
+     * The reports were not founded: close them and tell signed-in reporters. A
+     * live listing is left as it is; one the reports had hidden goes back live
+     * and its seller is told (review B1-W2-5), or it would stay hidden and out
+     * of every queue.
+     */
     @Transactional
     public void dismiss(UUID listingId, UUID adminId, String note) {
         Property listing = load(listingId);
         Instant now = clock.instant();
         List<UUID> reporters = reports.resolve(listingId, ReportStatus.DISMISSED, now);
         audit.record(listingId, adminId, ModerationAudit.Action.DISMISS, null, note, now);
+        if (listing.isHeldForReview()) {
+            propertyService.restore(listing);
+            audit.record(listingId, adminId, ModerationAudit.Action.RESTORE, null, null, now);
+            Map<String, String> params = params(listing);
+            params.put("outcome", "NO_ACTION");
+            params.put("outcomeText", "No action");
+            notify(listing, listing.getOwnerId(), TEMPLATE_OUTCOME, "outcome:" + listing.getOwnerId() + ":"
+                    + now.toEpochMilli(), params);
+            log.info("Listing {} is live again: its reports were dismissed", listingId);
+        }
         tellReporters(listing, reporters, "NO_ACTION", "No action", now);
     }
 
