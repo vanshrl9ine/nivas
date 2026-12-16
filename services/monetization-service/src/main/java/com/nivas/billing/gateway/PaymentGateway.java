@@ -60,17 +60,27 @@ public interface PaymentGateway {
      */
     String refund(String gatewayPaymentId, long amountPaise, String reference);
 
+    /** The public key the checkout widget is opened with (never a secret). */
+    String publicKey();
+
     /** What the client needs to open the provider's checkout. */
     record GatewayOrder(String gatewayOrderId, String publicKey, long amountPaise, String currency) {
     }
 
-    /** The normalised subset of a provider event that fulfilment cares about. */
+    /**
+     * The normalised subset of a provider event that fulfilment cares about.
+     * {@code amountPaise} and {@code currency} are what the provider says was
+     * captured; a capture that does not match its order is not fulfilled
+     * (BE2-08). Null when the provider's event does not state them.
+     */
     record WebhookEvent(
             String eventId,
             String eventType,
             String gatewayOrderId,
             String gatewayPaymentId,
             boolean paid,
-            String failureReason) {
+            String failureReason,
+            Long amountPaise,
+            String currency) {
     }
 }

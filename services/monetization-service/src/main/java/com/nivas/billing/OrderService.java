@@ -14,6 +14,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Pageable;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,6 +31,7 @@ import com.nivas.billing.dto.BillingDtos.InvoiceResponse;
 import com.nivas.billing.gateway.PaymentGateway;
 import com.nivas.billing.invoice.Invoice;
 import com.nivas.billing.creditnote.CreditNoteService;
+import com.nivas.billing.webhook.RejectedWebhookLimiter;
 import com.nivas.billing.invoice.InvoiceRepository;
 import com.nivas.billing.invoice.InvoiceService;
 import com.nivas.common.PageResponse;
@@ -70,6 +72,8 @@ public class OrderService {
 
     private final OrderPlacements orderPlacements;
     private final CreditNoteService creditNotes;
+    private final RejectedWebhookLimiter rejectedWebhooks;
+    private final JdbcClient jdbc;
 
     /** Placement periods are calendar dates in India, whatever the server's zone. */
     private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
@@ -96,9 +100,12 @@ public class OrderService {
             ListingLookup listings, PaymentGateway gateway, BillingService billingService,
             PlacementService placementService, CouponService couponService, InvoiceService invoiceService,
             InvoiceRepository invoiceRepository, OutboxRecorder outbox, SaleGate saleGate, Clock clock,
-            MeterRegistry meterRegistry, OrderPlacements orderPlacements, CreditNoteService creditNotes) {
+            MeterRegistry meterRegistry, OrderPlacements orderPlacements, CreditNoteService creditNotes,
+            RejectedWebhookLimiter rejectedWebhooks, JdbcClient jdbc) {
+        this.jdbc = jdbc;
         this.orderPlacements = orderPlacements;
         this.creditNotes = creditNotes;
+        this.rejectedWebhooks = rejectedWebhooks;
         this.orderRepository = orderRepository;
         this.eventRecorder = eventRecorder;
         this.listings = listings;
@@ -134,6 +141,29 @@ public class OrderService {
      */
     @Transactional
     public CheckoutResponse checkout(UUID userId, CheckoutRequest request) {
+        return checkout(userId, request, null);
+    }
+
+    /**
+     * @param idempotencyKey the buyer's {@code Idempotency-Key}, or null. The
+     *                       same key answers the same order (BE2-08): checkouts
+     *                       with one key queue on an advisory lock, and every
+     *                       one after the first finds the order the first made.
+     *                       The same key for a different package or listing is
+     *                       409 {@code idempotency_key_reused}.
+     */
+    @Transactional
+    public CheckoutResponse checkout(UUID userId, CheckoutRequest request, String idempotencyKey) {
+        String key = idempotencyKey(idempotencyKey);
+        if (key != null) {
+            jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))")
+                    .param("key", "checkout:" + userId + ":" + key)
+                    .query((rs, row) -> 1).list();
+            Optional<PaymentOrder> earlier = orderRepository.findByUserIdAndIdempotencyKey(userId, key);
+            if (earlier.isPresent()) {
+                return replay(earlier.get(), request);
+            }
+        }
         SalesPackage salesPackage = billingService.requirePackage(request.packageCode());
 
         // Before anything else: a package whose surface is not delivered, or a
@@ -164,8 +194,9 @@ public class OrderService {
         // Flushed at once: a coupon redemption row references the order by
         // foreign key, and is written with plain SQL that Hibernate's deferred
         // insert would otherwise not have reached yet.
-        PaymentOrder order = orderRepository.saveAndFlush(
-                new PaymentOrder(userId, salesPackage, propertyId, scope, gateway.name(), buyerState));
+        PaymentOrder newOrder = new PaymentOrder(userId, salesPackage, propertyId, scope, gateway.name(), buyerState);
+        newOrder.useIdempotencyKey(key);
+        PaymentOrder order = orderRepository.saveAndFlush(newOrder);
 
         if (request.couponCode() != null && !request.couponCode().isBlank()) {
             var redemption = couponService.redeem(request.couponCode(), userId, salesPackage.getCode(),
@@ -198,6 +229,40 @@ public class OrderService {
                 order.getListPricePaise(),
                 order.getDiscountPaise(),
                 order.getCouponCode());
+    }
+
+    /** The order an earlier checkout with the same key made, answered the same way. */
+    private CheckoutResponse replay(PaymentOrder order, CheckoutRequest request) {
+        boolean samePackage = order.getSalesPackage().getCode().equals(request.packageCode());
+        boolean sameListing = java.util.Objects.equals(order.getPropertyId(), request.propertyId());
+        if (!samePackage || !sameListing) {
+            throw new BillingConflictException(BillingConflictException.IDEMPOTENCY_KEY_REUSED,
+                    "This Idempotency-Key was already used for a different checkout");
+        }
+        return new CheckoutResponse(
+                order.getId(),
+                order.getGatewayOrderId(),
+                gateway.publicKey(),
+                order.getAmountPaise(),
+                order.getCurrency(),
+                order.getSalesPackage().getCode(),
+                order.getSalesPackage().getName(),
+                order.getListPricePaise(),
+                order.getDiscountPaise(),
+                order.getCouponCode());
+    }
+
+    private static final java.util.regex.Pattern IDEMPOTENCY_KEY = java.util.regex.Pattern.compile("[A-Za-z0-9_.:-]{1,80}");
+
+    private static String idempotencyKey(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String key = raw.trim();
+        if (!IDEMPOTENCY_KEY.matcher(key).matches()) {
+            throw new BadRequestException("Idempotency-Key is 1 to 80 letters, digits or . _ : -");
+        }
+        return key;
     }
 
     /**
@@ -297,7 +362,25 @@ public class OrderService {
      */
     @Transactional
     public boolean handleWebhook(String rawBody, String signatureHeader) {
-        boolean signatureValid = gateway.verifyWebhookSignature(rawBody, signatureHeader);
+        return handleWebhook(rawBody, signatureHeader, null);
+    }
+
+    /**
+     * @param clientIp the sending address, to count a bad signature against
+     *                 (BE2-08); null when not known
+     */
+    @Transactional
+    public boolean handleWebhook(String rawBody, String signatureHeader, String clientIp) {
+        // Rejected first, before anything in the body is believed, and without
+        // reserving an event id: an unverified delivery must not make the
+        // genuine one look like a replay. Only hashes of it are kept (BE2-08).
+        if (!gateway.verifyWebhookSignature(rawBody, signatureHeader)) {
+            rejectedCounter.increment();
+            rejectedWebhooks.rejected(clientIp);
+            eventRecorder.recordRejected(gateway.name(), rawBody, signatureHeader);
+            log.warn("Rejected a webhook with an invalid signature");
+            return false;
+        }
 
         Optional<PaymentGateway.WebhookEvent> parsed = gateway.parseWebhook(rawBody);
         if (parsed.isEmpty()) {
@@ -306,15 +389,6 @@ public class OrderService {
             return false;
         }
         PaymentGateway.WebhookEvent event = parsed.get();
-
-        // Rejected first, and without reserving the event id: an unverified
-        // delivery must not make the genuine one look like a replay.
-        if (!signatureValid) {
-            rejectedCounter.increment();
-            eventRecorder.recordRejected(gateway.name(), event.eventId(), event.eventType(), rawBody);
-            log.warn("Rejected a webhook with an invalid signature (event {})", event.eventId());
-            return false;
-        }
 
         // Recorded in its own transaction — see PaymentEventRecorder for why the
         // duplicate cannot be caught inline.
@@ -364,6 +438,24 @@ public class OrderService {
             return false;
         }
 
+        // What was captured must be what the order costs, in its currency
+        // (BE2-08). A mismatch is not fulfilled; it needs a person.
+        if (!capturedAsOrdered(event, order)) {
+            if (order.getStatus() != OrderStatus.PAID && order.markFailed("amount_mismatch")) {
+                placementService.cancelForOrder(order.getId());
+                couponService.release(order.getId());
+            }
+            orderRepository.save(order);
+            record.markFailed("Captured " + event.amountPaise() + " " + event.currency() + " for an order of "
+                    + order.getAmountPaise() + " " + order.getCurrency());
+            eventRecorder.save(record);
+            log.error("ALERT payment mismatch: webhook {} captured payment {} of {} {} for order {} of {} {}; "
+                    + "not fulfilled, needs manual review", event.eventId(), event.gatewayPaymentId(),
+                    event.amountPaise(), event.currency(), order.getId(), order.getAmountPaise(),
+                    order.getCurrency());
+            return false;
+        }
+
         // markPaid returns false when the order was already paid — a different
         // event id for the same payment, which the event-level check cannot see.
         // A FAILED order (a declined attempt, then a successful retry) is paid
@@ -395,6 +487,17 @@ public class OrderService {
         log.info("Fulfilled order {} ({} paise) for user {}",
                 order.getId(), order.getAmountPaise(), order.getUserId());
         return true;
+    }
+
+    /**
+     * Whether a capture matches its order. A provider event that states no
+     * amount (the local mock's minimal bodies) is taken as the order's; a
+     * real provider adapter always states it.
+     */
+    static boolean capturedAsOrdered(PaymentGateway.WebhookEvent event, PaymentOrder order) {
+        boolean amount = event.amountPaise() == null || event.amountPaise() == order.getAmountPaise();
+        boolean currency = event.currency() == null || event.currency().equalsIgnoreCase(order.getCurrency());
+        return amount && currency;
     }
 
     /**

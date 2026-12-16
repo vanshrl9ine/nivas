@@ -58,7 +58,12 @@ public class MockPaymentGateway implements PaymentGateway {
         // written against the mock's format.
         String gatewayOrderId = "order_mock_" + UUID.randomUUID().toString().replace("-", "").substring(0, 14);
         log.info("Mock order {} for reference {} ({} {} paise)", gatewayOrderId, reference, currency, amountPaise);
-        return new GatewayOrder(gatewayOrderId, "mock_key_local", amountPaise, currency);
+        return new GatewayOrder(gatewayOrderId, publicKey(), amountPaise, currency);
+    }
+
+    @Override
+    public String publicKey() {
+        return "mock_key_local";
     }
 
     @Override
@@ -101,7 +106,9 @@ public class MockPaymentGateway implements PaymentGateway {
                     nullable(payment, "order_id"),
                     nullable(payment, "id"),
                     eventType.equals("payment.captured"),
-                    nullable(payment, "error_description")));
+                    nullable(payment, "error_description"),
+                    payment.path("amount").isNumber() ? payment.path("amount").asLong() : null,
+                    nullable(payment, "currency")));
 
         } catch (Exception ex) {
             log.warn("Could not parse a mock webhook body", ex);

@@ -23,6 +23,8 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, UUID
 
     Optional<PaymentOrder> findByIdAndUserId(UUID id, UUID userId);
 
+    Optional<PaymentOrder> findByUserIdAndIdempotencyKey(UUID userId, String idempotencyKey);
+
     /**
      * Orders abandoned at the payment step.
      *

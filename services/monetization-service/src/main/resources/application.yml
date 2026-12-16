@@ -79,6 +79,10 @@ nivas:
     # off, checkout of a priced package is 409 paid_plans_disabled; the free
     # plan is unaffected. Local compose, the demo stack and the ITs set it true.
     paid-plans-enabled: ${NIVAS_PAID_PLANS_ENABLED:false}
+    # BE2-08: a webhook body over this is 413 and never read or stored; an
+    # address past this many bad signatures a minute is 429 for the minute.
+    webhook-max-bytes: ${NIVAS_WEBHOOK_MAX_BYTES:65536}
+    rejected-webhooks-per-minute: ${NIVAS_REJECTED_WEBHOOKS_PER_MINUTE:30}
   # The surface delivery gate (PL-10, DEC-12). A package is on sale only when
   # every surface it books is in this list; ALERT_EMAIL also needs real email
   # (smtp). Serving and counting ignore it. Add a surface only after its UAT

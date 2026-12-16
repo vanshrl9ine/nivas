@@ -528,9 +528,15 @@ class BillingFlowIT {
         assertThat(genuine.getBody().path("fulfilled").asBoolean()).as("genuine: %s", genuine.getBody()).isTrue();
         assertThat(get("/api/v1/me/entitlements", seller).getBody().path("packageCode").asString())
                 .isEqualTo("LISTING_5");
-        // Every delivery is still on record for inspection, and the replay guard still holds.
+        // Every delivery is still on record for inspection, and the replay guard
+        // still holds. The two unverified ones are kept as hashes only (BE2-08),
+        // under the body's hash rather than the event id the body claims.
         assertThat(jdbc.queryForObject("SELECT count(*) FROM payment_events WHERE event_id = ?", Long.class, event))
-                .isEqualTo(3);
+                .isEqualTo(1);
+        List<String> rejected = jdbc.queryForList(
+                "SELECT payload->>'bodySha256' FROM payment_events WHERE event_id = ? AND NOT signature_valid",
+                String.class, "rejected:" + sha256(body));
+        assertThat(rejected).containsExactly(sha256(body), sha256(body));
         assertThat(rawWebhook(body, gateway.signForTesting(body)).getBody().path("fulfilled").asBoolean()).isFalse();
         assertThat(outboxCount(EventTypes.ORDER_PAID, seller)).isEqualTo(1);
     }
@@ -762,6 +768,15 @@ class BillingFlowIT {
                 null, now, null, now, now);
         String message = codec.write(codec.envelope(EventTypes.LISTING_CHANGED, id.toString(), version, snapshot));
         kafka.send(Topics.LISTING, id.toString(), message).join();
+    }
+
+    private static String sha256(String text) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     private static <T> List<T> runTogether(List<Callable<T>> tasks) throws Exception {

@@ -83,6 +83,10 @@ public class PaymentOrder extends AuditableEntity {
     @Column(name = "gateway", nullable = false, length = 24)
     private String gateway;
 
+    /** The buyer's Idempotency-Key for the checkout that created it (BE2-08). */
+    @Column(name = "idempotency_key", length = 80)
+    private String idempotencyKey;
+
     @Column(name = "gateway_order_id", length = 120)
     private String gatewayOrderId;
 
@@ -255,6 +259,14 @@ public class PaymentOrder extends AuditableEntity {
 
     public String getGateway() {
         return gateway;
+    }
+
+    public void useIdempotencyKey(String key) {
+        this.idempotencyKey = key;
+    }
+
+    public String getIdempotencyKey() {
+        return idempotencyKey;
     }
 
     public String getGatewayOrderId() {

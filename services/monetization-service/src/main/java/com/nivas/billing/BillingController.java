@@ -33,12 +33,14 @@ import com.nivas.billing.dto.BillingDtos.OrderResponse;
 import com.nivas.billing.dto.BillingDtos.PackageResponse;
 import com.nivas.common.PageResponse;
 import com.nivas.placement.PlacementService;
+import com.nivas.billing.webhook.WebhookIntakeFilter;
 import com.nivas.contracts.identity.Role;
 import com.nivas.security.AppUserPrincipal;
 import com.nivas.security.CurrentUser;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 
 @RestController
@@ -124,8 +126,9 @@ public class BillingController {
     @PreAuthorize("hasAnyRole('OWNER', 'AGENT', 'ADMIN')")
     @Operation(summary = "Create an order and get what the payment widget needs")
     public CheckoutResponse checkout(@Valid @RequestBody CheckoutRequest request,
-            @CurrentUser AppUserPrincipal principal) {
-        return orderService.checkout(principal.getId(), request);
+            @CurrentUser AppUserPrincipal principal,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        return orderService.checkout(principal.getId(), request, idempotencyKey);
     }
 
     @GetMapping("/orders")
@@ -165,10 +168,12 @@ public class BillingController {
     public ResponseEntity<Map<String, Object>> webhook(
             @RequestBody String rawBody,
             @RequestHeader(value = "X-Razorpay-Signature", required = false) String razorpaySignature,
-            @RequestHeader(value = "X-Nivas-Signature", required = false) String mockSignature) {
+            @RequestHeader(value = "X-Nivas-Signature", required = false) String mockSignature,
+            HttpServletRequest request) {
 
         String signature = razorpaySignature != null ? razorpaySignature : mockSignature;
-        boolean fulfilled = orderService.handleWebhook(rawBody, signature);
+        boolean fulfilled = orderService.handleWebhook(rawBody, signature,
+                (String) request.getAttribute(WebhookIntakeFilter.CLIENT_IP));
 
         return ResponseEntity.ok(Map.of("received", true, "fulfilled", fulfilled));
     }
