@@ -312,8 +312,22 @@ public class OrderService {
             return false;
         }
 
+        // A capture for an order that has already been refunded (or is being)
+        // cannot be honoured by fulfilling it. Answering 4xx would only make
+        // the provider retry an event that will never apply, so it is written
+        // down where an operator will see it, and acknowledged.
+        if (order.getStatus() != OrderStatus.PAID && !order.getStatus().canTransitionTo(OrderStatus.PAID)) {
+            record.markFailed("Capture for a " + order.getStatus() + " order needs manual review");
+            eventRecorder.save(record);
+            log.error("Webhook {} captured payment {} for order {}, which is {}; needs manual review",
+                    event.eventId(), event.gatewayPaymentId(), order.getId(), order.getStatus());
+            return false;
+        }
+
         // markPaid returns false when the order was already paid — a different
         // event id for the same payment, which the event-level check cannot see.
+        // A FAILED order (a declined attempt, then a successful retry) is paid
+        // and fulfilled like any other.
         if (!order.markPaid(event.gatewayPaymentId(), clock.instant())) {
             replayedCounter.increment();
             record.markProcessed(order.getId());

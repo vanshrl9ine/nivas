@@ -67,6 +67,15 @@ quiet no-op — returned a 500 instead. That was observed, not theorised.
 `Order.markPaid` returns false if the order was already paid. The event-level
 check cannot see a *different* event id describing the same payment; this can.
 
+### A declined attempt is not the end of the order
+
+`FAILED` can still become `PAID`. A buyer whose card is declined often retries
+on the same provider order, so `payment.captured` can follow `payment.failed`.
+That capture is fulfilled like any other; refusing it kept the money with no
+order to show for it. A capture for an order that is already refunded is
+acknowledged and recorded with a processing error for manual review, never
+answered with a 4xx the provider would retry forever.
+
 ### Paid for, but sold out: refund, never strand
 
 Checkout checks that a slot is free, but nothing holds it while the buyer is

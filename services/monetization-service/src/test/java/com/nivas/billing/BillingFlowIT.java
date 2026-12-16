@@ -388,6 +388,28 @@ class BillingFlowIT {
         assertThat(outboxCount(EventTypes.ORDER_PAID, seller)).isEqualTo(1);
     }
 
+    /** API-4: a capture that follows a declined attempt on the same order is fulfilled. */
+    @Test
+    void aCaptureAfterAFailedAttemptIsFulfilled() {
+        UUID seller = UUID.randomUUID();
+        JsonNode checkout = checkout(seller, Map.of("packageCode", "LISTING_5"));
+        String gatewayOrderId = checkout.path("gatewayOrderId").asString();
+        String failed = """
+                {"id":"evt_fail_%s","event":"payment.failed","payload":{"payment":{"entity":\
+                {"id":"pay_x","order_id":"%s","error_description":"card declined"}}}}"""
+                .formatted(UUID.randomUUID(), gatewayOrderId);
+        assertThat(rawWebhook(failed, gateway.signForTesting(failed)).getStatusCode().value()).isEqualTo(200);
+        assertThat(get("/api/v1/orders/" + checkout.path("orderId").asString(), seller).getBody()
+                .path("status").asString()).isEqualTo("FAILED");
+
+        JsonNode paid = pay(gatewayOrderId, "evt_" + UUID.randomUUID());
+        assertThat(paid.path("fulfilled").asBoolean()).isTrue();
+        assertThat(get("/api/v1/orders/" + checkout.path("orderId").asString(), seller).getBody()
+                .path("status").asString()).isEqualTo("PAID");
+        assertThat(get("/api/v1/me/entitlements", seller).getBody().path("packageCode").asString())
+                .isEqualTo("LISTING_5");
+    }
+
     // -- expiry --------------------------------------------------------------
 
     @Test
