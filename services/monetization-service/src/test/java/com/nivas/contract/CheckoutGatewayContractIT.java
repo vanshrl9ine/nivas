@@ -325,12 +325,9 @@ class CheckoutGatewayContractIT {
                 throw new TestAbortedException("PENDING " + id + " waiting on " + ticket + ": "
                         + why.substring(0, Math.min(400, why.length())), e);
             }
-            String fixed = "FIXED " + id + " passes but is listed as waiting on " + ticket
-                    + ": delete its line in scripts/contract/it-pending.properties";
-            if (STRICT) {
-                throw new AssertionError(fixed);
-            }
-            System.out.println(fixed);
+            // DEC-75 (a): a listed test that passes fails the build, strict or not, until its line is deleted
+            throw new AssertionError("FIXED " + id + " passes but is listed as waiting on " + ticket
+                    + ": delete its line in scripts/contract/it-pending.properties");
         }
 
         static String waitingOn(String id) {

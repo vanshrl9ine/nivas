@@ -90,18 +90,23 @@ class MineOrderContractIT {
         assertThat(seen).isEqualTo(ids.stream().sorted(Comparator.reverseOrder()).toList());
     }
 
-    /** §3.3: the default order is updatedAt desc. */
+    /**
+     * §3.3: the default order is updatedAt desc. The expected order (second, first, third draft) is neither the
+     * creation order, its reverse, nor the order the rows were last written in, so an unsorted query cannot pass
+     * by chance (it did while the line waited on BE1-10).
+     */
     @Test
     void newestChangeComesFirstByDefault() {
         List<String> ids = createDrafts(3);
         Instant base = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        long[] minutesAgo = { 1, 0, 2 };
         for (int i = 0; i < ids.size(); i++) {
             jdbc.update("UPDATE properties SET updated_at = ? WHERE id = ?::uuid",
-                    Timestamp.from(base.minusSeconds(60L * i)), ids.get(i));
+                    Timestamp.from(base.minusSeconds(60L * minutesAgo[i])), ids.get(i));
         }
         List<String> order = new ArrayList<>();
         mine("").get("content").forEach(item -> order.add(item.get("id").asString()));
-        assertThat(order).isEqualTo(ids);
+        assertThat(order).isEqualTo(List.of(ids.get(1), ids.get(0), ids.get(2)));
     }
 
     /** §3.3: at most 100 per page; above is 400, not silently capped. */
