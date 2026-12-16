@@ -65,8 +65,37 @@ class BackfillMigrationIT {
                     i % 4 == 0, i % 4 == 0);
         }
 
+        // BE1-16's V12: two of the listings belong to an agent, one to an owner with a profile.
+        jdbc.update("""
+                INSERT INTO seller_profiles (user_id, full_name, role, source_version, seller_type)
+                SELECT owner_id, 'Agent ' || title, 'AGENT', 1, 'AGENT' FROM properties
+                WHERE title IN ('Fixture listing 1', 'Fixture listing 2')
+                """);
+        jdbc.update("""
+                INSERT INTO seller_profiles (user_id, full_name, role, source_version, seller_type)
+                SELECT owner_id, 'Owner ' || title, 'OWNER', 1, 'OWNER' FROM properties
+                WHERE title = 'Fixture listing 3'
+                """);
+
         Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
                 .locations(LOCATIONS).load().migrate();
+    }
+
+    /** BE1-16: existing owners' addresses become private, agents' public; F-46 fields take today's behaviour. */
+    @Test
+    void existingAddressesArePrivateExceptAgents() {
+        assertThat(jdbc.queryForList("""
+                SELECT title FROM properties WHERE address_visibility = 'PUBLIC' ORDER BY title
+                """, String.class)).containsExactly("Fixture listing 1", "Fixture listing 2");
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM properties
+                WHERE contact_preference <> 'PHONE_AND_ENQUIRY' OR conquest_opt_out
+                """, Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT pincode_prefixes::text FROM cities WHERE slug = 'bengaluru'",
+                String.class)).isEqualTo("{560,561,562}");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM cities WHERE cardinality(pincode_prefixes) = 0 "
+                + "AND slug IN ('bengaluru','chennai','delhi','gurugram','hyderabad','mumbai','noida','pune')",
+                Long.class)).isZero();
     }
 
     @AfterAll

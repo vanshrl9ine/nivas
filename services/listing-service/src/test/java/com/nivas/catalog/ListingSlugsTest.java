@@ -30,7 +30,7 @@ import com.nivas.place.PlaceDirectory;
 class ListingSlugsTest {
 
     private static final PlaceDirectory.City BENGALURU = new PlaceDirectory.City(UUID.randomUUID(), "bengaluru",
-            "Bengaluru", "Karnataka", 12.97, 77.59, true);
+            "Bengaluru", "Karnataka", 12.97, 77.59, true, List.of("560", "561", "562"));
     private static final PlaceDirectory.Locality KORAMANGALA = new PlaceDirectory.Locality(UUID.randomUUID(),
             "bengaluru-koramangala", "koramangala", "Koramangala", BENGALURU.id(), "bengaluru", "Bengaluru",
             "Karnataka", 12.9352, 77.6245);

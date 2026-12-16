@@ -180,9 +180,9 @@ public class FactsWriter {
         Instant createdAt = lead.createdAt() != null ? lead.createdAt() : occurredAt;
         boolean inserted = jdbc.sql("""
                 INSERT INTO lead_facts (lead_id, listing_id, owner_id, status, created_at, first_responded_at,
-                        last_event_at, last_version)
+                        last_event_at, last_version, source)
                 VALUES (:leadId, :listingId, :ownerId, :status, :createdAt, :firstRespondedAt, :occurredAt,
-                        :version)
+                        :version, :source)
                 ON CONFLICT (lead_id) DO NOTHING
                 """)
                 .param("leadId", lead.leadId())
@@ -193,6 +193,8 @@ public class FactsWriter {
                 .param("firstRespondedAt", timestamp(lead.firstRespondedAt()))
                 .param("occurredAt", timestamp(occurredAt))
                 .param("version", lead.version())
+                // How it was made (BE2-28): an enquiry or a contact reveal.
+                .param("source", lead.source().name())
                 .update() == 1;
 
         if (inserted) {

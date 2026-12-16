@@ -29,7 +29,10 @@ import com.nivas.security.AppUserPrincipal;
  * <p>An uploaded photo must be READY, belong to the listing's seller and not be
  * on another listing; it is stored as its 1600 px derivative. A pasted link
  * must be https from an allowed host, unless the listing already had it, so an
- * old listing still saves after the rule arrived (PM-1). Runs inside the
+ * old listing still saves after the rule arrived (PM-1). A pasted link never
+ * has a query or a fragment: that part is seller-chosen text that would be
+ * published with the photo (wave-2 privacy gate), so a new link with one is
+ * refused and a link the listing already had loses it. Runs inside the
  * listing write, holding row locks on the uploads it uses.
  */
 @Component
@@ -86,7 +89,16 @@ public class MediaAttachments {
                         "give a link or an uploaded photo"));
             } else {
                 String url = image.url().trim();
-                if (!existing.contains(url) && !properties.isAllowedImageUrl(url)) {
+                boolean legacy = existing.contains(url);
+                if (legacy) {
+                    // Saved before links lost their query: keep the photo, not the seller's text.
+                    url = withoutQueryOrFragment(url);
+                } else if (hasQueryOrFragment(url)) {
+                    errors.add(new ApiException.FieldError("images[" + i + "].url", "image_url_has_query",
+                            "must be a link without a '?' or '#' part"));
+                    continue;
+                }
+                if (!legacy && !properties.isAllowedImageUrl(url)) {
                     errors.add(new ApiException.FieldError("images[" + i + "].url", "image_host_not_allowed",
                             "must be an https link from an allowed image host, or an uploaded photo"));
                 } else {
@@ -98,6 +110,19 @@ public class MediaAttachments {
             throw new ValidationException("Some photos cannot be used", errors);
         }
         return result;
+    }
+
+    /** Whether a link carries a '?' query or a '#' fragment, even an empty one. */
+    public static boolean hasQueryOrFragment(String url) {
+        return url.indexOf('?') >= 0 || url.indexOf('#') >= 0;
+    }
+
+    /** The link up to its first '?' or '#'. */
+    public static String withoutQueryOrFragment(String url) {
+        int query = url.indexOf('?');
+        int fragment = url.indexOf('#');
+        int end = query < 0 ? fragment : fragment < 0 ? query : Math.min(query, fragment);
+        return end < 0 ? url : url.substring(0, end);
     }
 
     /** Records which uploads the saved listing shows; the rest of its old ones start their 7-day clock. */
@@ -117,21 +142,7 @@ public class MediaAttachments {
         if (image.mediaId() != null) {
             return image.mediaId();
         }
-        if (image.url() == null) {
-            return null;
-        }
-        String prefix = properties.publicUrl("m/");
-        String url = image.url().trim();
-        if (!url.startsWith(prefix)) {
-            return null;
-        }
-        String rest = url.substring(prefix.length());
-        int slash = rest.indexOf('/');
-        try {
-            return slash == 36 ? UUID.fromString(rest.substring(0, slash)) : null;
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
+        return image.url() == null ? null : properties.mediaIdOf(image.url().trim());
     }
 
     private static boolean mayUse(MediaUpload upload, Property property, AppUserPrincipal principal) {

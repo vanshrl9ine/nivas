@@ -151,10 +151,14 @@ class ModerationFlowIT {
         assertThat(inQueue("REPORTS", listing.id())).isNull();
 
         // The seller is told why, with the policy and how to appeal.
+        // B1-W2-7: in the app and by email, each with its own dedupe key.
         List<JsonNode> sellerNotices = notices(listing.id(), "moderation.takedown");
-        assertThat(sellerNotices).hasSize(1);
+        assertThat(sellerNotices).extracting(n -> n.get("channel").asString())
+                .containsExactlyInAnyOrder("IN_APP", "EMAIL");
+        assertThat(sellerNotices).extracting(n -> n.get("dedupeKey").asString()).doesNotHaveDuplicates();
+        assertThat(sellerNotices).allSatisfy(n -> assertThat(n.get("recipientId").asString())
+                .isEqualTo(listing.owner().id().toString()));
         JsonNode notice = sellerNotices.getFirst();
-        assertThat(notice.get("recipientId").asString()).isEqualTo(listing.owner().id().toString());
         assertThat(notice.get("channel").asString()).isEqualTo("IN_APP");
         JsonNode params = notice.get("params");
         assertThat(params.get("listingId").asString()).isEqualTo(listing.id().toString());
@@ -239,6 +243,34 @@ class ModerationFlowIT {
         assertThat(audit).hasSize(1);
         assertThat(audit.get(0).get("action").asString()).isEqualTo("DISMISS");
         assertThat(audit.get(0).get("note").asString()).isEqualTo("Price checked with the seller");
+    }
+
+    /** Review B1-W2-5: dismissing the reports that hid a listing puts it back live and tells its seller. */
+    @Test
+    void dismissingTheReportsOnAHiddenListingPutsItBack() {
+        Listing listing = live(user(Role.OWNER, true));
+        List<User> reporters = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            reporters.add(user(Role.SEEKER, true));
+            report(listing.id(), reporters.getLast(), "WRONG_PRICE");
+        }
+        assertThat(status(listing.id())).isEqualTo("PENDING_REVIEW");
+
+        assertThat(call(HttpMethod.POST, "/api/v1/admin/listings/" + listing.id() + "/reports/dismiss",
+                Map.of("note", "Price is right"), admin).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+
+        assertThat(status(listing.id())).isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("SELECT held_for_review_at IS NULL FROM properties WHERE id = ?",
+                Boolean.class, listing.id())).isTrue();
+        assertThat(latest(listing.id(), EventTypes.LISTING_CHANGED).get("status").asString()).isEqualTo("ACTIVE");
+        assertThat(http.get().uri("/api/v1/seo/listings/{ref}", listing.ref()).retrieve().toBodilessEntity()
+                .getStatusCode()).isEqualTo(HttpStatus.OK);
+        List<JsonNode> outcomes = notices(listing.id(), "moderation.report_outcome");
+        assertThat(outcomes).extracting(n -> n.get("recipientId").asString()).contains(
+                listing.owner().id().toString(), reporters.get(0).id().toString());
+        JsonNode audit = call(HttpMethod.GET, "/api/v1/admin/moderation/audit?listingId=" + listing.id(), null,
+                admin).getBody();
+        assertThat(audit.valueStream().map(a -> a.get("action").asString())).containsExactly("DISMISS", "RESTORE");
     }
 
     @Test

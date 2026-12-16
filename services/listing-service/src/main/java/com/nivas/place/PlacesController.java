@@ -38,9 +38,8 @@ public class PlacesController {
             boolean active, List<String> pincodePrefixes) {
 
         static CityResponse from(City city) {
-            // Pincode prefixes arrive with BE1-17; the field is in the contract already.
             return new CityResponse(city.slug(), city.name(), city.state(), city.latitude(), city.longitude(),
-                    city.active(), List.of());
+                    city.active(), city.pincodePrefixes());
         }
     }
 

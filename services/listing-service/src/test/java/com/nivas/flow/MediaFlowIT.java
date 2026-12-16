@@ -114,6 +114,11 @@ class MediaFlowIT {
 
     @Test
     void jpegPngAndWebpBecomeCleanDerivatives() throws Exception {
+        // Readiness says uploads are on, and nothing about where they go (§A5.0).
+        String readiness = http.get().uri("/actuator/health/readiness").retrieve().body(String.class);
+        assertThat(readiness).contains("\"media\":\"enabled\"").doesNotContain("nivas-media")
+                .doesNotContain("127.0.0.1");
+
         String seller = token(UUID.randomUUID());
         ResponseEntity<JsonNode> config = http.get().uri("/api/v1/media/config").retrieve().toEntity(JsonNode.class);
         assertThat(config.getHeaders().getCacheControl()).isEqualTo("public, max-age=300");
@@ -229,6 +234,61 @@ class MediaFlowIT {
         assertThat(complete(seller, id).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
     }
 
+    /**
+     * Review B1-W2-6: a takedown for a legal request deletes the listing's public
+     * photo files at once; any other takedown takes them off the listing so
+     * cleanup deletes them after the grace period; a restore keeps only photos
+     * that still exist.
+     */
+    @Test
+    void takedownsReleaseTheListingsPhotos() throws Exception {
+        UUID owner = UUID.randomUUID();
+        String seller = token(owner);
+        String admin = com.nivas.testsupport.TestTokens.bearer(com.nivas.testsupport.TestTokens.user(UUID.randomUUID(),
+                com.nivas.contracts.identity.Role.ADMIN));
+        List<UUID> ids = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            UUID id = uploadAndComplete(seller, "image/jpeg", com.nivas.media.ImageProcessorTestImages.jpeg(1700, 1200));
+            assertThat(awaitDone(seller, id).get("status").asString()).isEqualTo("READY");
+            ids.add(id);
+        }
+        UUID legal = UUID.fromString(createListing(seller, List.of(Map.of("mediaId", ids.get(0).toString())))
+                .getBody().get("id").asString());
+        UUID fraud = UUID.fromString(createListing(seller, List.of(Map.of("mediaId", ids.get(1).toString()),
+                Map.of("url", "https://cdn.test/kept.jpg"))).getBody().get("id").asString());
+
+        assertThat(http.post().uri("/api/v1/admin/listings/{id}/takedown", legal).header("Authorization", admin)
+                .body(Map.of("reasonCode", "LEGAL_REQUEST")).retrieve().toBodilessEntity().getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertThat(jdbc.queryForObject("SELECT status FROM media_uploads WHERE id = ?", String.class, ids.get(0)))
+                .isEqualTo("DELETED");
+        await().atMost(java.time.Duration.ofSeconds(10))
+                .until(() -> !S3.exists("nivas-media", "m/" + ids.get(0) + "/1600.jpg"));
+        assertThat(S3.exists("nivas-media", "m/" + ids.get(0) + "/og.jpg")).isFalse();
+
+        assertThat(http.post().uri("/api/v1/admin/listings/{id}/takedown", fraud).header("Authorization", admin)
+                .body(Map.of("reasonCode", "FRAUD")).retrieve().toBodilessEntity().getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertThat(jdbc.queryForObject("SELECT attached_property_id IS NULL AND detached_at IS NOT NULL "
+                + "AND status = 'READY' FROM media_uploads WHERE id = ?", Boolean.class, ids.get(1))).isTrue();
+        assertThat(S3.exists("nivas-media", "m/" + ids.get(1) + "/1600.jpg")).isTrue();
+        JsonNode audit = http.get().uri("/api/v1/admin/moderation/audit?listingId={id}", legal)
+                .header("Authorization", admin).retrieve().body(JsonNode.class);
+        assertThat(audit.get(0).get("note").asString()).contains("removed from public storage");
+
+        // Restored: the photo that still exists is attached again; the deleted one is gone from the listing.
+        http.post().uri("/api/v1/admin/listings/{id}/restore", fraud).header("Authorization", admin).retrieve()
+                .toBodilessEntity();
+        assertThat(jdbc.queryForObject("SELECT attached_property_id FROM media_uploads WHERE id = ?", UUID.class,
+                ids.get(1))).isEqualTo(fraud);
+        http.post().uri("/api/v1/admin/listings/{id}/restore", legal).header("Authorization", admin).retrieve()
+                .toBodilessEntity();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM property_images WHERE property_id = ?", Long.class,
+                legal)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM property_images WHERE property_id = ?", Long.class,
+                fraud)).isEqualTo(2L);
+    }
+
     @Test
     void readyPhotosAttachToTheirOwnersListings() throws Exception {
         UUID owner = UUID.randomUUID();
@@ -259,6 +319,21 @@ class MediaFlowIT {
                 .isEqualTo("images[0].mediaId:media_not_owned");
         assertThat(fieldError(createListing(seller, List.of(Map.of("mediaId", ready.get(0).toString())))))
                 .isEqualTo("images[0].mediaId:media_not_owned");
+        // B1-W2-4: the same photo sent back as a link, however the host is spelled, is still checked for owner.
+        String host = S3.endpoint().replace("http://", "");
+        for (String link : List.of(S3.endpoint() + "/nivas-media/m/" + ready.get(1) + "/1600.jpg",
+                "http://" + host.toUpperCase(java.util.Locale.ROOT) + "/nivas-media/m/" + ready.get(1) + "/1600.jpg",
+                S3.endpoint() + "/nivas-media/./m/" + ready.get(1) + "/1600.jpg")) {
+            assertThat(fieldError(createListing(stranger, List.of(Map.of("url", link))))).as(link)
+                    .isEqualTo("images[0].mediaId:media_not_owned");
+        }
+        // ...and a lookalike host or user info is not our media host at all.
+        for (String link : List.of("http://" + host.replace("localhost", "localhost.evil.example") + "/nivas-media/m/"
+                + ready.get(1) + "/1600.jpg", "http://" + host + "@evil.example/nivas-media/m/" + ready.get(1)
+                + "/1600.jpg", "http://user@" + host + "/nivas-media/m/" + ready.get(1) + "/1600.jpg")) {
+            assertThat(fieldError(createListing(stranger, List.of(Map.of("url", link))))).as(link)
+                    .isEqualTo("images[0].url:image_host_not_allowed");
+        }
         UUID pending = UUID.fromString(request(seller, "image/jpeg", 5000).getBody().get("uploadId").asString());
         assertThat(fieldError(createListing(seller, List.of(Map.of("url", "https://cdn.test/a.jpg"),
                 Map.of("mediaId", pending.toString()))))).isEqualTo("images[1].mediaId:media_not_ready");

@@ -51,7 +51,14 @@ import jakarta.servlet.http.HttpServletResponse;
  * which lets them skip their anonymous per-IP limits. Only reads (GET and
  * HEAD) are trusted: a write through the website's server, or with a leaked
  * key, stays on the caller's per-IP limits here and in the services
- * (B1-W1-2). The key never leaves the
+ * (B1-W1-2). The one exception is a fixed list of edge-only writes
+ * ({@link #EDGE_ONLY_WRITES}: the promoted-link click the website's
+ * {@code /r/} handler records), which a service accepts only from the website's
+ * server. With the key such a write is marked trusted, but it gets its own
+ * bucket: per visitor when the website forwards the visitor's address in
+ * {@code X-Nivas-Client-Ip} (which then becomes the request's client IP), and
+ * one small global bucket otherwise, so neither the web server's address nor a
+ * leaked key can exhaust it (DEC-88). The key never leaves the
  * gateway, a client's own {@code X-Nivas-Edge-Trusted} is always dropped, and
  * a wrong key is simply untrusted: no error, never logged.
  * <li><b>Request id.</b> Kept if the client sent a sane one, minted otherwise,
@@ -70,6 +77,20 @@ public class EdgeFilter extends OncePerRequestFilter {
     static final String EDGE_KEY = "X-Nivas-Edge-Key";
     static final String EDGE_TRUSTED = "X-Nivas-Edge-Trusted";
     static final String ROBOTS = "X-Robots-Tag";
+    /** The visitor's address, as the website's server saw it; honoured only with the right edge key. */
+    static final String CLIENT_IP = "X-Nivas-Client-Ip";
+
+    /**
+     * Writes only the website's server makes, as {@code METHOD path}: the edge key
+     * marks them trusted although they are not reads (DEC-88). Fixed in code, so a
+     * configuration change cannot widen it.
+     */
+    static final java.util.Set<String> EDGE_ONLY_WRITES = java.util.Set.of(
+            "POST /api/v1/analytics/promotion-clicks");
+
+    /** An IPv4 address, or an IPv6 one (hex groups and colons, maybe an IPv4 tail). */
+    private static final java.util.regex.Pattern IP_LITERAL =
+            java.util.regex.Pattern.compile("[0-9]{1,3}(\\.[0-9]{1,3}){3}|(?=.*:)[0-9A-Fa-f:.]{2,45}");
     private static final Logger log = LoggerFactory.getLogger(EdgeFilter.class);
 
     private final EdgeProperties properties;
@@ -96,9 +117,23 @@ public class EdgeFilter extends OncePerRequestFilter {
         String clientIp = request.getRemoteAddr();
         String requestId = sanitiseRequestId(request.getHeader(REQUEST_ID));
         response.setHeader(REQUEST_ID, requestId);
-        boolean trusted = isRead(request.getMethod()) && isTrusted(request.getHeader(EDGE_KEY));
+        boolean keyed = isTrusted(request.getHeader(EDGE_KEY));
+        boolean edgeOnlyWrite = keyed && isEdgeOnlyWrite(request.getMethod(), path);
+        boolean trusted = keyed && (isRead(request.getMethod()) || edgeOnlyWrite);
 
-        if (!path.startsWith("/actuator") && !withinLimit(trusted ? null : clientIp)) {
+        boolean allowed;
+        if (path.startsWith("/actuator")) {
+            allowed = true;
+        } else if (edgeOnlyWrite) {
+            String visitor = visitorIp(request.getHeader(CLIENT_IP));
+            if (visitor != null) {
+                clientIp = visitor;
+            }
+            allowed = withinClickLimit(visitor);
+        } else {
+            allowed = withinLimit(trusted ? null : clientIp);
+        }
+        if (!allowed) {
             response.setHeader("Retry-After", String.valueOf(properties.window().toSeconds()));
             EdgeProblems.write(response, HttpStatus.TOO_MANY_REQUESTS, "rate_limited",
                     "Too many requests; slow down");
@@ -110,6 +145,19 @@ public class EdgeFilter extends OncePerRequestFilter {
 
     static boolean isRead(String method) {
         return "GET".equals(method) || "HEAD".equals(method);
+    }
+
+    static boolean isEdgeOnlyWrite(String method, String normalisedPath) {
+        return EDGE_ONLY_WRITES.contains(method + " " + normalisedPath);
+    }
+
+    /** The forwarded visitor address if it is a plain IP literal, else null. */
+    static String visitorIp(String forwarded) {
+        if (forwarded == null) {
+            return null;
+        }
+        String ip = forwarded.trim();
+        return IP_LITERAL.matcher(ip).matches() ? ip : null;
     }
 
     /**
@@ -165,6 +213,10 @@ public class EdgeFilter extends OncePerRequestFilter {
         long bucket = Instant.now().getEpochSecond() / window;
         String key = clientIp == null ? "gateway:rl:edge-trusted:" + bucket : "gateway:rl:" + clientIp + ":" + bucket;
         int permits = clientIp == null ? properties.trustedPermitsPerWindow() : properties.permitsPerWindow();
+        return count(key, permits);
+    }
+
+    private boolean count(String key, int permits) {
         try {
             Long count = redis.opsForValue().increment(key);
             if (count != null && count == 1L) {
@@ -175,6 +227,20 @@ public class EdgeFilter extends OncePerRequestFilter {
             log.debug("Edge rate limit unavailable, failing open: {}", e.toString());
             return true;
         }
+    }
+
+    /**
+     * The edge-only write bucket (DEC-88): per forwarded visitor, or one global
+     * bucket for every click without a visitor address. Fails open like
+     * {@link #withinLimit}.
+     */
+    boolean withinClickLimit(String visitorIp) {
+        long window = properties.window().toSeconds();
+        long bucket = Instant.now().getEpochSecond() / window;
+        String key = visitorIp == null ? "gateway:rl:edge-write:all:" + bucket
+                : "gateway:rl:edge-write:" + visitorIp + ":" + bucket;
+        int permits = visitorIp == null ? properties.clickPermitsGlobal() : properties.clickPermitsPerClient();
+        return count(key, permits);
     }
 
     static String sanitiseRequestId(String incoming) {
@@ -260,7 +326,7 @@ public class EdgeFilter extends OncePerRequestFilter {
             String n = name.toLowerCase(Locale.ROOT);
             return n.equals("forwarded") || n.equals("x-real-ip") || n.equals("x-forwarded-host")
                     || n.equals("x-forwarded-proto") || n.equals("x-forwarded-port")
-                    || n.equals("x-nivas-edge-key");
+                    || n.equals("x-nivas-edge-key") || n.equals("x-nivas-client-ip");
         }
     }
 }

@@ -10,6 +10,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -59,6 +60,12 @@ public interface PropertyRepository extends JpaRepository<Property, UUID> {
 
     @EntityGraph(attributePaths = { "locality", "images" })
     Page<Property> findByOwnerIdAndStatus(UUID ownerId, PropertyStatus status, Pageable pageable);
+
+    /** The seller's listings in these states, locked: a deactivated seller's are archived (B1-W2-3). */
+    @Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Property p WHERE p.ownerId = :ownerId AND p.status IN :statuses ORDER BY p.id")
+    List<Property> lockByOwnerIdAndStatusIn(@Param("ownerId") UUID ownerId,
+            @Param("statuses") java.util.Collection<PropertyStatus> statuses);
 
     Optional<Property> findByIdAndOwnerId(UUID id, UUID ownerId);
 

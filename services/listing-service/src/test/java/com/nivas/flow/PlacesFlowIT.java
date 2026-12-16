@@ -64,19 +64,29 @@ class PlacesFlowIT {
     }
 
     @Test
-    void citiesAreTheEightSeededOnesWithCacheHeaders() {
+    void citiesAreTheSeededOnesWithCacheHeaders() {
         ResponseEntity<JsonNode> response = get("/api/v1/places/cities");
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        // Jaipur is active with no listings yet (DEC-39).
         assertThat(slugs(response.getBody())).containsExactly("bengaluru", "chennai", "delhi", "gurugram",
-                "hyderabad", "mumbai", "noida", "pune");
+                "hyderabad", "jaipur", "mumbai", "noida", "pune");
         JsonNode bengaluru = response.getBody().get(0);
         assertThat(bengaluru.get("name").asString()).isEqualTo("Bengaluru");
         assertThat(bengaluru.get("state").asString()).isEqualTo("Karnataka");
         assertThat(bengaluru.get("latitude").asDouble()).isEqualTo(12.97);
         assertThat(bengaluru.get("longitude").asDouble()).isEqualTo(77.59);
         assertThat(bengaluru.get("active").asBoolean()).isTrue();
-        assertThat(bengaluru.get("pincodePrefixes").isArray()).isTrue();
+        // F-14 (BE1-17): the PIN code prefixes the listing form checks against.
+        assertThat(bengaluru.get("pincodePrefixes").valueStream().map(JsonNode::asString))
+                .containsExactly("560", "561", "562");
+        assertThat(response.getBody().valueStream()).allSatisfy(city -> assertThat(
+                city.get("pincodePrefixes").valueStream().map(JsonNode::asString)).isNotEmpty()
+                .allMatch(prefix -> prefix.matches("^[1-9][0-9]{2}$")));
+        JsonNode jaipur = response.getBody().get(5);
+        assertThat(jaipur.get("state").asString()).isEqualTo("Rajasthan");
+        assertThat(jaipur.get("pincodePrefixes").valueStream().map(JsonNode::asString))
+                .containsExactly("302", "303");
         assertThat(response.getBody().valueStream().map(city -> city.get("slug").asString()))
                 .allMatch(slug -> slug.matches("^[a-z0-9]+(-[a-z0-9]+)*$"));
         assertCacheable(response);
@@ -96,7 +106,7 @@ class PlacesFlowIT {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody().valueStream().map(JsonNode::asString)).containsExactly("Bengaluru", "Chennai",
-                "Delhi", "Gurugram", "Hyderabad", "Mumbai", "Noida", "Pune");
+                "Delhi", "Gurugram", "Hyderabad", "Jaipur", "Mumbai", "Noida", "Pune");
         assertCacheable(response);
         assertThat(http.get().uri("/api/v1/localities/cities")
                 .header(HttpHeaders.IF_NONE_MATCH, response.getHeaders().getETag())
@@ -119,6 +129,13 @@ class PlacesFlowIT {
 
         JsonNode suggestions = get("/api/v1/localities/suggest?city=bengaluru&q=kora").getBody();
         assertThat(suggestions.get(0).get("urlSlug").asString()).isEqualTo("koramangala");
+        // F-14 (BE1-17): each suggestion carries its centroid for the map picker.
+        assertThat(suggestions.get(0).get("slug").asString()).isEqualTo("bengaluru-koramangala");
+        assertThat(suggestions.get(0).get("name").asString()).isEqualTo("Koramangala");
+        assertThat(suggestions.valueStream()).allSatisfy(item -> {
+            assertThat(item.get("latitude").isNumber()).isTrue();
+            assertThat(item.get("longitude").isNumber()).isTrue();
+        });
     }
 
     @ParameterizedTest
@@ -223,7 +240,7 @@ class PlacesFlowIT {
         JsonNode body = response.getBody();
         assertThat(body.get("version").asLong()).isEqualTo(places.version());
         assertThat(slugs(body.get("cities"))).containsExactly("bengaluru", "chennai", "delhi", "gurugram",
-                "hyderabad", "mumbai", "noida", "pune");
+                "hyderabad", "jaipur", "mumbai", "noida", "pune");
         assertThat(body.get("cities").get(0).get("active").asBoolean()).isTrue();
         assertThat(body.get("localities").size()).isGreaterThanOrEqualTo(30);
         assertThat(body.get("localities").valueStream()).allSatisfy(locality -> {

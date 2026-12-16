@@ -222,6 +222,7 @@ class SignedTokensTest {
     @DisplayName("from the environment: every purpose, dev-only defaults, _PREVIOUS honoured")
     void fromEnvironment() {
         Map<String, String> env = Map.of(
+                "NIVAS_ENV", "local",
                 "NIVAS_PROMOTION_TOKEN_SECRET", SECRET_A,
                 "NIVAS_PROMOTION_TOKEN_SECRET_PREVIOUS", SECRET_B,
                 "NIVAS_UNSUBSCRIBE_TOKEN_SECRET_PREVIOUS", "   ");
@@ -278,9 +279,9 @@ class SignedTokensTest {
     }
 
     @Test
-    @DisplayName("outside production nothing changes: unset falls back to dev-only, dev values are accepted")
-    void nonProductionUnchanged() {
-        for (String env : new String[] { "local", "ci", "staging", "" }) {
+    @DisplayName("local, ci and test: unset falls back to dev-only, dev values are accepted")
+    void developmentEnvironments() {
+        for (String env : new String[] { "local", "ci", "test", " CI ", "Local" }) {
             SignedTokens t = SignedTokens.fromEnvironment(Map.of("NIVAS_ENV", env,
                     "NIVAS_SMS_CALLBACK_SECRET", SignedTokens.devSecret(SignedTokens.SMS_CALLBACK))::get, clock);
             assertThat(t.purposes()).containsExactlyInAnyOrder("promo", "unsub", "smscb", "leadverify");
@@ -288,6 +289,28 @@ class SignedTokensTest {
         assertThat(SignedTokens.isDevelopmentSecret(SECRET_A)).isFalse();
         assertThat(SignedTokens.isDevelopmentSecret(null)).isFalse();
         assertThat(SignedTokens.isDevelopmentSecret("DEV-ONLY-x")).isTrue();
+    }
+
+    @Test
+    @DisplayName("B1-W1-10: staging, any other value or NIVAS_ENV unset: no dev fallback, dev values refused")
+    void everyOtherEnvironmentIsReal() {
+        java.util.List<Map<String, String>> environments = java.util.List.of(
+                Map.of("NIVAS_ENV", "staging"), Map.of("NIVAS_ENV", "uat"), Map.of("NIVAS_ENV", ""), Map.of());
+        for (Map<String, String> base : environments) {
+            Map<String, String> env = new java.util.HashMap<>(base);
+            env.put("NIVAS_PROMOTION_TOKEN_SECRET", SECRET_A);
+            SignedTokens t = SignedTokens.fromEnvironment(env::get, clock);
+            assertThat(t.purposes()).as("%s", base).containsExactly("promo");
+            String forged = SignedTokens.withDevSecrets(clock).sign(SignedTokens.UNSUBSCRIBE, Map.of(),
+                    Duration.ofMinutes(1));
+            assertThatThrownBy(() -> t.verify(SignedTokens.UNSUBSCRIBE, forged))
+                    .isInstanceOf(IllegalArgumentException.class);
+
+            env.put("NIVAS_SMS_CALLBACK_SECRET", SignedTokens.devSecret(SignedTokens.SMS_CALLBACK));
+            assertThatThrownBy(() -> SignedTokens.fromEnvironment(env::get, clock))
+                    .as("%s", base).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("NIVAS_SMS_CALLBACK_SECRET");
+        }
     }
 
     @Test

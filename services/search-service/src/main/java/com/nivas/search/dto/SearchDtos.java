@@ -132,6 +132,13 @@ public final class SearchDtos {
             Double bottomRightLat,
             Double bottomRightLon,
 
+            /*
+             * A drawn area (BE2-27): "lat,lon;lat,lon;…", 3 to 20 vertices, the
+             * ring closed for you. Combines with every other filter, a box
+             * included.
+             */
+            @Size(max = 1000) String polygon,
+
             SortOption sort,
 
             @Min(0) Integer page,
@@ -145,6 +152,15 @@ public final class SearchDtos {
             return lat != null && lon != null && radiusKm != null;
         }
 
+        public boolean hasPolygon() {
+            return polygon != null && !polygon.isBlank();
+        }
+
+        /** The polygon's vertices as {lat, lon} pairs; 400 when it is malformed or has over 20. */
+        public List<double[]> polygonVertices() {
+            return hasPolygon() ? Polygons.parse(polygon) : List.of();
+        }
+
         public boolean hasBoundingBox() {
             return topLeftLat != null && topLeftLon != null && bottomRightLat != null && bottomRightLon != null;
         }
@@ -156,6 +172,7 @@ public final class SearchDtos {
          * bottom.
          */
         public void requireValidGeo() {
+            polygonVertices();
             if (!hasBoundingBox()) {
                 return;
             }
@@ -258,7 +275,7 @@ public final class SearchDtos {
                     furnishing, amenities, verifiedOnly, sellerType,
                     newPublishedAfter,
                     lat, lon, radiusKm,
-                    topLeftLat, topLeftLon, bottomRightLat, bottomRightLon,
+                    topLeftLat, topLeftLon, bottomRightLat, bottomRightLon, polygon,
                     newSort, newPage, newSize);
         }
     }

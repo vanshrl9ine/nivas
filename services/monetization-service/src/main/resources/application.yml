@@ -106,12 +106,26 @@ nivas:
     surfaces-live: ${NIVAS_PLACEMENT_SURFACES_LIVE:CITY_HOME_HERO,CITY_HOME_FEATURED,NATIONAL_HOME_HERO}
     email-provider: ${NIVAS_EMAIL_PROVIDER:logging}
   billing:
-    # The seller of record's state. A buyer in the same state is charged
-    # CGST + SGST; anyone else IGST.
-    home-state: Karnataka
+    # The seller of record (BE2-21). A buyer in the seller's GST state is
+    # charged CGST + SGST; anyone else IGST. Empty registration details print
+    # "GSTIN pending" locally; production refuses to start without them while
+    # paid plans are on.
+    gst-state-code: ${NIVAS_GST_STATE_CODE:29}
+    gstin: ${NIVAS_GSTIN:}
+    legal-name: ${NIVAS_LEGAL_NAME:}
+    registered-address: ${NIVAS_REGISTERED_ADDRESS:}
     gst-rate-percent: 18
     invoice-prefix: NIV
     subscription-expiry-interval: PT5M
+  analytics:
+    # Server-side GA4 purchase (BE2-26). Off unless enabled with a measurement
+    # id and API secret; only orders whose checkout carried a consented GA
+    # client id are sent. The secret is never logged.
+    ga-mp:
+      enabled: ${NIVAS_GA_MP_ENABLED:false}
+      measurement-id: ${NIVAS_GA_MEASUREMENT_ID:}
+      api-secret: ${NIVAS_GA_API_SECRET:}
+      base-url: ${NIVAS_GA_MP_BASE_URL:https://www.google-analytics.com}
 
 springdoc:
   swagger-ui:

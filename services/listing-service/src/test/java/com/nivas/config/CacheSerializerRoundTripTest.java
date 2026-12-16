@@ -113,7 +113,9 @@ class CacheSerializerRoundTripTest {
                 Instant.parse("2026-07-15T10:00:00Z"),
                 "k7m2x9qa", "2-bhk-apartment-for-rent-in-koramangala-bengaluru", "bengaluru", "koramangala",
                 new com.nivas.seller.SellerSummary("Priya S.", com.nivas.contracts.listing.SellerType.OWNER, true,
-                        null, null, null));
+                        null, null, null),
+                com.nivas.contracts.listing.AddressVisibility.PUBLIC,
+                com.nivas.contracts.listing.ContactPreference.ENQUIRY_ONLY, true);
 
         PropertyDetailResponse read = roundTrip(detail);
 

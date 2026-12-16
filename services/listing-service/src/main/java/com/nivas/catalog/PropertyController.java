@@ -108,13 +108,29 @@ public class PropertyController {
                 .body(java.util.Map.of("own", propertyService.isOwnedBy(propertyId, principal.getId())));
     }
 
+    /** BE1-10: {@code size} above this is a 400, not silently capped. */
+    static final int MINE_MAX_PAGE_SIZE = 100;
+
+    static final java.util.Set<String> MINE_SORTS = java.util.Set.of("updatedAt", "publishedAt", "price", "status",
+            "id");
+
+    /**
+     * The caller's listings, newest change first. Every order ends in {@code id}
+     * (BE1-10), so listings saved in the same instant never repeat or vanish
+     * between pages.
+     */
     @GetMapping("/mine")
     @Operation(summary = "The caller's own listings, including drafts")
-    public PageResponse<OwnerListingResponse> listMine(
+    public ResponseEntity<PageResponse<OwnerListingResponse>> listMine(
             @CurrentUser AppUserPrincipal principal,
             @RequestParam(required = false) PropertyStatus status,
-            @PageableDefault(size = 20) Pageable pageable) {
-        return propertyService.listMine(principal.getId(), status, pageable);
+            @PageableDefault(size = 20, sort = { "updatedAt", "id" },
+                    direction = org.springframework.data.domain.Sort.Direction.DESC) Pageable pageable) {
+        Pageable checked = com.nivas.common.Pageables.checked(pageable, MINE_MAX_PAGE_SIZE, MINE_SORTS,
+                org.springframework.data.domain.Sort.Order.desc("id"));
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                .body(propertyService.listMine(principal.getId(), status, checked));
     }
 
     @GetMapping("/{propertyId}/manage")

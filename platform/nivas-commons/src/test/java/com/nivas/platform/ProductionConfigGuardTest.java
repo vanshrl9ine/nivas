@@ -54,6 +54,9 @@ class ProductionConfigGuardTest {
         p.put("NIVAS_PAYMENT_GATEWAY", "razorpay");
         p.put("NIVAS_WEBHOOK_SECRET", REAL_SECRET);
         p.put("NIVAS_CLIENT_SECRET", REAL_SECRET);
+        p.put("NIVAS_RAZORPAY_KEY_ID", "rzp_live_abc123");
+        p.put("NIVAS_RAZORPAY_KEY_SECRET", REAL_SECRET);
+        p.put("NIVAS_RAZORPAY_WEBHOOK_SECRET", REAL_SECRET);
         p.putAll(extra);
         Map<String, Object> yml = new LinkedHashMap<>();
         yml.put("nivas.payments.gateway", "${NIVAS_PAYMENT_GATEWAY:mock}");
@@ -77,6 +80,9 @@ class ProductionConfigGuardTest {
         p.put("spring.application.name", "monetization-service");
         p.put("NIVAS_PAYMENT_GATEWAY", "razorpay");
         p.put("NIVAS_CLIENT_SECRET", REAL_SECRET);
+        p.put("NIVAS_RAZORPAY_KEY_ID", "rzp_live_abc123");
+        p.put("NIVAS_RAZORPAY_KEY_SECRET", REAL_SECRET);
+        p.put("NIVAS_RAZORPAY_WEBHOOK_SECRET", REAL_SECRET);
         MockEnvironment env = env(p, Map.of(
                 "nivas.payments.gateway", "${NIVAS_PAYMENT_GATEWAY:mock}",
                 "nivas.payments.webhook-secret", "${NIVAS_WEBHOOK_SECRET:dev-only-webhook-secret-change-me}",
@@ -166,7 +172,7 @@ class ProductionConfigGuardTest {
 
     @ParameterizedTest
     @CsvSource({ "staging, true", "production, true", "uat, true", "local, false", "test, false", "ci, false",
-            "'', false" })
+            "'', true" })
     @DisplayName("paid plans with the mock: refused everywhere except local, test and ci")
     void paidPlansWithMock(String nivasEnv, boolean refused) {
         MockEnvironment env = env(Map.of("NIVAS_ENV", nivasEnv, "NIVAS_PAID_PLANS_ENABLED", "true"),
@@ -230,6 +236,30 @@ class ProductionConfigGuardTest {
     }
 
     @Test
+    @DisplayName("B1-W2-8: SMTP mail needs public https site and API URLs")
+    void smtpMailNeedsPublicUrls() {
+        Map<String, Object> p = production();
+        p.put("spring.application.name", "notification-service");
+        p.put("NIVAS_POSTAL_ADDRESS", "Nivas, 1 MG Road, Bengaluru 560001");
+        p.put("NIVAS_EMAIL_PROVIDER", "smtp");
+        assertThat(check(env(p)).refusals()).containsExactlyInAnyOrder(
+                "NIVAS_SITE_URL is empty: email links and one-click unsubscribe need it",
+                "NIVAS_PUBLIC_API_URL is empty: email links and one-click unsubscribe need it");
+        p.put("NIVAS_SITE_URL", "http://localhost:3000");
+        p.put("NIVAS_PUBLIC_API_URL", "https://api.localhost");
+        assertThat(check(env(p)).refusals()).containsExactlyInAnyOrder(
+                "NIVAS_SITE_URL must be a public https URL, not http://localhost:3000",
+                "NIVAS_PUBLIC_API_URL must be a public https URL, not https://api.localhost");
+        p.put("NIVAS_SITE_URL", "https://www.nivas.in");
+        p.put("NIVAS_PUBLIC_API_URL", "https://api.nivas.in");
+        assertThat(check(env(p)).refusals()).isEmpty();
+        // Without real mail the URLs are not needed.
+        p.remove("NIVAS_SITE_URL");
+        p.put("NIVAS_EMAIL_PROVIDER", "logging");
+        assertThat(check(env(p)).refusals()).isEmpty();
+    }
+
+    @Test
     @DisplayName("warnings: DEBUG logging, tracing above 0.2, waived admin email check")
     void warnings() {
         Map<String, Object> p = production();
@@ -251,12 +281,49 @@ class ProductionConfigGuardTest {
     @DisplayName("outside production only the paid-plans rule applies")
     void developmentIsUntouched() {
         Map<String, Object> p = new LinkedHashMap<>();
+        p.put("NIVAS_ENV", "local");
         p.put("NIVAS_OTP_PEPPER", "dev-only-otp-pepper-change-me-0123456789");
         p.put("NIVAS_ALLOWED_ORIGINS", "http://localhost:3000");
         p.put("NIVAS_LOG_OTP_CODES", "true");
         p.put("spring.application.name", "notification-service");
         assertThat(check(env(p)).refusals()).isEmpty();
         assertThat(check(env(p)).warnings()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "staging", "uat", "''" })
+    @DisplayName("B1-W1-10: outside local, ci and test (unset included) a secret keeps no development default")
+    void developmentSecretsOnlyInDevelopment(String nivasEnv) {
+        Map<String, Object> p = new LinkedHashMap<>();
+        if (!nivasEnv.isEmpty()) {
+            p.put("NIVAS_ENV", nivasEnv);
+        }
+        p.put("NIVAS_OTP_PEPPER", "dev-only-otp-pepper-change-me-0123456789");
+        p.put("NIVAS_ALLOWED_ORIGINS", "http://localhost:3000");
+        MockEnvironment env = env(p, Map.of("nivas.client.secret", "${NIVAS_CLIENT_SECRET:dev-search-secret}",
+                "nivas.media.s3.endpoint", "${NIVAS_MEDIA_S3_ENDPOINT:http://localhost:9000}"));
+        String described = nivasEnv.isEmpty() ? "unset" : nivasEnv;
+        assertThat(check(env).refusals()).containsExactlyInAnyOrder(
+                "NIVAS_CLIENT_SECRET still has a development default; development secrets are only allowed when "
+                        + "NIVAS_ENV is local, ci or test (NIVAS_ENV is " + described + ")",
+                "NIVAS_OTP_PEPPER still has a development default; development secrets are only allowed when "
+                        + "NIVAS_ENV is local, ci or test (NIVAS_ENV is " + described + ")")
+                .noneMatch(message -> message.contains("dev-only-otp") || message.contains("dev-search"));
+        // Real secrets pass, and the production-only rules (localhost origins) do not apply here.
+        p.put("NIVAS_OTP_PEPPER", REAL_SECRET);
+        p.put("NIVAS_CLIENT_SECRET", REAL_SECRET);
+        assertThat(check(env(p, Map.of("nivas.client.secret", "${NIVAS_CLIENT_SECRET:dev-search-secret}")))
+                .refusals()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("production with Razorpay: an empty key id, key secret or webhook secret is refused")
+    void razorpayKeysRequired() {
+        assertThat(check(monetization(Map.of("NIVAS_RAZORPAY_KEY_ID", "", "NIVAS_RAZORPAY_KEY_SECRET", " ",
+                "NIVAS_RAZORPAY_WEBHOOK_SECRET", ""))).refusals()).containsExactlyInAnyOrder(
+                        "NIVAS_RAZORPAY_KEY_ID is empty: the Razorpay gateway cannot take or verify payments",
+                        "NIVAS_RAZORPAY_KEY_SECRET is empty: the Razorpay gateway cannot take or verify payments",
+                        "NIVAS_RAZORPAY_WEBHOOK_SECRET is empty: the Razorpay gateway cannot take or verify payments");
     }
 
     @Test

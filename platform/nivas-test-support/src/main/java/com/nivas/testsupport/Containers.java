@@ -73,6 +73,12 @@ public final class Containers {
      * to it failed with "Connection refused". A JVM-wide container is started on first use, never stopped by a
      * context closing, and removed by Testcontainers' reaper when the JVM exits. Tests already isolate their
      * data (each uses its own made-up city), so sharing the index across contexts is safe.
+     *
+     * <p><b>Rule for every IT that uses it:</b> one Elasticsearch serves every application context in the test
+     * JVM. An IT must not delete or recreate the index, swap the alias ({@code SearchIndexInitializer}, a
+     * rebuild) or assert global counts; each IT uses its own city slug (or another value no other class uses)
+     * and asserts only on its own documents. A test that breaks this breaks every other cached context in the
+     * module.
      */
     @TestConfiguration(proxyBeanMethods = false)
     public static class Elasticsearch {

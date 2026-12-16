@@ -57,6 +57,11 @@ management:
     health:
       probes:
         enabled: true
+      group:
+        readiness:
+          # "media: enabled|disabled" only; never a host, bucket or key.
+          include: readinessState,media
+          show-details: always
   metrics:
     tags:
       application: ${spring.application.name}
@@ -77,6 +82,9 @@ nivas:
     active-period: 60d
     refresh-cooldown: 24h
     expiry-interval: PT10M
+    # States (codes such as MH, or names) where an under-construction sale needs a
+    # project RERA id (F-30). Legal confirms the list; empty means none.
+    rera-required-states: ${NIVAS_RERA_REQUIRED_STATES:}
   analytics:
     view-flush-interval: 30000
   moderation:

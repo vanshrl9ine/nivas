@@ -17,6 +17,7 @@ public class SearchApiException extends ApiException {
     public static final String INVALID_PARAMETER = "invalid_parameter";
     public static final String RESULT_WINDOW_EXCEEDED = "result_window_exceeded";
     public static final String CITY_NOT_FOUND = "city_not_found";
+    public static final String PLACE_NOT_FOUND = "place_not_found";
 
     public SearchApiException(HttpStatus status, String code, String message) {
         super(status, code, message);
@@ -41,5 +42,10 @@ public class SearchApiException extends ApiException {
 
     public static SearchApiException cityNotFound(String city) {
         return new SearchApiException(HttpStatus.NOT_FOUND, CITY_NOT_FOUND, "No city called " + city);
+    }
+
+    /** An unknown city or locality on the stats and nearby endpoints (§3.12). */
+    public static SearchApiException placeNotFound(String place) {
+        return new SearchApiException(HttpStatus.NOT_FOUND, PLACE_NOT_FOUND, "No place called " + place);
     }
 }

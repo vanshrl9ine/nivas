@@ -36,7 +36,8 @@ import com.sun.net.httpserver.HttpServer;
  */
 @RequiresDocker
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = { "nivas.edge.window=1h", "nivas.edge.trusted-key=" + GatewayEdgeLimitIT.KEY })
+        properties = { "nivas.edge.window=1h", "nivas.edge.trusted-key=" + GatewayEdgeLimitIT.KEY,
+                "nivas.edge.click-permits-per-client=5", "nivas.edge.click-permits-global=8" })
 @Import(Containers.Redis.class)
 class GatewayEdgeLimitIT {
 
@@ -54,6 +55,7 @@ class GatewayEdgeLimitIT {
     @DynamicPropertySource
     static void serviceUrls(DynamicPropertyRegistry registry) {
         registry.add("NIVAS_SEARCH_URL", () -> "http://localhost:" + STUB.getAddress().getPort());
+        registry.add("NIVAS_ANALYTICS_URL", () -> "http://localhost:" + STUB.getAddress().getPort());
     }
 
     @AfterAll
@@ -93,13 +95,55 @@ class GatewayEdgeLimitIT {
         assertThat(search(Map.of("X-Nivas-Edge-Key", KEY)).statusCode()).isEqualTo(200);
     }
 
+    /**
+     * DEC-88: the website's click intake is trusted with the key but has its own
+     * buckets: per visitor address the website forwards, or one small global
+     * bucket without one. The web server's own address is never what fills up.
+     */
+    @Test
+    void theClickIntakeHasItsOwnBuckets() throws Exception {
+        for (int i = 1; i <= 5; i++) {
+            HttpResponse<String> response = click(Map.of("X-Nivas-Edge-Key", KEY, "X-Nivas-Client-Ip", "203.0.113.7"));
+            assertThat(response.statusCode()).as("click %d", i).isEqualTo(200);
+            assertThat(response.body()).startsWith("key=|trusted=true|xff=203.0.113.7").endsWith("|client=");
+        }
+        assertThat(click(Map.of("X-Nivas-Edge-Key", KEY, "X-Nivas-Client-Ip", "203.0.113.7")).statusCode())
+                .as("the same visitor past its limit").isEqualTo(429);
+        assertThat(click(Map.of("X-Nivas-Edge-Key", KEY, "X-Nivas-Client-Ip", "203.0.113.8")).statusCode())
+                .as("another visitor").isEqualTo(200);
+
+        // No visitor address: every such click shares one conservative bucket.
+        for (int i = 1; i <= 8; i++) {
+            assertThat(click(Map.of("X-Nivas-Edge-Key", KEY)).statusCode()).as("anonymous click %d", i)
+                    .isEqualTo(200);
+        }
+        HttpResponse<String> capped = click(Map.of("X-Nivas-Edge-Key", KEY));
+        assertThat(capped.statusCode()).isEqualTo(429);
+        assertThat(capped.body()).contains("\"code\":\"rate_limited\"");
+
+        // The clicks did not spend the web server's own per-address budget, and a
+        // click without the key is an ordinary, untrusted request.
+        assertThat(search(Map.of()).statusCode()).isEqualTo(200);
+        HttpResponse<String> unkeyed = click(Map.of("X-Nivas-Client-Ip", "203.0.113.9"));
+        assertThat(unkeyed.statusCode()).isEqualTo(200);
+        assertThat(unkeyed.body()).startsWith("key=|trusted=|xff=").doesNotContain("203.0.113.9");
+    }
+
+    private HttpResponse<String> click(Map<String, String> headers) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(
+                URI.create("http://localhost:" + port + "/api/v1/analytics/promotion-clicks"));
+        headers.forEach(builder::header);
+        return client.send(builder.POST(HttpRequest.BodyPublishers.ofString("{}")).build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
     private HttpResponse<String> search(Map<String, String> headers) throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1/search"));
         headers.forEach(builder::header);
         return client.send(builder.GET().build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    /** Answers {@code key=<X-Nivas-Edge-Key>|trusted=<X-Nivas-Edge-Trusted>}. */
+    /** Answers {@code key=<X-Nivas-Edge-Key>|trusted=<X-Nivas-Edge-Trusted>}, plus the addresses for clicks. */
     private static HttpServer stub() {
         try {
             HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
@@ -107,6 +151,10 @@ class GatewayEdgeLimitIT {
                 var h = exchange.getRequestHeaders();
                 String body = "key=" + value(h.getFirst("X-Nivas-Edge-Key")) + "|trusted="
                         + value(h.getFirst("X-Nivas-Edge-Trusted"));
+                if (exchange.getRequestURI().getPath().endsWith("/promotion-clicks")) {
+                    body += "|xff=" + value(h.getFirst("X-Forwarded-For")) + "|client="
+                            + value(h.getFirst("X-Nivas-Client-Ip"));
+                }
                 byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(200, bytes.length);
                 exchange.getResponseBody().write(bytes);

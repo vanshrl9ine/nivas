@@ -12,7 +12,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 class EdgeFilterTest {
 
     private static EdgeFilter filter(String trustedKey) {
-        return new EdgeFilter(new EdgeProperties(null, null, null, null, trustedKey, null),
+        return new EdgeFilter(new EdgeProperties(null, null, null, null, trustedKey, null, null, null),
                 mock(StringRedisTemplate.class));
     }
 
@@ -39,7 +39,8 @@ class EdgeFilterTest {
 
     @Test
     void propertiesNeverPrintTheKey() {
-        EdgeProperties properties = new EdgeProperties(null, null, null, List.of(), "s3cret-edge-key", null);
+        EdgeProperties properties = new EdgeProperties(null, null, null, List.of(), "s3cret-edge-key", null, null,
+                null);
         assertThat(properties.toString()).doesNotContain("s3cret").contains("trustedKey=set");
         assertThat(properties.trustedPermitsPerWindow()).isEqualTo(30_000);
     }
@@ -76,5 +77,32 @@ class EdgeFilterTest {
         for (String write : new String[] { "POST", "PUT", "PATCH", "DELETE", "OPTIONS" }) {
             assertThat(EdgeFilter.isRead(write)).as(write).isFalse();
         }
+    }
+
+    @Test
+    void onlyTheListedWritesAreEdgeOnly() {
+        assertThat(EdgeFilter.isEdgeOnlyWrite("POST", "/api/v1/analytics/promotion-clicks")).isTrue();
+        assertThat(EdgeFilter.isEdgeOnlyWrite("PUT", "/api/v1/analytics/promotion-clicks")).isFalse();
+        assertThat(EdgeFilter.isEdgeOnlyWrite("POST", "/api/v1/analytics/promotion-events")).isFalse();
+        assertThat(EdgeFilter.isEdgeOnlyWrite("POST", "/api/v1/properties/x/leads")).isFalse();
+        assertThat(EdgeFilter.isEdgeOnlyWrite("POST", "/api/v1/analytics/promotion-clicks/x")).isFalse();
+    }
+
+    @Test
+    void onlyAPlainAddressIsTakenAsTheVisitor() {
+        assertThat(EdgeFilter.visitorIp("203.0.113.7")).isEqualTo("203.0.113.7");
+        assertThat(EdgeFilter.visitorIp(" 2001:db8::1 ")).isEqualTo("2001:db8::1");
+        assertThat(EdgeFilter.visitorIp("::ffff:203.0.113.7")).isEqualTo("::ffff:203.0.113.7");
+        for (String bad : new String[] { null, "", "cafe.bad", "203.0.113.7, 10.0.0.1", "evil:key*",
+                "203.0.113.7:80x", "a".repeat(50) }) {
+            assertThat(EdgeFilter.visitorIp(bad)).as(String.valueOf(bad)).isNull();
+        }
+    }
+
+    @Test
+    void clickLimitsHaveConservativeDefaults() {
+        EdgeProperties properties = new EdgeProperties(null, null, null, null, "k", null, null, null);
+        assertThat(properties.clickPermitsPerClient()).isEqualTo(30);
+        assertThat(properties.clickPermitsGlobal()).isEqualTo(300);
     }
 }

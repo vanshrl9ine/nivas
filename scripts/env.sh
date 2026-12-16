@@ -12,6 +12,10 @@
 # container names. Do not use "stack" in the shell you run ./mvnw verify from:
 # the tests expect every adapter at its default (off).
 
+# Services start with their built-in development secrets only when NIVAS_ENV
+# is local, ci or test (B1-W1-10); an unset NIVAS_ENV counts as a real stack.
+export NIVAS_ENV="${NIVAS_ENV:-local}"
+
 _candidates=(
   "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
   "/usr/local/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"

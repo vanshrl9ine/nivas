@@ -45,7 +45,9 @@ import tools.jackson.databind.JsonNode;
  * <li>the internal snapshot walk needs a service token, not a user one.</li>
  * </ul>
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        // BE1-16: as UAT-223 sets it; the other tests here are rentals or in Karnataka.
+        properties = "nivas.listing.rera-required-states=MH")
 @Import({ Containers.Postgres.class, Containers.Kafka.class, Containers.Redis.class })
 @ActiveProfiles("test")
 @RequiresDocker
@@ -347,7 +349,21 @@ class ListingFlowIT {
                 Map.entry(Map.of("pincode", "5600"), "pincode"),
                 Map.entry(Map.of("floorNumber", -5), "floorNumber"),
                 Map.entry(Map.of("totalFloors", 0), "totalFloors"),
-                Map.entry(Map.of("builtUpAreaSqft", 100, "carpetAreaSqft", 2000), "builtUpAreaSqft"));
+                Map.entry(Map.of("builtUpAreaSqft", 100, "carpetAreaSqft", 2000), "builtUpAreaSqft"),
+                // Wave-2 privacy gate (DEC-82/82a): a RERA id is a registration number, never free text.
+                Map.entry(Map.of("reraId", "call 9876543210"), "reraId"),
+                Map.entry(Map.of("reraId", "PRM/KA/RERA/9876543210"), "reraId"),
+                Map.entry(Map.of("reraId", "RERA 1 98765 43210"), "reraId"),
+                Map.entry(Map.of("reraId", "RERA 98765  43210"), "reraId"),
+                Map.entry(Map.of("reraId", "rera@seller.in"), "reraId"),
+                Map.entry(Map.of("reraId", "123456789"), "reraId"),
+                Map.entry(Map.of("reraId", "letters only"), "reraId"),
+                Map.entry(Map.of("reraId", "P51"), "reraId"),
+                // ...and a pasted photo link carries no seller-chosen query or fragment.
+                Map.entry(Map.of("images", List.of(Map.of("url", "https://cdn.test/1.jpg?c=9876543210"))),
+                        "images[0].url"),
+                Map.entry(Map.of("images", List.of(Map.of("url", "https://cdn.test/1.jpg#a@b.in"))),
+                        "images[0].url"));
         UUID existing = create();
         for (var c : cases) {
             var created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
@@ -360,12 +376,126 @@ class ListingFlowIT {
                         .as(c.toString()).contains(c.getValue());
             }
         }
-        // Plausible values still go through: a basement floor, a PIN code, equal areas.
+        // Plausible values still go through: a basement floor, a PIN code, equal areas, real RERA numbers.
         var fine = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
                 .body(listingBody(List.of("HTTPS://cdn.test/a.jpg"), Map.of("floorNumber", -1, "totalFloors", 4,
-                        "pincode", "560095", "builtUpAreaSqft", 900, "carpetAreaSqft", 900)))
+                        "pincode", "560095", "builtUpAreaSqft", 900, "carpetAreaSqft", 900,
+                        "reraId", "PRM/KA/RERA/1251/309/PR/180209/001539")))
                 .retrieve().toEntity(JsonNode.class);
         assertThat(fine.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(fine.getBody().get("reraId").asString()).isEqualTo("PRM/KA/RERA/1251/309/PR/180209/001539");
+        var refusedRera = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of(), Map.of("reraId", "RERA 98765 43210"))).retrieve().toEntity(JsonNode.class);
+        assertThat(refusedRera.getBody().get("code").asString()).isEqualTo("invalid_parameter");
+        assertThat(refusedRera.getBody().get("errors").get(0).get("code").asString()).isEqualTo("invalid_parameter");
+        for (String rera : List.of("P51800012345", "PRM/KA/RERA/1251/309/PR/171014/000287", "UPRERAPRJ12345",
+                "RAJ-P-2019-1234")) {
+            assertThat(put(existing, Map.of("reraId", rera)).get("reraId").asString()).isEqualTo(rera);
+        }
+        // An empty RERA field means none.
+        assertThat(put(existing, Map.of("reraId", "")).get("reraId").isNull()).isTrue();
+        var withQuery = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg?w=1600"))).retrieve().toEntity(JsonNode.class);
+        assertThat(withQuery.getBody().get("errors").get(0).get("code").asString()).isEqualTo("image_url_has_query");
+    }
+
+    /**
+     * Wave-2 privacy gate: a pasted link stored before the query rule keeps its
+     * photo but loses the seller-chosen query, on the next save and in the
+     * republish job, and the snapshot carries the clean link.
+     */
+    @Test
+    void storedPhotoLinksLoseTheirQuery() {
+        UUID saved = create();
+        UUID untouched = create();
+        jdbc.update("UPDATE property_images SET url = 'https://cdn.test/1.jpg?c=9876543210#me@x.in' "
+                + "WHERE property_id IN (?, ?)", saved, untouched);
+
+        JsonNode resaved = put(saved, Map.of("images",
+                List.of(Map.of("url", "https://cdn.test/1.jpg?c=9876543210#me@x.in"))));
+        assertThat(resaved.get("images").get(0).get("url").asString()).isEqualTo("https://cdn.test/1.jpg");
+
+        String adminToken = TestTokens.bearer(TestTokens.user(UUID.randomUUID(), Role.ADMIN));
+        assertThat(http.post().uri("/api/v1/admin/listings/snapshots/republish").header("Authorization", adminToken)
+                .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(jdbc.queryForList("SELECT url FROM property_images WHERE property_id IN (?, ?)", String.class,
+                saved, untouched)).containsOnly("https://cdn.test/1.jpg");
+        assertThat(latestSnapshot(untouched).toString()).doesNotContain("9876543210").doesNotContain("me@x.in");
+    }
+
+    /** BE1-10 (UAT-044): a seller's list pages in a total order and refuses what it cannot serve. */
+    @Test
+    void myListingsPageInAStableOrder() {
+        List<UUID> ids = new java.util.ArrayList<>();
+        for (int i = 0; i < 25; i++) {
+            ids.add(create());
+        }
+        // Saved in the same instant: only the id can tell them apart.
+        jdbc.update("UPDATE properties SET updated_at = TIMESTAMPTZ '2026-12-01 10:00:00+00' WHERE owner_id = ?",
+                owner);
+
+        List<String> seen = new java.util.ArrayList<>();
+        for (int page = 0; page < 4; page++) {
+            var response = http.get().uri("/api/v1/properties/mine?size=7&page={page}", page)
+                    .header("Authorization", ownerToken).retrieve().toEntity(JsonNode.class);
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(response.getHeaders().getCacheControl()).isEqualTo("private, no-store");
+            response.getBody().get("content").valueStream().forEach(item -> seen.add(item.get("id").asString()));
+        }
+        assertThat(seen).hasSize(25).doesNotHaveDuplicates()
+                .containsExactlyInAnyOrderElementsOf(ids.stream().map(UUID::toString).toList());
+        // Equal updatedAt, so the default order falls to id descending.
+        assertThat(seen).containsExactlyElementsOf(jdbc.queryForList(
+                "SELECT id::text FROM properties WHERE owner_id = ? ORDER BY updated_at DESC, id DESC", String.class,
+                owner));
+
+        JsonNode ascending = http.get().uri("/api/v1/properties/mine?size=100&sort=updatedAt,desc&sort=id,asc")
+                .header("Authorization", ownerToken).retrieve().body(JsonNode.class);
+        List<String> ascendingIds = ascending.get("content").valueStream().map(n -> n.get("id").asString()).toList();
+        assertThat(ascendingIds).containsExactlyElementsOf(seen.reversed());
+
+        for (String query : List.of("size=1000", "size=101", "sort=ownerId", "sort=price&sort=title,desc")) {
+            var refused = http.get().uri("/api/v1/properties/mine?" + query).header("Authorization", ownerToken)
+                    .retrieve().toEntity(JsonNode.class);
+            assertThat(refused.getStatusCode()).as(query).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(refused.getBody().get("code").asString()).as(query).isEqualTo("invalid_parameter");
+        }
+        for (String sort : List.of("price,asc", "publishedAt,desc", "status", "id,asc")) {
+            assertThat(http.get().uri("/api/v1/properties/mine?sort=" + sort).header("Authorization", ownerToken)
+                    .retrieve().toBodilessEntity().getStatusCode()).as(sort).isEqualTo(HttpStatus.OK);
+        }
+    }
+
+    /**
+     * Review B1-W2-3 (BE1-19, UAT-052): when a seller's account is deactivated
+     * or deleted, every open listing of theirs is archived: search gets an
+     * ARCHIVED snapshot, the SEO detail answers 410, drafts go too.
+     */
+    @Test
+    void aDisabledSellersListingsAreArchived() {
+        UUID live = create();
+        assertThat(goLive(live).getStatusCode()).isEqualTo(HttpStatus.OK);
+        UUID draft = create();
+        String ref = jdbc.queryForObject("SELECT public_ref FROM properties WHERE id = ?", String.class, live);
+
+        replicate(Topics.USER, EventTypes.USER_UPDATED, owner, 5,
+                new UserChanged(owner, null, "Deleted user", null, false, Role.OWNER, false, false, null, null,
+                        null));
+        await().atMost(TIMEOUT).until(() -> jdbc.queryForObject(
+                "SELECT count(*) FROM properties WHERE owner_id = ? AND status = 'ARCHIVED' "
+                        + "AND closed_at IS NOT NULL", Long.class, owner) == 2);
+
+        assertThat(latestSnapshot(live).get("status").asString()).isEqualTo("ARCHIVED");
+        assertThat(http.get().uri("/api/v1/seo/listings/{ref}", ref).retrieve().toBodilessEntity().getStatusCode())
+                .isEqualTo(HttpStatus.GONE);
+        assertThat(http.get().uri("/api/v1/properties/{id}", live).retrieve().toBodilessEntity().getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(jdbc.queryForObject("SELECT status FROM properties WHERE id = ?", String.class, draft))
+                .isEqualTo("ARCHIVED");
+        // A later update of the same disabled account archives nothing twice and fails nothing.
+        replicate(Topics.USER, EventTypes.USER_UPDATED, owner, 6,
+                new UserChanged(owner, null, "Deleted user", null, false, Role.OWNER, false, false, null, null,
+                        null));
     }
 
     /** API-2: concurrent publishes must not take a seller past their plan's limit. */
@@ -605,6 +735,10 @@ class ListingFlowIT {
 
     @Test
     void uploadsAreOffByDefaultAndLinksStillWork() {
+        JsonNode readiness = http.get().uri("/actuator/health/readiness").retrieve().body(JsonNode.class);
+        assertThat(readiness.get("components").get("media").get("details").get("media").asString())
+                .isEqualTo("disabled");
+
         // BE1-14: no storage configured here, so the form shows link inputs.
         var config = http.get().uri("/api/v1/media/config").retrieve().toEntity(JsonNode.class);
         assertThat(config.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -639,6 +773,176 @@ class ListingFlowIT {
         assertThat(seller.get("type").asString()).isEqualTo("AGENT");
         assertThat(seller.get("displayName").asString()).isEqualTo("Ravi K.");
         assertThat(seller.get("agencyName").asString()).isEqualTo("Southside Homes");
+    }
+
+    /** BE1-16 (F-27, UAT-219 API): a private address stays out of every public payload. */
+    @Test
+    void addressesArePrivateUnlessTheSellerChooses() {
+        Map<String, Object> where = Map.of("addressLine", "12, 80 Feet Road", "latitude", 12.9352,
+                "longitude", 77.6245);
+        var created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), where)).retrieve().body(JsonNode.class);
+        UUID id = UUID.fromString(created.get("id").asString());
+        assertThat(created.get("addressVisibility").asString()).isEqualTo("PRIVATE");
+        assertThat(goLive(id).getStatusCode()).isEqualTo(HttpStatus.OK);
+        String ref = jdbc.queryForObject("SELECT public_ref FROM properties WHERE id = ?", String.class, id);
+
+        // The owner sees it all.
+        JsonNode manage = http.get().uri("/api/v1/properties/{id}/manage", id).header("Authorization", ownerToken)
+                .retrieve().body(JsonNode.class);
+        assertThat(manage.get("addressLine").asString()).isEqualTo("12, 80 Feet Road");
+        assertThat(manage.get("latitude").asDouble()).isEqualTo(12.9352);
+
+        // Public detail, SEO detail and the snapshot search indexes: no address, 2 decimals.
+        String detail = http.get().uri("/api/v1/properties/{id}", id).retrieve().body(String.class);
+        JsonNode seo = http.get().uri("/api/v1/seo/listings/{ref}", ref).retrieve().body(JsonNode.class);
+        JsonNode snapshot = latestSnapshot(id);
+        assertThat(detail).doesNotContain("80 Feet Road");
+        assertThat(seo.toString()).doesNotContain("80 Feet Road");
+        assertThat(snapshot.toString()).doesNotContain("80 Feet Road");
+        for (JsonNode payload : List.of(codec.objectMapper().readTree(detail), seo, snapshot)) {
+            assertThat(payload.get("addressVisibility").asString()).isEqualTo("PRIVATE");
+            assertThat(payload.get("addressLine").isNull()).as(payload.toString()).isTrue();
+            assertThat(payload.get("latitude").asDouble()).isEqualTo(12.94);
+            assertThat(payload.get("longitude").asDouble()).isEqualTo(77.62);
+        }
+
+        // Lead-service still gets the address, for the buyer who reveals it.
+        JsonNode contact = http.get().uri("/internal/listings/{id}/contact", id)
+                .header("Authorization", TestTokens.bearer(TestTokens.service("lead-service")))
+                .retrieve().body(JsonNode.class);
+        assertThat(contact.get("addressLine").asString()).isEqualTo("12, 80 Feet Road");
+        assertThat(contact.get("addressVisibility").asString()).isEqualTo("PRIVATE");
+
+        // Made public: the address and 3 decimals; leaving the field out later keeps the choice.
+        Map<String, Object> visible = new java.util.HashMap<>(where);
+        visible.put("addressVisibility", "PUBLIC");
+        assertThat(put(id, visible).get("addressVisibility").asString()).isEqualTo("PUBLIC");
+        assertThat(put(id, where).get("addressVisibility").asString()).isEqualTo("PUBLIC");
+        JsonNode shown = http.get().uri("/api/v1/seo/listings/{ref}", ref).retrieve().body(JsonNode.class);
+        assertThat(shown.get("addressLine").asString()).isEqualTo("12, 80 Feet Road");
+        assertThat(shown.get("latitude").asDouble()).isEqualTo(12.935);
+        JsonNode publicDetail = http.get().uri("/api/v1/properties/{id}", id).retrieve().body(JsonNode.class);
+        assertThat(publicDetail.get("addressLine").asString()).isEqualTo("12, 80 Feet Road");
+        assertThat(latestSnapshot(id).get("addressLine").asString()).isEqualTo("12, 80 Feet Road");
+        assertThat(latestSnapshot(id).get("addressVisibility").asString()).isEqualTo("PUBLIC");
+
+        // An agent's address is public unless they say otherwise.
+        UUID agent = UUID.randomUUID();
+        String agentToken = TestTokens.bearer(TestTokens.user(agent, Role.AGENT));
+        JsonNode agents = http.post().uri("/api/v1/properties").header("Authorization", agentToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), where)).retrieve().body(JsonNode.class);
+        assertThat(agents.get("addressVisibility").asString()).isEqualTo("PUBLIC");
+        Map<String, Object> hidden = new java.util.HashMap<>(where);
+        hidden.put("addressVisibility", "PRIVATE");
+        JsonNode agentsPrivate = http.post().uri("/api/v1/properties").header("Authorization", agentToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), hidden)).retrieve().body(JsonNode.class);
+        assertThat(agentsPrivate.get("addressVisibility").asString()).isEqualTo("PRIVATE");
+    }
+
+    /** BE1-16 (F-30, UAT-223 API): an under-construction sale in a listed state needs the project's RERA id. */
+    @Test
+    void anUnderConstructionSaleInARequiredStateNeedsItsReraId() {
+        Map<String, Object> project = new java.util.HashMap<>(Map.of("listingType", "SALE", "price", 15400000,
+                "possessionStatus", "UNDER_CONSTRUCTION", "city", "Mumbai", "state", "Maharashtra",
+                "latitude", 19.08, "longitude", 72.88));
+        var refused = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), project)).retrieve().toEntity(JsonNode.class);
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(refused.getBody().get("errors").get(0).get("field").asString()).isEqualTo("reraId");
+        assertThat(refused.getBody().get("errors").get(0).get("code").asString()).isEqualTo("project_rera_required");
+
+        // Ready homes, rentals and other states are not asked.
+        Map<String, Object> ready = new java.util.HashMap<>(project);
+        ready.put("possessionStatus", "READY_TO_MOVE");
+        assertThat(http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), ready)).retrieve().toBodilessEntity()
+                .getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        Map<String, Object> elsewhere = new java.util.HashMap<>(project);
+        elsewhere.putAll(Map.of("city", "Bengaluru", "state", "Karnataka", "latitude", 12.97, "longitude", 77.59));
+        assertThat(http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), elsewhere)).retrieve().toBodilessEntity()
+                .getStatusCode()).isEqualTo(HttpStatus.CREATED);
+
+        project.put("reraId", "P51800012345");
+        JsonNode created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), project)).retrieve().body(JsonNode.class);
+        UUID id = UUID.fromString(created.get("id").asString());
+        assertThat(goLive(id).getStatusCode()).isEqualTo(HttpStatus.OK);
+        String ref = jdbc.queryForObject("SELECT public_ref FROM properties WHERE id = ?", String.class, id);
+        assertThat(http.get().uri("/api/v1/seo/listings/{ref}", ref).retrieve().body(JsonNode.class)
+                .get("reraId").asString()).isEqualTo("P51800012345");
+
+        // Taking the id off a live project is refused like a new one.
+        project.put("reraId", "");
+        var cleared = http.put().uri("/api/v1/properties/{id}", id).header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), project)).retrieve().toEntity(JsonNode.class);
+        assertThat(cleared.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(cleared.getBody().get("errors").get(0).get("code").asString()).isEqualTo("project_rera_required");
+    }
+
+    /** BE1-17 (F-14, UAT-190 API): the PIN code must fit the city; no map pin means the locality's centre. */
+    @Test
+    void pincodesFitTheCityAndLocalitiesGiveTheMapPosition() {
+        var mismatch = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), Map.of("pincode", "366607")))
+                .retrieve().toEntity(JsonNode.class);
+        assertThat(mismatch.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(mismatch.getBody().get("code").asString()).isEqualTo("validation_failed");
+        assertThat(mismatch.getBody().get("errors").get(0).get("field").asString()).isEqualTo("pincode");
+        assertThat(mismatch.getBody().get("errors").get(0).get("code").asString())
+                .isEqualTo("pincode_city_mismatch");
+        assertThat(http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), Map.of("pincode", "562157")))
+                .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.CREATED);
+
+        UUID koramangala = jdbc.queryForObject("SELECT id FROM localities WHERE slug = 'bengaluru-koramangala'",
+                UUID.class);
+        Map<String, Object> noPin = new java.util.HashMap<>(Map.of("localityId", koramangala, "pincode", "560034"));
+        noPin.put("latitude", null);
+        noPin.put("longitude", null);
+        JsonNode created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), noPin)).retrieve().body(JsonNode.class);
+        Map<String, Object> centre = jdbc.queryForMap(
+                "SELECT latitude, longitude FROM localities WHERE id = ?", koramangala);
+        assertThat(created.get("latitude").asDouble()).isEqualTo(((Number) centre.get("latitude")).doubleValue());
+        assertThat(created.get("longitude").asDouble()).isEqualTo(((Number) centre.get("longitude")).doubleValue());
+        assertThat(goLive(UUID.fromString(created.get("id").asString())).getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    /** BE1-22 (F-46, UAT-239 listing part): enquiries-only and the conquest opt-out travel everywhere. */
+    @Test
+    void contactSettingsReachTheDetailTheSnapshotAndTheContactLookup() {
+        UUID id = create();
+        JsonNode created = http.get().uri("/api/v1/properties/{id}/manage", id).header("Authorization", ownerToken)
+                .retrieve().body(JsonNode.class);
+        assertThat(created.get("contactPreference").asString()).isEqualTo("PHONE_AND_ENQUIRY");
+        assertThat(created.get("conquestOptOut").asBoolean()).isFalse();
+        assertThat(goLive(id).getStatusCode()).isEqualTo(HttpStatus.OK);
+        String ref = jdbc.queryForObject("SELECT public_ref FROM properties WHERE id = ?", String.class, id);
+
+        JsonNode updated = put(id, Map.of("contactPreference", "ENQUIRY_ONLY", "conquestOptOut", true));
+        assertThat(updated.get("contactPreference").asString()).isEqualTo("ENQUIRY_ONLY");
+        assertThat(updated.get("conquestOptOut").asBoolean()).isTrue();
+        JsonNode snapshot = latestSnapshot(id);
+        assertThat(snapshot.get("contactPreference").asString()).isEqualTo("ENQUIRY_ONLY");
+        assertThat(snapshot.get("conquestOptOut").asBoolean()).isTrue();
+        assertThat(http.get().uri("/api/v1/seo/listings/{ref}", ref).retrieve().body(JsonNode.class)
+                .get("contactPreference").asString()).isEqualTo("ENQUIRY_ONLY");
+        assertThat(http.get().uri("/internal/listings/{id}/contact", id)
+                .header("Authorization", TestTokens.bearer(TestTokens.service("lead-service")))
+                .retrieve().body(JsonNode.class).get("contactPreference").asString()).isEqualTo("ENQUIRY_ONLY");
+
+        // Leaving them out of a later edit keeps them; an unknown value is refused.
+        JsonNode kept = put(id, Map.of("title", "Bright 2 BHK near the metro, newly painted"));
+        assertThat(kept.get("contactPreference").asString()).isEqualTo("ENQUIRY_ONLY");
+        assertThat(kept.get("conquestOptOut").asBoolean()).isTrue();
+        var unknown = http.put().uri("/api/v1/properties/{id}", id).header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), Map.of("contactPreference", "PIGEON")))
+                .retrieve().toEntity(JsonNode.class);
+        assertThat(unknown.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(put(id, Map.of("contactPreference", "PHONE_AND_ENQUIRY", "conquestOptOut", false))
+                .get("contactPreference").asString()).isEqualTo("PHONE_AND_ENQUIRY");
     }
 
     private org.springframework.http.ResponseEntity<Void> beacon(UUID id, String viewerId, String userAgent,

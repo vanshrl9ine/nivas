@@ -76,12 +76,16 @@ public class PropertyService {
     private final PlaceDirectory places;
     private final com.nivas.media.MediaAttachments attachments;
     private final com.nivas.moderation.ListingFlags flags;
+    private final org.springframework.cache.CacheManager cacheManager;
+    private final com.nivas.media.ListingMedia listingMedia;
+    private final ProjectRera projectRera;
 
     public PropertyService(PropertyRepository propertyRepository, PropertyPriceChangeRepository priceChanges,
             LocalityRepository localityRepository, SellerProfileRepository sellers, ListingQuota quota,
             ListingSnapshots snapshots, ListingProperties settings, ListingExpiryNotices expiryNotices,
             Clock clock, PlaceDirectory places, com.nivas.media.MediaAttachments attachments,
-            com.nivas.moderation.ListingFlags flags) {
+            com.nivas.moderation.ListingFlags flags, org.springframework.cache.CacheManager cacheManager,
+            com.nivas.media.ListingMedia listingMedia, ProjectRera projectRera) {
         this.propertyRepository = propertyRepository;
         this.priceChanges = priceChanges;
         this.localityRepository = localityRepository;
@@ -94,6 +98,9 @@ public class PropertyService {
         this.places = places;
         this.attachments = attachments;
         this.flags = flags;
+        this.cacheManager = cacheManager;
+        this.listingMedia = listingMedia;
+        this.projectRera = projectRera;
     }
 
     // -- reads ---------------------------------------------------------------
@@ -318,6 +325,35 @@ public class PropertyService {
         saveAndPublish(property);
     }
 
+    /** Listing states a deactivated seller's listings are archived from: live, held, drafts. */
+    static final java.util.Set<PropertyStatus> OPEN_STATES = java.util.EnumSet.of(PropertyStatus.ACTIVE,
+            PropertyStatus.PENDING_REVIEW, PropertyStatus.DRAFT);
+
+    /**
+     * A seller's account was deactivated or deleted (B1-W2-3, BE1-19): every
+     * open listing of theirs is archived in the caller's transaction, each with
+     * its snapshot, so search drops it, lead-service refuses enquiries and
+     * monetization releases its placements; SEO detail answers 410.
+     *
+     * @return how many listings were archived
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public int archiveAllOf(UUID ownerId) {
+        List<Property> open = propertyRepository.lockByOwnerIdAndStatusIn(ownerId, OPEN_STATES);
+        java.time.Instant now = clock.instant();
+        org.springframework.cache.Cache details = cacheManager.getCache(CacheNames.PROPERTY_DETAIL);
+        for (Property property : open) {
+            property.archiveForDisabledSeller(now);
+            saveAndPublish(property);
+            // Their photos stop being shown with it and are deleted after the grace period (B1-W2-6).
+            listingMedia.release(property.getId(), false);
+            if (details != null) {
+                details.evict(property.getId());
+            }
+        }
+        return open.size();
+    }
+
     /**
      * Called by {@link com.nivas.catalog.lifecycle.ListingExpiryJob}, one
      * listing per call so a failure cannot roll back a whole batch.
@@ -360,6 +396,9 @@ public class PropertyService {
         boolean firstFromSeller = property.getPublishedAt() == null
                 && !propertyRepository.existsByOwnerIdAndPublishedAtIsNotNull(property.getOwnerId());
         property.requireComplete(locationProblems(property));
+        // A listing saved before the state needed a project RERA id does not go live without one.
+        projectRera.require(property.getListingType(), property.getPossessionStatus(), property.getState(),
+                property.getReraId());
         property.publish(settings.activePeriod());
         // No plan grants the verified badge any more (DEC-05); only an admin's verify sets it.
         if (firstFromSeller && property.getId() != null) {
@@ -488,12 +527,43 @@ public class PropertyService {
                             "is not in " + city.name())));
         }
 
+        if (!city.acceptsPincode(request.pincode())) {
+            // F-14: a Bengaluru listing with a Gujarat PIN code is a typo or the wrong city.
+            throw new ValidationException("The PIN code is not in " + city.name(),
+                    List.of(new ApiException.FieldError("pincode", "pincode_city_mismatch",
+                            "is not a " + city.name() + " PIN code (they start with "
+                                    + String.join(", ", city.pincodePrefixes()) + ")")));
+        }
+        // F-14: no pin dropped on the map means the locality's centre, so the
+        // listing still shows on the map and in radius searches.
+        Double latitude = request.latitude();
+        Double longitude = request.longitude();
+        if ((latitude == null || longitude == null) && locality != null && locality.getLatitude() != null
+                && locality.getLongitude() != null) {
+            latitude = locality.getLatitude();
+            longitude = locality.getLongitude();
+        }
         property.updateLocation(locality, request.addressLine(), city.name(),
-                city.state(), request.pincode(), request.latitude(), request.longitude());
+                city.state(), request.pincode(), latitude, longitude);
 
         property.setAvailableFrom(request.availableFrom());
-        property.setReraId(request.reraId());
+        property.setReraId(reraId(request.reraId()));
         property.updateAttributes(request.possessionStatus(), request.tenantPreference(), request.facing());
+        projectRera.require(property.getListingType(), property.getPossessionStatus(), property.getState(),
+                property.getReraId());
+        if (request.addressVisibility() != null) {
+            property.setAddressVisibility(request.addressVisibility());
+        } else if (property.getId() == null) {
+            // F-27: an owner's address stays private unless they choose otherwise;
+            // an agent's office or project address is usually public.
+            property.setAddressVisibility(principal.getRole() == Role.AGENT
+                    ? com.nivas.contracts.listing.AddressVisibility.PUBLIC
+                    : com.nivas.contracts.listing.AddressVisibility.PRIVATE);
+        }
+        // F-46 (BE1-22): left out means unchanged, and today's behaviour on a new listing.
+        property.setContactSettings(
+                request.contactPreference() != null ? request.contactPreference() : property.getContactPreference(),
+                request.conquestOptOut() != null ? request.conquestOptOut() : property.isConquestOptOut());
 
         Set<Amenity> amenities = request.amenities() == null ? EnumSet.noneOf(Amenity.class) : request.amenities();
         property.replaceAmenities(amenities);
@@ -511,5 +581,21 @@ public class PropertyService {
             return;
         }
         throw new ForbiddenException("You can only manage your own listings");
+    }
+
+    /**
+     * A blank RERA id means none; anything else must pass the public RERA rule
+     * (DEC-82/82a) and is stored as the website shows it, normalised.
+     */
+    static String reraId(String requested) {
+        if (requested == null || requested.isBlank()) {
+            return null;
+        }
+        String value = ReraIds.publicValue(requested);
+        if (value == null) {
+            throw new com.nivas.common.exception.InvalidParameterException("reraId is not a RERA registration number",
+                    List.of(new ApiException.FieldError("reraId", "invalid_parameter", ReraIds.MESSAGE)));
+        }
+        return value;
     }
 }

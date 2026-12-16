@@ -35,6 +35,15 @@ class OrderStatusTest {
     }
 
     @Test
+    void aFailedOrderIsPaidOrClosedByExpiryOrARetry() {
+        for (OrderStatus target : OrderStatus.values()) {
+            assertThat(OrderStatus.FAILED.canTransitionTo(target)).as("FAILED -> %s", target)
+                    .isEqualTo(EnumSet.of(OrderStatus.PAID, OrderStatus.EXPIRED, OrderStatus.CANCELLED)
+                            .contains(target));
+        }
+    }
+
+    @Test
     void onlyFailedExpiredAndCancelledOrdersAreRetried() {
         assertThat(EnumSet.allOf(OrderStatus.class).stream().filter(OrderStatus::isRetryable))
                 .containsExactlyInAnyOrder(OrderStatus.FAILED, OrderStatus.EXPIRED, OrderStatus.CANCELLED);

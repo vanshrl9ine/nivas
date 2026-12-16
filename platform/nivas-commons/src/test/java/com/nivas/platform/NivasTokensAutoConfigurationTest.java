@@ -24,9 +24,9 @@ class NivasTokensAutoConfigurationTest {
             .withConfiguration(AutoConfigurations.of(NivasTokensAutoConfiguration.class));
 
     @Test
-    @DisplayName("with nothing configured: dev-only secrets for every purpose, HeadlessChrome counted as a person")
+    @DisplayName("local with nothing configured: dev-only secrets for every purpose, HeadlessChrome a person")
     void defaults() {
-        runner.run(context -> {
+        runner.withPropertyValues("NIVAS_ENV=local").run(context -> {
             SignedTokens tokens = context.getBean(SignedTokens.class);
             assertThat(tokens.purposes()).containsExactlyInAnyOrder("promo", "unsub", "smscb", "leadverify");
             String token = SignedTokens.withDevSecrets(Clock.systemUTC())
@@ -91,10 +91,29 @@ class NivasTokensAutoConfigurationTest {
     }
 
     @Test
-    @DisplayName("outside production required purposes are satisfied by the dev fallback")
-    void requiredPurposesOutsideProduction() {
-        runner.withPropertyValues("nivas.tokens.required-purposes=promo,unsub,smscb,leadverify")
-                .run(context -> assertThat(context.getBean(SignedTokens.class).purposes()).hasSize(4));
+    @DisplayName("in local, ci and test required purposes are satisfied by the dev fallback")
+    void requiredPurposesInDevelopment() {
+        for (String env : new String[] { "local", "ci", "test" }) {
+            runner.withPropertyValues("NIVAS_ENV=" + env,
+                    "nivas.tokens.required-purposes=promo,unsub,smscb,leadverify")
+                    .run(context -> assertThat(context.getBean(SignedTokens.class).purposes()).hasSize(4));
+        }
+    }
+
+    @Test
+    @DisplayName("B1-W1-10: staging or NIVAS_ENV unset with a required secret unset refuses start-up, naming it")
+    void requiredPurposeMissingOutsideDevelopment() {
+        runner.withPropertyValues("NIVAS_ENV=staging", "nivas.tokens.required-purposes=unsub")
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasStackTraceContaining("NIVAS_UNSUBSCRIBE_TOKEN_SECRET is not set")
+                        .hasStackTraceContaining("NIVAS_ENV is staging"));
+        // Empty overrides any NIVAS_ENV the build machine itself has (CI sets ci).
+        runner.withPropertyValues("NIVAS_ENV=", "nivas.tokens.required-purposes=unsub")
+                .run(context -> assertThat(context).hasFailed().getFailure()
+                        .hasStackTraceContaining("NIVAS_ENV is unset"));
+        // Nothing required: it starts, with no development secrets at all.
+        runner.withPropertyValues("NIVAS_ENV=")
+                .run(context -> assertThat(context.getBean(SignedTokens.class).purposes()).isEmpty());
     }
 
     @Test

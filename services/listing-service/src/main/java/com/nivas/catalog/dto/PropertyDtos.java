@@ -92,7 +92,28 @@ public final class PropertyDtos {
             @Min(-90) @Max(90) Double latitude,
             @Min(-180) @Max(180) Double longitude,
 
+            /**
+             * A RERA registration number, checked against {@link com.nivas.catalog.ReraIds} (DEC-82).
+             * Required for an under-construction sale in a state listed in
+             * {@code NIVAS_RERA_REQUIRED_STATES} ({@code project_rera_required}).
+             */
             @Size(max = 64) String reraId,
+            /**
+             * Whether the street address is shown publicly (F-27). Left out on
+             * create: PRIVATE for an owner, PUBLIC for an agent; left out on
+             * update: unchanged.
+             */
+            AddressVisibility addressVisibility,
+            /**
+             * F-46: ENQUIRY_ONLY sellers never have their number revealed. Left
+             * out on create: PHONE_AND_ENQUIRY; on update: unchanged.
+             */
+            ContactPreference contactPreference,
+            /**
+             * F-46: no competitors' promoted homes on this listing's page. Left
+             * out on create: false; on update: unchanged.
+             */
+            Boolean conquestOptOut,
 
             /** Defaults to READY_TO_MOVE when a seller does not say. */
             PossessionStatus possessionStatus,
@@ -218,7 +239,11 @@ public final class PropertyDtos {
             String slug,
             String citySlug,
             String localityUrlSlug,
-            com.nivas.seller.SellerSummary seller) implements Serializable {
+            com.nivas.seller.SellerSummary seller,
+            /** PRIVATE: no address line and coordinates to 2 decimals on public payloads (F-27). */
+            AddressVisibility addressVisibility,
+            ContactPreference contactPreference,
+            boolean conquestOptOut) implements Serializable {
 
         /**
          * @param seller the local replica of the owner's profile; null when the
@@ -298,7 +323,10 @@ public final class PropertyDtos {
                     identity.slug(),
                     identity.citySlug(),
                     identity.localityUrlSlug(),
-                    com.nivas.seller.SellerSummary.of(seller));
+                    com.nivas.seller.SellerSummary.of(seller),
+                    location.addressVisibility(),
+                    property.getContactPreference(),
+                    property.isConquestOptOut());
         }
     }
 

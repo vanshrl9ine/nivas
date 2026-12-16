@@ -5,3 +5,4 @@ com.nivas.platform.NivasCacheAutoConfiguration
 com.nivas.platform.NivasOpenApiAutoConfiguration
 com.nivas.platform.NivasJacksonAutoConfiguration
 com.nivas.platform.NivasTokensAutoConfiguration
+com.nivas.platform.NivasAdapterHealthAutoConfiguration

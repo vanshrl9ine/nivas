@@ -86,8 +86,12 @@ public class CreditNoteService {
             return Optional.empty();
         }
         int unused = placement.daysLeftFrom(from);
-        int booked = placement.daysBooked();
-        int shares = placements.findByOrderId(order.getId()).size();
+        // A placement moved to another listing (BE2-20) continues the row the
+        // order booked: the share and the days booked are that row's.
+        List<Placement> ofOrder = placements.findByOrderId(order.getId());
+        Placement booking = originalBooking(placement, ofOrder);
+        int booked = booking.daysBooked();
+        int shares = (int) ofOrder.stream().filter(p -> p.getMovedFrom() == null).count();
         long total = amount(order.getAmountPaise(), unused, booked, shares);
         if (total <= 0) {
             return Optional.empty();
@@ -151,6 +155,20 @@ public class CreditNoteService {
                         rs.getLong("cgst_paise"), rs.getLong("sgst_paise"), rs.getLong("igst_paise"),
                         rs.getTimestamp("issued_at").toInstant()))
                 .list();
+    }
+
+    /** The row the order booked that this placement continues, following moves back. */
+    static Placement originalBooking(Placement placement, List<Placement> ofOrder) {
+        Placement current = placement;
+        for (int hops = 0; current.getMovedFrom() != null && hops < ofOrder.size(); hops++) {
+            UUID previous = current.getMovedFrom();
+            Optional<Placement> earlier = ofOrder.stream().filter(p -> previous.equals(p.getId())).findFirst();
+            if (earlier.isEmpty()) {
+                break;
+            }
+            current = earlier.get();
+        }
+        return current;
     }
 
     /** The placement's share of the order, for its unused days; rounded down to the paisa. */

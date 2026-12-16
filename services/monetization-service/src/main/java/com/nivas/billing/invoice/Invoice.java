@@ -17,7 +17,10 @@ import jakarta.persistence.Table;
  *
  * <p>Package name, prices and tax are copied rather than joined, for the same
  * reason the order copies its price: the invoice must say what it said on the
- * day it was issued, whatever happens to the catalogue afterwards.
+ * day it was issued, whatever happens to the catalogue afterwards. The same
+ * goes for both parties (BE2-21): the buyer's billing details and the seller's
+ * registration are copied at issue, so editing either later changes only the
+ * next invoice. The database refuses any UPDATE of this table (V11).
  */
 @Entity
 @Table(name = "invoices")
@@ -92,6 +95,33 @@ public class Invoice {
     @Column(name = "place_of_supply", nullable = false, updatable = false, length = 80)
     private String placeOfSupply;
 
+    /** GST state codes (V11); null on invoices issued before. */
+    @Column(name = "place_of_supply_code", updatable = false, length = 2)
+    private String placeOfSupplyCode;
+
+    @Column(name = "seller_state_code", updatable = false, length = 2)
+    private String sellerStateCode;
+
+    /** The seller's registration as configured at issue; empty is stored as null. */
+    @Column(name = "seller_gstin", updatable = false, length = 15)
+    private String sellerGstin;
+
+    @Column(name = "seller_legal_name", updatable = false, length = 160)
+    private String sellerLegalName;
+
+    @Column(name = "seller_address", updatable = false, length = 600)
+    private String sellerAddress;
+
+    /** The buyer's billing details at issue; null when they had saved none. */
+    @Column(name = "buyer_legal_name", updatable = false, length = 160)
+    private String buyerLegalName;
+
+    @Column(name = "buyer_gstin", updatable = false, length = 15)
+    private String buyerGstin;
+
+    @Column(name = "buyer_address", updatable = false, length = 600)
+    private String buyerAddress;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -100,7 +130,7 @@ public class Invoice {
 
     Invoice(UUID orderId, UUID userId, String invoiceNumber, String financialYear, long sequenceNumber,
             Instant issuedAt, String packageCode, String packageName, String currency, long listPricePaise,
-            long discountPaise, String couponCode, GstBreakdown gst, String sellerState, String placeOfSupply) {
+            long discountPaise, String couponCode, GstBreakdown gst, Parties parties) {
         this.orderId = orderId;
         this.userId = userId;
         this.invoiceNumber = invoiceNumber;
@@ -120,9 +150,36 @@ public class Invoice {
         this.igstPaise = gst.igstPaise();
         this.gstRatePercent = (short) gst.ratePercent();
         this.supplyType = gst.supplyType();
-        this.sellerState = sellerState;
-        this.placeOfSupply = placeOfSupply;
+        this.sellerState = GstStates.name(parties.sellerStateCode());
+        this.placeOfSupply = GstStates.name(parties.placeOfSupplyCode());
+        this.sellerStateCode = parties.sellerStateCode();
+        this.placeOfSupplyCode = parties.placeOfSupplyCode();
+        this.sellerGstin = blankToNull(parties.sellerGstin());
+        this.sellerLegalName = blankToNull(parties.sellerLegalName());
+        this.sellerAddress = blankToNull(parties.sellerAddress());
+        this.buyerLegalName = parties.buyerLegalName();
+        this.buyerGstin = parties.buyerGstin();
+        this.buyerAddress = parties.buyerAddress();
         this.createdAt = issuedAt;
+    }
+
+    /**
+     * Who the invoice is between, as copied at issue.
+     *
+     * @param sellerStateCode   the seller's GST state code
+     * @param placeOfSupplyCode the buyer's GST state code: from their billing
+     *                          details, else the state given at checkout, else
+     *                          the seller's
+     * @param buyerLegalName    null when the buyer saved no billing details
+     * @param buyerGstin        null when unregistered
+     * @param buyerAddress      one line: address, city, state, PIN
+     */
+    record Parties(String sellerStateCode, String placeOfSupplyCode, String sellerGstin, String sellerLegalName,
+            String sellerAddress, String buyerLegalName, String buyerGstin, String buyerAddress) {
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
     }
 
     public UUID getId() {
@@ -211,5 +268,37 @@ public class Invoice {
 
     public String getPlaceOfSupply() {
         return placeOfSupply;
+    }
+
+    public String getPlaceOfSupplyCode() {
+        return placeOfSupplyCode;
+    }
+
+    public String getSellerStateCode() {
+        return sellerStateCode;
+    }
+
+    public String getSellerGstin() {
+        return sellerGstin;
+    }
+
+    public String getSellerLegalName() {
+        return sellerLegalName;
+    }
+
+    public String getSellerAddress() {
+        return sellerAddress;
+    }
+
+    public String getBuyerLegalName() {
+        return buyerLegalName;
+    }
+
+    public String getBuyerGstin() {
+        return buyerGstin;
+    }
+
+    public String getBuyerAddress() {
+        return buyerAddress;
     }
 }

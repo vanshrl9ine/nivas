@@ -31,14 +31,17 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, UUID
      * <p>Worth sweeping because each one may be holding a coupon use somebody
      * else could have.
      */
-    @Query("SELECT o.id FROM PaymentOrder o WHERE o.status = com.nivas.billing.domain.OrderStatus.PENDING "
-            + "AND o.expiresAt < :now ORDER BY o.expiresAt")
+    @Query("SELECT o.id FROM PaymentOrder o WHERE o.status IN (com.nivas.billing.domain.OrderStatus.PENDING, "
+            + "com.nivas.billing.domain.OrderStatus.FAILED) AND o.expiresAt < :now ORDER BY o.expiresAt")
     List<UUID> findExpiredIds(@Param("now") Instant now, Pageable page);
 
     /** Pending orders old enough that a webhook should have come, for reconciliation (§A5.3). */
     @Query("SELECT o.id FROM PaymentOrder o WHERE o.status = com.nivas.billing.domain.OrderStatus.PENDING "
             + "AND o.createdAt < :before ORDER BY o.createdAt")
     List<UUID> findPendingIdsCreatedBefore(@Param("before") Instant before, Pageable page);
+
+    /** Whether an order has been retried already: one retry per order (B2-W2-1). */
+    boolean existsByRetryOf(UUID retryOf);
 
     long countByUserIdAndStatus(UUID userId, OrderStatus status);
 

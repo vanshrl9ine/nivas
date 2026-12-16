@@ -115,8 +115,22 @@ def _fixtures():
                        query={"city": "bengaluru", "localitySlugs": "bengaluru-koramangala",
                               "bbox": "77.6,12.92,77.65,12.95", "zoom": 15},
                        headers={"Cache-Control": "public, max-age=60"})
+    F["map.needs-bbox"] = err("invalid_parameter", 400, "bbox and zoom are required", path="/api/v1/search/map",
+                              query={"city": "bengaluru"}, absent=["bbox"], notes="also without zoom (DEC-90 a)")
+    F["map.polygon"] = fx("MapPins", 200, {"total": 3, "pins": pins}, path="/api/v1/search/map",
+                          query={"city": "bengaluru", "bbox": "77.4,12.8,77.8,13.1", "zoom": 15,
+                                 "polygon": POLYGON},
+                          headers={"Cache-Control": "public, max-age=60"},
+                          notes="draw-to-search: 3 to 20 lat,lon points, works on /search too (DEC-90 c)")
+    F["map.polygon-too-short"] = err("invalid_parameter", 400, "polygon needs 3 to 20 points",
+                                     path="/api/v1/search/map",
+                                     query={"city": "bengaluru", "bbox": "77.4,12.8,77.8,13.1", "zoom": 15,
+                                            "polygon": "12.9,77.6;12.95,77.65"})
     return F
 
+
+# Koramangala and around, lat,lon pairs (DEC-90 c)
+POLYGON = "12.90,77.58;12.97,77.58;12.97,77.66;12.90,77.66"
 
 FIXTURES = _fixtures()
 
@@ -131,6 +145,11 @@ def c_relax(ctx, a):
     offered = {f.get("param") for f in dig(r.json, "removeFilters", default=[]) or []}
     present = set(q) - {"city"}
     a.that(offered <= present, f"offers to remove filters that were not in the query: {sorted(offered - present)}")
+    # DEC-83 d: every offer finds more than the query itself
+    total = dig(r.json, "total", default=0) or 0
+    offers = ((dig(r.json, "removeFilters", default=[]) or []) + (dig(r.json, "nearbyLocalities", default=[]) or [])
+              + [x for x in [dig(r.json, "widenBudget")] if x])
+    a.that(all((o.get("count") or 0) > total for o in offers), f"an offer finds no more than total={total}")
 
 
 def c_stats(ctx, a):
@@ -161,6 +180,21 @@ def c_map(ctx, a):
     a.cache(r, "public, max-age=60")
 
 
+def c_map_needs_bbox(ctx, a):
+    a.problem(ctx.get("/search/map", {"city": "bengaluru"}), 400, "invalid_parameter")
+
+
+def c_map_polygon(ctx, a):
+    """DEC-90 c: draw-to-search filters the map (and /search) by a 3 to 20 point polygon; 2 points is 400."""
+    q = {"city": "bengaluru", "bbox": "77.4,12.8,77.8,13.1", "zoom": 15}
+    r = ctx.get("/search/map", dict(q, polygon=POLYGON))
+    a.status(r, 200)
+    a.shape(r, MAP)
+    a.no_pii(r)
+    a.problem(ctx.get("/search/map", dict(q, polygon="12.9,77.6;12.95,77.65")), 400, "invalid_parameter")
+    a.status(ctx.get("/search", {"city": "bengaluru", "listingType": "RENT", "polygon": POLYGON}), 200)
+
+
 def c_internal(ctx, a):
     a.status(ctx.get("/internal/search/price-stats", {"citySlug": "bengaluru"}), 404)
 
@@ -171,6 +205,8 @@ CHECKS = [
     LiveCheck("3.12.stats-unknown", "stats for an unknown place -> 404 place_not_found", c_stats_unknown),
     LiveCheck("3.12.nearby-localities", "nearby localities: same city, by distance, cache", c_nearby),
     LiveCheck("3.12.map", "map: clusters or pins, public projection, cache", c_map),
+    LiveCheck("3.12.map-needs-bbox", "map without bbox and zoom -> 400 invalid_parameter (DEC-90)", c_map_needs_bbox),
+    LiveCheck("3.12.map-polygon", "map with a polygon: shape; a 2-point polygon -> 400 (DEC-90)", c_map_polygon),
     LiveCheck("3.12.internal-price-stats-not-at-edge", "/internal/search/price-stats is 404 at the gateway", c_internal),
 ]
 for _c in CHECKS:
