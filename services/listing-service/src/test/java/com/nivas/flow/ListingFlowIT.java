@@ -881,6 +881,35 @@ class ListingFlowIT {
         assertThat(cleared.getBody().get("errors").get(0).get("code").asString()).isEqualTo("project_rera_required");
     }
 
+    /** BE1-17 (F-14, UAT-190 API): the PIN code must fit the city; no map pin means the locality's centre. */
+    @Test
+    void pincodesFitTheCityAndLocalitiesGiveTheMapPosition() {
+        var mismatch = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), Map.of("pincode", "366607")))
+                .retrieve().toEntity(JsonNode.class);
+        assertThat(mismatch.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(mismatch.getBody().get("code").asString()).isEqualTo("validation_failed");
+        assertThat(mismatch.getBody().get("errors").get(0).get("field").asString()).isEqualTo("pincode");
+        assertThat(mismatch.getBody().get("errors").get(0).get("code").asString())
+                .isEqualTo("pincode_city_mismatch");
+        assertThat(http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), Map.of("pincode", "562157")))
+                .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.CREATED);
+
+        UUID koramangala = jdbc.queryForObject("SELECT id FROM localities WHERE slug = 'bengaluru-koramangala'",
+                UUID.class);
+        Map<String, Object> noPin = new java.util.HashMap<>(Map.of("localityId", koramangala, "pincode", "560034"));
+        noPin.put("latitude", null);
+        noPin.put("longitude", null);
+        JsonNode created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), noPin)).retrieve().body(JsonNode.class);
+        Map<String, Object> centre = jdbc.queryForMap(
+                "SELECT latitude, longitude FROM localities WHERE id = ?", koramangala);
+        assertThat(created.get("latitude").asDouble()).isEqualTo(((Number) centre.get("latitude")).doubleValue());
+        assertThat(created.get("longitude").asDouble()).isEqualTo(((Number) centre.get("longitude")).doubleValue());
+        assertThat(goLive(UUID.fromString(created.get("id").asString())).getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
     private org.springframework.http.ResponseEntity<Void> beacon(UUID id, String viewerId, String userAgent,
             String token) {
         var request = http.post().uri("/api/v1/properties/{id}/views", id).header("X-Viewer-Id", viewerId)

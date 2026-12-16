@@ -44,9 +44,24 @@ public class PlaceDirectory {
 
     private static final Logger log = LoggerFactory.getLogger(PlaceDirectory.class);
 
-    /** A registry city. {@code active} cities are the ones listings and URLs may use. */
+    /**
+     * A registry city. {@code active} cities are the ones listings and URLs may use.
+     *
+     * @param pincodePrefixes the first three digits of the PIN codes its listings
+     *                        may use (F-14); empty means not checked
+     */
     public record City(UUID id, String slug, String name, String state, Double latitude, Double longitude,
-            boolean active) {
+            boolean active, List<String> pincodePrefixes) {
+
+        public City {
+            pincodePrefixes = pincodePrefixes == null ? List.of() : List.copyOf(pincodePrefixes);
+        }
+
+        /** Whether a 6-digit PIN code may belong to this city; true when there is nothing to check against. */
+        public boolean acceptsPincode(String pincode) {
+            return pincode == null || pincode.isBlank() || pincodePrefixes.isEmpty()
+                    || pincodePrefixes.stream().anyMatch(pincode.trim()::startsWith);
+        }
     }
 
     /** A locality with its city's identifiers, so callers need no second lookup. */
@@ -253,14 +268,26 @@ public class PlaceDirectory {
         return city != null ? city : snapshot.citiesByName().get(value.trim().toLowerCase(Locale.ROOT));
     }
 
+    private static List<String> prefixes(java.sql.Array array) throws java.sql.SQLException {
+        if (array == null) {
+            return List.of();
+        }
+        try {
+            return List.of((String[]) array.getArray());
+        } finally {
+            array.free();
+        }
+    }
+
     private Snapshot load() {
         Snapshot loaded = readSnapshot.execute(status -> {
             long version = jdbc.queryForObject("SELECT version FROM place_reference WHERE id = 1", Long.class);
             List<City> cities = jdbc.query("""
-                    SELECT id, slug, name, state, latitude, longitude, active FROM cities
+                    SELECT id, slug, name, state, latitude, longitude, active, pincode_prefixes FROM cities
                     """, (rs, i) -> new City(rs.getObject("id", UUID.class), rs.getString("slug"),
                     rs.getString("name"), rs.getString("state"), rs.getObject("latitude", Double.class),
-                    rs.getObject("longitude", Double.class), rs.getBoolean("active")));
+                    rs.getObject("longitude", Double.class), rs.getBoolean("active"),
+                    prefixes(rs.getArray("pincode_prefixes"))));
             List<Locality> localities = jdbc.query("""
                     SELECT l.id, l.slug, l.url_slug, l.name, l.latitude, l.longitude,
                            c.id AS city_id, c.slug AS city_slug, c.name AS city_name, c.state AS city_state

@@ -527,8 +527,24 @@ public class PropertyService {
                             "is not in " + city.name())));
         }
 
+        if (!city.acceptsPincode(request.pincode())) {
+            // F-14: a Bengaluru listing with a Gujarat PIN code is a typo or the wrong city.
+            throw new ValidationException("The PIN code is not in " + city.name(),
+                    List.of(new ApiException.FieldError("pincode", "pincode_city_mismatch",
+                            "is not a " + city.name() + " PIN code (they start with "
+                                    + String.join(", ", city.pincodePrefixes()) + ")")));
+        }
+        // F-14: no pin dropped on the map means the locality's centre, so the
+        // listing still shows on the map and in radius searches.
+        Double latitude = request.latitude();
+        Double longitude = request.longitude();
+        if ((latitude == null || longitude == null) && locality != null && locality.getLatitude() != null
+                && locality.getLongitude() != null) {
+            latitude = locality.getLatitude();
+            longitude = locality.getLongitude();
+        }
         property.updateLocation(locality, request.addressLine(), city.name(),
-                city.state(), request.pincode(), request.latitude(), request.longitude());
+                city.state(), request.pincode(), latitude, longitude);
 
         property.setAvailableFrom(request.availableFrom());
         property.setReraId(reraId(request.reraId()));
