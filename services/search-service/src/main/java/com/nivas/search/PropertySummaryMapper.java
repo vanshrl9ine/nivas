@@ -51,30 +51,64 @@ public final class PropertySummaryMapper {
     private static PropertySummary toSummary(PropertyDocument doc, Double distanceKm, Double score) {
         // Carpet area is what buyers compare; built-up is the fallback.
         Integer area = doc.getCarpetAreaSqft() != null ? doc.getCarpetAreaSqft() : doc.getBuiltUpAreaSqft();
+        int coordinateScale = "PRIVATE".equals(doc.getAddressVisibility()) ? 2 : 3;
 
         return new PropertySummary(
                 doc.getId(),
+                doc.getRef(),
+                doc.getSlug(),
                 doc.getTitle(),
+                doc.getCitySlug(),
+                doc.getCity(),
+                doc.getLocalitySlug(),
+                doc.getLocalityUrlSlug(),
+                doc.getLocalityName(),
+                doc.getSellerType(),
                 doc.getListingType(),
                 doc.getPropertyType(),
-                doc.getPrice(),
-                doc.getPricePerSqft(),
+                plain(doc.getPrice()),
+                plain(doc.getPricePerSqft()),
                 doc.getBedrooms(),
                 doc.getBathrooms(),
+                doc.getCarpetAreaSqft(),
                 area,
                 doc.getFurnishing(),
-                doc.getLocalityName(),
-                doc.getCity(),
-                doc.getLocation() == null ? null : doc.getLocation().getLat(),
-                doc.getLocation() == null ? null : doc.getLocation().getLon(),
+                doc.getLocation() == null ? null : round(doc.getLocation().getLat(), coordinateScale),
+                doc.getLocation() == null ? null : round(doc.getLocation().getLon(), coordinateScale),
                 doc.getVerified(),
                 doc.getPossessionStatus(),
-                doc.getPriceDropPercent(),
+                plain(doc.getPriceDropPercent()),
                 doc.getImageCount(),
                 doc.getCoverImageUrl(),
                 doc.getViewCount(),
                 doc.getPublishedAt(),
                 distanceKm,
                 score);
+    }
+
+    /**
+     * A money or ratio value as a plain JSON number: {@code 15400000}, never
+     * {@code 1.54E+7} or {@code 15400000.00}. Values read back from the index
+     * arrive with arbitrary scale, and Jackson writes a negative scale in
+     * exponent form, which the web and the contract checks refuse.
+     */
+    public static BigDecimal plain(BigDecimal value) {
+        if (value == null) {
+            return null;
+        }
+        BigDecimal stripped = value.stripTrailingZeros();
+        return stripped.scale() < 0 ? stripped.setScale(0) : stripped;
+    }
+
+    /**
+     * Rounds a public coordinate. The producer already rounds a private address
+     * to 2 places; a public one is shown to 3 (about 100 m), as on the detail
+     * page, so a card never carries more precision than the page it links to.
+     */
+    static Double round(double value, int scale) {
+        if (Double.isNaN(value) || Double.isInfinite(value)) {
+            return null;
+        }
+        return BigDecimal.valueOf(value).setScale(scale, RoundingMode.HALF_UP).doubleValue();
     }
 }

@@ -5,7 +5,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
+import java.util.Map;
+
 import org.springframework.data.elasticsearch.core.IndexOperations;
+import org.springframework.data.elasticsearch.core.document.Document;
 import org.springframework.data.elasticsearch.core.mapping.IndexCoordinates;
 import org.springframework.stereotype.Component;
 
@@ -53,13 +56,42 @@ public class SearchIndexInitializer {
                 log.info("Created search index {} behind alias '{}'", created, PropertyDocument.INDEX_NAME);
                 return;
             }
-            live.putMapping(operations.indexOps(PropertyDocument.class).createMapping());
-            log.info("Search alias '{}' exists; mapping brought up to date", PropertyDocument.INDEX_NAME);
+            int liveVersion = liveMappingVersion();
+            // _meta is left out: the live index keeps saying which mapping its
+            // documents were written under, until a rebuild replaces it.
+            Document additive = operations.indexOps(PropertyDocument.class).createMapping();
+            additive.remove("_meta");
+            live.putMapping(additive);
+            if (liveVersion < PropertyDocument.MAPPING_VERSION) {
+                log.warn("Search index was built with mapping v{}; the code uses v{}. New fields were added, but "
+                        + "documents indexed before them lack those fields until POST /api/v1/admin/index/rebuild "
+                        + "(runbook search-reindex).", liveVersion, PropertyDocument.MAPPING_VERSION);
+            } else {
+                log.info("Search alias '{}' exists; mapping v{} is up to date", PropertyDocument.INDEX_NAME,
+                        liveVersion);
+            }
         } catch (RuntimeException ex) {
             // Loud, because unresolved it degrades search quality invisibly. A
             // rejected mapping update means a non-additive change: rebuild.
             log.error("Could not prepare search index '{}'. Fix Elasticsearch, then "
                     + "POST /api/v1/admin/index/rebuild.", PropertyDocument.INDEX_NAME, ex);
         }
+    }
+
+    /**
+     * The mapping version the live index's documents were written under, from
+     * its {@code _meta}; 1 for an index from before versioning, 0 when there is
+     * no live index.
+     */
+    public int liveMappingVersion() {
+        IndexOperations live = operations.indexOps(IndexCoordinates.of(PropertyDocument.INDEX_NAME));
+        if (!live.exists()) {
+            return 0;
+        }
+        Object meta = live.getMapping().get("_meta");
+        if (meta instanceof Map<?, ?> values && values.get("mappingVersion") instanceof Number version) {
+            return version.intValue();
+        }
+        return 1;
     }
 }

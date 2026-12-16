@@ -1,4 +1,7 @@
 {
+  "_meta": {
+    "mappingVersion": 2
+  },
   "dynamic": "strict",
   "properties": {
     "id": {
@@ -172,6 +175,28 @@
     "updatedAt": {
       "type": "date",
       "format": "date_optional_time||epoch_millis"
+    },
+    "ref": {
+      "type": "keyword"
+    },
+    "slug": {
+      "type": "keyword",
+      "index": false
+    },
+    "citySlug": {
+      "type": "keyword"
+    },
+    "localityUrlSlug": {
+      "type": "keyword"
+    },
+    "sellerType": {
+      "type": "keyword"
+    },
+    "addressVisibility": {
+      "type": "keyword"
+    },
+    "conquestOptOut": {
+      "type": "boolean"
     },
     "suggest": {
       "type": "completion",

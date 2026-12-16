@@ -22,12 +22,14 @@ import org.springframework.web.client.RestClient;
 import com.nivas.contracts.events.EventTypes;
 import com.nivas.contracts.events.ListingSnapshot;
 import com.nivas.contracts.events.Topics;
+import com.nivas.contracts.listing.AddressVisibility;
 import com.nivas.contracts.listing.Amenity;
 import com.nivas.contracts.listing.Furnishing;
 import com.nivas.contracts.listing.ListingType;
 import com.nivas.contracts.listing.PossessionStatus;
 import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.contracts.listing.PropertyType;
+import com.nivas.contracts.listing.SellerType;
 import com.nivas.contracts.listing.TenantPreference;
 import com.nivas.messaging.EventCodec;
 import com.nivas.search.dto.SearchDtos.SearchResponse;
@@ -69,6 +71,9 @@ class SearchPipelineIT {
 
     @Autowired
     EventCodec codec;
+
+    @Autowired
+    com.nivas.places.PlacesClient places;
 
     RestClient http;
 
@@ -192,6 +197,122 @@ class SearchPipelineIT {
         }
         var lastPage = lenient.get().uri("/api/v1/search?page=99&size=100").retrieve().toEntity(String.class);
         assertThat(lastPage.getStatusCode().value()).isEqualTo(200);
+    }
+
+    /** BE2-01: the round-2 snapshot fields are searchable and come back on the card, without the owner. */
+    @Test
+    void roundTwoFieldsAreSearchableAndReturned() {
+        UUID owner = UUID.randomUUID();
+        UUID agent = UUID.randomUUID();
+        String citySlug = "slugville" + Math.abs(owner.getLeastSignificantBits() % 100000);
+        String city = "Slugville" + citySlug.substring("slugville".length());
+        String locality = citySlug + "-koramangala";
+        ListingSnapshot ownerListing = withRoundTwo(withPrice(snapshot(owner, 1, PropertyStatus.ACTIVE, city),
+                new BigDecimal("15400000.00")), "k7m2x9qa", citySlug, locality, "koramangala",
+                SellerType.OWNER, AddressVisibility.PRIVATE);
+        ListingSnapshot agentListing = withRoundTwo(snapshot(agent, 1, PropertyStatus.ACTIVE, city), "k7m2x9qb",
+                citySlug, locality, "koramangala", SellerType.AGENT, AddressVisibility.PUBLIC);
+        publish(ownerListing);
+        publish(agentListing);
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(citySlug)).hasSize(2));
+
+        String body = http.get().uri(b -> b.path("/api/v1/search").queryParam("city", citySlug)
+                        .queryParam("sellerType", "OWNER").build())
+                .retrieve().body(String.class);
+        tools.jackson.databind.JsonNode json = new tools.jackson.databind.ObjectMapper().readTree(body);
+        tools.jackson.databind.JsonNode card = json.get("results").get("content").get(0);
+        assertThat(json.get("results").get("content").size()).isEqualTo(1);
+        assertThat(card.get("id").asString()).isEqualTo(owner.toString());
+        assertThat(card.get("ref").asString()).isEqualTo("k7m2x9qa");
+        assertThat(card.get("slug").asString())
+                .isEqualTo("2-bhk-apartment-for-rent-in-koramangala-" + citySlug);
+        assertThat(card.get("citySlug").asString()).isEqualTo(citySlug);
+        assertThat(card.get("localitySlug").asString()).isEqualTo(locality);
+        assertThat(card.get("localityUrlSlug").asString()).isEqualTo("koramangala");
+        assertThat(card.get("sellerType").asString()).isEqualTo("OWNER");
+        // The private address is the public projection: 2 decimal places.
+        assertThat(card.get("latitude").asDouble()).isEqualTo(12.97);
+        assertThat(body).contains("\"price\":15400000,").doesNotContain("E+");
+        assertThat(body).doesNotContain("ownerId").doesNotContain(ownerListing.ownerId().toString());
+
+        tools.jackson.databind.JsonNode localities = json.get("facets").get("localities");
+        assertThat(localities.get(0).get("key").asString()).isEqualTo(locality);
+        assertThat(localities.get(0).get("urlSlug").asString()).isEqualTo("koramangala");
+        assertThat(localities.get(0).get("label").asString()).isEqualTo("Koramangala");
+        assertThat(localities.get(0).get("count").asLong()).isEqualTo(1);
+        assertThat(json.get("priceStats").get("median").asLong()).isEqualTo(15400000L);
+
+        String both = http.get().uri(b -> b.path("/api/v1/search").queryParam("city", citySlug).build())
+                .retrieve().body(String.class);
+        assertThat(both).doesNotContain(ownerListing.ownerId().toString())
+                .doesNotContain(agentListing.ownerId().toString());
+        assertThat(idsIn(citySlug, null, "AGENT")).containsExactly(agent.toString());
+    }
+
+    /** BE2-01: the city filter takes the slug or the name in any case, with identical results. */
+    @Test
+    void cityMatchesBySlugOrNameInAnyCase() {
+        UUID withSlug = UUID.randomUUID();
+        UUID legacy = UUID.randomUUID();
+        String citySlug = "nameville" + Math.abs(withSlug.getLeastSignificantBits() % 100000);
+        String city = "Nameville" + citySlug.substring("nameville".length());
+        publish(withRoundTwo(snapshot(withSlug, 1, PropertyStatus.ACTIVE, city), "k7m2x9qc", citySlug, null, null,
+                SellerType.OWNER, AddressVisibility.PUBLIC));
+        // From before listing-service sent a city slug: matched by name and by the derived slug.
+        publish(snapshot(legacy, 1, PropertyStatus.ACTIVE, city.toLowerCase()));
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(citySlug)).hasSize(2));
+
+        List<String> expected = idsIn(citySlug);
+        assertThat(idsIn(city)).isEqualTo(expected);
+        assertThat(idsIn(city.toUpperCase())).isEqualTo(expected);
+        assertThat(search(citySlug).results().content()).allSatisfy(s -> assertThat(s.citySlug()).isEqualTo(citySlug));
+    }
+
+    /** BE2-01: with the places directory loaded, every spelling of a city is indexed under one name. */
+    @Test
+    void everySpellingOfADirectoryCityIsIndexedUnderItsCanonicalName() {
+        UUID lower = UUID.randomUUID();
+        UUID upper = UUID.randomUUID();
+        String citySlug = "spellville" + Math.abs(lower.getLeastSignificantBits() % 100000);
+        String name = "Spellville" + citySlug.substring("spellville".length());
+        places.replace(new com.nivas.places.PlacesClient.Directory(1,
+                List.of(new com.nivas.places.PlacesClient.City(citySlug, name, "Karnataka", true)), List.of()));
+        publish(snapshot(lower, 1, PropertyStatus.ACTIVE, citySlug));
+        publish(snapshot(upper, 1, PropertyStatus.ACTIVE, citySlug.toUpperCase()));
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(name)).hasSize(2));
+
+        assertThat(search(name).results().content()).extracting(s -> s.city()).containsOnly(name);
+        assertThat(search(citySlug.toUpperCase()).results().content()).hasSize(2);
+    }
+
+    private List<String> idsIn(String city, String tenantPreference, String sellerType) {
+        return http.get().uri(b -> {
+            b.path("/api/v1/search").queryParam("city", city);
+            if (tenantPreference != null) {
+                b.queryParam("tenantPreference", tenantPreference);
+            }
+            if (sellerType != null) {
+                b.queryParam("sellerType", sellerType);
+            }
+            return b.build();
+        }).retrieve().body(SearchResponse.class).results().content().stream().map(s -> s.id()).toList();
+    }
+
+    static ListingSnapshot withRoundTwo(ListingSnapshot s, String ref, String citySlug, String localitySlug,
+            String localityUrlSlug, SellerType sellerType, AddressVisibility visibility) {
+        return new ListingSnapshot(s.id(), s.version(), s.ownerId(), s.status(), s.title(), s.description(),
+                s.listingType(), s.propertyType(), s.possessionStatus(), s.tenantPreference(), s.facing(),
+                s.furnishing(), s.amenities(), s.bedrooms(), s.bathrooms(), s.balconies(), s.floorNumber(),
+                s.totalFloors(), s.ageYears(), s.carpetAreaSqft(), s.builtUpAreaSqft(), s.price(), s.pricePerSqft(),
+                s.priceDropPercent(), s.maintenanceMonthly(), s.securityDeposit(), s.priceNegotiable(),
+                localitySlug == null ? null : UUID.nameUUIDFromBytes(localitySlug.getBytes()), localitySlug,
+                localitySlug == null ? null : "Koramangala", s.city(), s.state(), s.pincode(),
+                "12 Main Road", 12.9716, 77.5946, s.reraId(), s.verified(), s.viewCount(),
+                s.imageCount(), s.coverImageUrl(), s.qualityScore(), s.availableFrom(), s.publishedAt(),
+                s.expiresAt(), s.createdAt(), s.updatedAt(),
+                ref, com.nivas.common.Slugs.listingSlug(s.bedrooms(), s.propertyType(), s.listingType(),
+                        localityUrlSlug, citySlug),
+                citySlug, localityUrlSlug, sellerType, visibility, null, false);
     }
 
     private List<String> idsIn(String city) {

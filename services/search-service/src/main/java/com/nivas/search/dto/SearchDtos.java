@@ -12,10 +12,10 @@ import com.nivas.contracts.listing.Furnishing;
 import com.nivas.contracts.listing.ListingType;
 import com.nivas.contracts.listing.PossessionStatus;
 import com.nivas.contracts.listing.PropertyType;
+import com.nivas.contracts.listing.SellerType;
 import com.nivas.contracts.listing.TenantPreference;
 import com.nivas.common.PageResponse;
 
-import com.nivas.common.exception.BadRequestException;
 
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
@@ -111,6 +111,9 @@ public final class SearchDtos {
 
             Boolean verifiedOnly,
 
+            /** OWNER or AGENT (F-19): "owner only, no brokerage". */
+            SellerType sellerType,
+
             /**
              * Only listings published at or after this instant. Not exposed as a
              * user-facing filter — it is what lets a saved-search alert ask
@@ -158,16 +161,16 @@ public final class SearchDtos {
             }
             for (Double latitude : List.of(topLeftLat, bottomRightLat)) {
                 if (latitude < -90 || latitude > 90) {
-                    throw new BadRequestException("Bounding-box latitudes must be between -90 and 90");
+                    throw com.nivas.web.SearchApiException.invalidParameter("Bounding-box latitudes must be between -90 and 90");
                 }
             }
             for (Double longitude : List.of(topLeftLon, bottomRightLon)) {
                 if (longitude < -180 || longitude > 180) {
-                    throw new BadRequestException("Bounding-box longitudes must be between -180 and 180");
+                    throw com.nivas.web.SearchApiException.invalidParameter("Bounding-box longitudes must be between -180 and 180");
                 }
             }
             if (topLeftLat < bottomRightLat) {
-                throw new BadRequestException(
+                throw com.nivas.web.SearchApiException.invalidParameter(
                         "The bounding box is upside down: topLeftLat must not be below bottomRightLat");
             }
         }
@@ -179,13 +182,38 @@ public final class SearchDtos {
         public void requireCompleteGeo() {
             long point = java.util.stream.Stream.of(lat, lon, radiusKm).filter(java.util.Objects::nonNull).count();
             if (point != 0 && point != 3) {
-                throw new BadRequestException("lat, lon and radiusKm must be sent together");
+                throw com.nivas.web.SearchApiException.invalidParameter("lat, lon and radiusKm must be sent together");
             }
             long box = java.util.stream.Stream.of(topLeftLat, topLeftLon, bottomRightLat, bottomRightLon)
                     .filter(java.util.Objects::nonNull).count();
             if (box != 0 && box != 4) {
-                throw new BadRequestException(
+                throw com.nivas.web.SearchApiException.invalidParameter(
                         "topLeftLat, topLeftLon, bottomRightLat and bottomRightLon must be sent together");
+            }
+        }
+
+        /**
+         * Ranges that cannot match anything are the caller's mistake, not an
+         * empty result (backlog §3.4): {@code minPrice > maxPrice}, a negative
+         * bedroom count, {@code minAreaSqft > maxAreaSqft},
+         * {@code minFloor > maxFloor}.
+         */
+        public void requireConsistentRanges() {
+            if (minPrice != null && maxPrice != null && minPrice.compareTo(maxPrice) > 0) {
+                throw com.nivas.web.SearchApiException.invalidParameter("minPrice",
+                        "minPrice is above maxPrice");
+            }
+            if (bedrooms != null && bedrooms.stream().anyMatch(b -> b != null && b < 0)) {
+                throw com.nivas.web.SearchApiException.invalidParameter("bedrooms",
+                        "bedrooms must be 0 or more");
+            }
+            if (minAreaSqft != null && maxAreaSqft != null && minAreaSqft > maxAreaSqft) {
+                throw com.nivas.web.SearchApiException.invalidParameter("minAreaSqft",
+                        "minAreaSqft is above maxAreaSqft");
+            }
+            if (minFloor != null && maxFloor != null && minFloor > maxFloor) {
+                throw com.nivas.web.SearchApiException.invalidParameter("minFloor",
+                        "minFloor is above maxFloor");
             }
         }
 
@@ -227,7 +255,7 @@ public final class SearchDtos {
                     minImageCount, newInLastDays, availableBy,
                     possessionStatuses, tenantPreference, facings,
                     reraApprovedOnly, priceReducedOnly,
-                    furnishing, amenities, verifiedOnly,
+                    furnishing, amenities, verifiedOnly, sellerType,
                     newPublishedAfter,
                     lat, lon, radiusKm,
                     topLeftLat, topLeftLon, bottomRightLat, bottomRightLon,
@@ -245,20 +273,40 @@ public final class SearchDtos {
         DISTANCE
     }
 
-    /** A listing as it appears in a result list — deliberately smaller than the detail view. */
+    /**
+     * A listing as it appears in a result list (backlog §3.4) — deliberately
+     * smaller than the detail view, and never carrying seller contact data or
+     * the owner's id.
+     */
     public record PropertySummary(
             String id,
+            /** Permanent public reference; null until listing-service sends it. */
+            String ref,
+            /** URL slug; the web URL is {@code /properties/{slug}-{ref}}. */
+            String slug,
             String title,
+            String citySlug,
+            /** The canonical city name. */
+            String city,
+            /** Global locality key, e.g. {@code bengaluru-koramangala}. */
+            String localitySlug,
+            /** City-relative locality slug, e.g. {@code koramangala}. */
+            String localityUrlSlug,
+            String localityName,
+            /** OWNER or AGENT. */
+            String sellerType,
             String listingType,
             String propertyType,
+            /** Rupees, a plain number. */
             BigDecimal price,
             BigDecimal pricePerSqft,
             Short bedrooms,
             Short bathrooms,
+            Integer carpetAreaSqft,
+            /** Carpet area, or built-up area when carpet is missing. */
             Integer areaSqft,
             String furnishing,
-            String localityName,
-            String city,
+            /** The public projection: 2 decimal places for a private address, 3 otherwise. */
             Double latitude,
             Double longitude,
             Boolean verified,
@@ -279,10 +327,28 @@ public final class SearchDtos {
             Double score) {
     }
 
-    public record FacetBucket(String key, String label, long count) {
+    /**
+     * One facet value. {@code urlSlug} is set only on the {@code localities}
+     * facet (key = global locality slug), where links need the city-relative
+     * slug as well; it is left out of every other facet.
+     */
+    public record FacetBucket(String key, String label, long count,
+            @com.fasterxml.jackson.annotation.JsonInclude(
+                    com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String urlSlug) {
+
+        public FacetBucket(String key, String label, long count) {
+            this(key, label, count, null);
+        }
     }
 
-    public record PriceStats(BigDecimal min, BigDecimal max, BigDecimal avg) {
+    /**
+     * Price figures over the matching listings, in rupees. Always present; every
+     * figure is null when nothing matches. {@code median} is an estimate
+     * (Elasticsearch percentiles), rounded to the rupee.
+     */
+    public record PriceStats(BigDecimal min, BigDecimal max, BigDecimal avg, BigDecimal median) {
+
+        public static final PriceStats EMPTY = new PriceStats(null, null, null, null);
     }
 
     public record SearchResponse(
