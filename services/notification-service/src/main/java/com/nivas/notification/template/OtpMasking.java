@@ -17,17 +17,23 @@ public final class OtpMasking {
     private OtpMasking() {
     }
 
-    /** {@code text} with every occurrence of the {@code code} parameter masked. */
+    /** {@code text} with every occurrence of the {@code code} and {@code token} parameters masked. */
     public static String mask(String text, Map<String, String> params) {
         if (text == null || params == null) {
             return text;
         }
-        String code = params.get("code");
-        if (code == null || code.isBlank()) {
-            return text;
+        String masked = text;
+        for (String secret : SECRET_PARAMS) {
+            String value = params.get(secret);
+            if (value != null && !value.isBlank()) {
+                masked = masked.replace(value, MASK);
+            }
         }
-        return text.replace(code, MASK);
+        return masked;
     }
+
+    /** Parameters whose values are secrets: one-time codes and password-reset link tokens. */
+    static final java.util.List<String> SECRET_PARAMS = java.util.List.of("code", "token");
 
     /**
      * A phone number or email recognisable to whoever is debugging, but not

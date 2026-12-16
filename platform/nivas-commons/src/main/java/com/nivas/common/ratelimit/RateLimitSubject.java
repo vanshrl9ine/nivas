@@ -14,14 +14,42 @@ import jakarta.servlet.http.HttpServletRequest;
  */
 public final class RateLimitSubject {
 
+    /**
+     * Set by the gateway, and only by the gateway, on requests from the
+     * website's server-side rendering (backlog §3.8): the gateway strips any
+     * client-sent copy and adds it only after a constant-time match of the
+     * website's key. Services are reachable through the gateway only.
+     */
+    public static final String EDGE_TRUSTED_HEADER = "X-Nivas-Edge-Trusted";
+
+    /**
+     * The subject of an anonymous request from the trusted edge. {@link RateLimiter}
+     * never limits it: all server-side rendering arrives from a handful of
+     * addresses, and holding it to a per-IP limit would throttle every visitor
+     * at once. The gateway's own shared edge bucket caps it instead.
+     */
+    public static final String TRUSTED_EDGE = "edge:trusted";
+
     private RateLimitSubject() {
     }
 
+    /**
+     * {@code u:<id>} for a signed-in caller; {@link #TRUSTED_EDGE} for an
+     * anonymous request the gateway marked trusted; {@code ip:<address>} otherwise.
+     */
     public static String of(AppUserPrincipal principal, HttpServletRequest request) {
         if (principal != null) {
             return "u:" + principal.getId();
         }
+        if (isTrustedEdge(request)) {
+            return TRUSTED_EDGE;
+        }
         return "ip:" + clientIp(request);
+    }
+
+    /** Whether the gateway marked this request as coming from the trusted edge. */
+    public static boolean isTrustedEdge(HttpServletRequest request) {
+        return "true".equals(request.getHeader(EDGE_TRUSTED_HEADER));
     }
 
     /**

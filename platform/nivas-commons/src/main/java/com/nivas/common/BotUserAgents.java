@@ -41,7 +41,7 @@ public final class BotUserAgents {
 
     /** From the value of {@code NIVAS_ENV}; anything other than {@code production} (or unset) is not production. */
     public static BotUserAgents forEnvironment(String nivasEnv) {
-        return new BotUserAgents(nivasEnv != null && "production".equalsIgnoreCase(nivasEnv.trim()));
+        return new BotUserAgents(NivasEnvironment.isProduction(nivasEnv));
     }
 
     /** Whether a request with this {@code User-Agent} must not be counted. */

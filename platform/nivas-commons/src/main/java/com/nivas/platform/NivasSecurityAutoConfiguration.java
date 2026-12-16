@@ -128,7 +128,7 @@ public class NivasSecurityAutoConfiguration {
         response.setStatus(status);
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         response.getWriter().write("""
-                {"type":"about:blank","title":"%s","status":%d,"detail":"%s","code":"%s"}"""
-                .formatted(title, status, detail, code));
+                {"type":"about:blank","title":"%s","status":%d,"detail":"%s","code":"%s","timestamp":"%s"}"""
+                .formatted(title, status, detail, code, java.time.Instant.now()));
     }
 }

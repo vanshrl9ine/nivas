@@ -1,0 +1,54 @@
+# Local values for the vendor stand-ins and launch switches (backlog BE1-13, §3.18).
+#
+#   docker compose -f infra/docker-compose.yml --env-file infra/env/local-stack --profile apps up -d --build
+#
+# Without this file every adapter stays at its service default ("off"). Every
+# credential here is a development value (dev-only-…); the production guard
+# refuses them. Token secrets are deliberately absent: outside production each
+# service uses the built-in dev-only secret (SignedTokens.devSecret), which is
+# also what the qa1 contract kit signs with.
+#
+# For services run on the host, `source scripts/env.sh stack` exports this
+# same file, with localhost in place of the container names (NIVAS_SMTP_HOST,
+# NIVAS_MEDIA_S3_ENDPOINT), so there is one list to keep up to date.
+# Values must not need quoting (no spaces).
+
+NIVAS_ENV=local
+
+# Email: SMTP to Mailpit (UI http://localhost:8025)
+NIVAS_EMAIL_PROVIDER=smtp
+NIVAS_SMTP_HOST=mailpit
+NIVAS_SMTP_PORT=1025
+NIVAS_SMTP_STARTTLS=false
+NIVAS_SITE_URL=http://localhost:3000
+
+# SMS stays on the logging provider locally
+NIVAS_SMS_PROVIDER=logging
+
+# Photo uploads: MinIO. The service talks to minio:9000; browsers get presigned
+# URLs for localhost:9000 and read derivatives from the public bucket.
+NIVAS_MEDIA_UPLOADS_ENABLED=true
+NIVAS_MEDIA_S3_ENDPOINT=http://minio:9000
+NIVAS_MEDIA_S3_PRESIGN_ENDPOINT=http://localhost:9000
+NIVAS_MEDIA_S3_REGION=ap-south-1
+NIVAS_MEDIA_S3_PATH_STYLE=true
+NIVAS_MEDIA_S3_ACCESS_KEY=dev-only-nivas-media-key
+NIVAS_MEDIA_S3_SECRET_KEY=dev-only-nivas-media-secret-change-me
+NIVAS_MEDIA_BUCKET_UPLOADS=nivas-uploads
+NIVAS_MEDIA_BUCKET_PUBLIC=nivas-media
+NIVAS_MEDIA_BASE_URL=http://localhost:9000/nivas-media
+
+# Money: the mock gateway with paid plans on, every placement surface on sale.
+# Local stack only: the production guard refuses paid plans with the mock
+# anywhere but local/test, and production sells only surfaces that passed UAT.
+NIVAS_PAYMENT_GATEWAY=mock
+NIVAS_PAID_PLANS_ENABLED=true
+NIVAS_PLACEMENT_SURFACES_LIVE=CITY_HOME_HERO,CITY_HOME_FEATURED,NATIONAL_HOME_HERO,SEARCH_TOP,LOCALITY_TOP,SEARCH_SIDEBAR,SIMILAR_RAIL,ALERT_EMAIL
+
+# Admin bootstrap (BE3-01): no account can verify its email before BE3-16.
+NIVAS_ADMIN_EMAILS=admin@nivas.demo
+NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL=false
+
+# The website's server-side rendering key: set the same value as the web's
+# NIVAS_INTERNAL_API_KEY to use the trusted edge lane.
+NIVAS_EDGE_TRUSTED_KEY=dev-only-edge-trusted-key-change-me-0123456789

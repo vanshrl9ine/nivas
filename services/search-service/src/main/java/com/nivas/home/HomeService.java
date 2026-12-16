@@ -16,13 +16,20 @@ import org.springframework.data.elasticsearch.core.SearchHits;
 import org.springframework.stereotype.Service;
 
 import com.nivas.contracts.listing.PropertyStatus;
+import com.nivas.home.dto.HomeDtos.CityRef;
 import com.nivas.home.dto.HomeDtos.HomePage;
 import com.nivas.home.dto.HomeDtos.HomeSection;
+import com.nivas.places.PlacesClient;
 import com.nivas.placement.PlacementClient;
+import com.nivas.promoted.PromotedSurface;
+import com.nivas.promoted.PromotionTokens;
 import com.nivas.search.PropertyDiscoveryService;
+import com.nivas.search.PropertyQueryBuilder;
 import com.nivas.search.PropertySummaryMapper;
 import com.nivas.search.document.PropertyDocument;
 import com.nivas.search.dto.SearchDtos.PropertySummary;
+import com.nivas.search.dto.SearchDtos.Promotion;
+import com.nivas.web.SearchApiException;
 
 import co.elastic.clients.elasticsearch._types.FieldValue;
 import co.elastic.clients.elasticsearch._types.query_dsl.Query;
@@ -43,12 +50,19 @@ public class HomeService {
     private final PlacementClient placements;
     private final PropertyDiscoveryService discoveryService;
     private final ElasticsearchOperations operations;
+    private final PlacesClient places;
+    private final PropertyQueryBuilder queryBuilder;
+    private final PromotionTokens tokens;
 
     public HomeService(PlacementClient placements, PropertyDiscoveryService discoveryService,
-            ElasticsearchOperations operations) {
+            ElasticsearchOperations operations, PlacesClient places, PropertyQueryBuilder queryBuilder,
+            PromotionTokens tokens) {
+        this.tokens = tokens;
         this.placements = placements;
         this.discoveryService = discoveryService;
         this.operations = operations;
+        this.places = places;
+        this.queryBuilder = queryBuilder;
     }
 
     /**
@@ -61,8 +75,8 @@ public class HomeService {
     public HomePage national() {
         List<HomeSection> sections = new ArrayList<>();
 
-        List<PropertySummary> hero = byIds(
-                placements.live(PlacementClient.NATIONAL_HOME_HERO, null).listingIds());
+        List<PropertySummary> hero = promoted(PlacementClient.NATIONAL_HOME_HERO, "",
+                placements.live(PlacementClient.NATIONAL_HOME_HERO, null));
         if (!hero.isEmpty()) {
             sections.add(new HomeSection("hero", "Featured across India", "PROMOTED", hero));
         }
@@ -88,19 +102,27 @@ public class HomeService {
      * modelling promotion as inventory.
      */
     public HomePage forCity(String city) {
-        String display = city == null ? "" : city.trim();
-        // Section headings are read by people. The city arrives from a URL path,
-        // so it is usually lowercase, and "Featured in pune" is what a client
-        // renders unless the label is made presentable here.
-        String label = titleCase(display);
+        PlacesClient.CityLookup lookup = places.resolveCity(city);
+        if (lookup.status() == PlacesClient.CityLookup.Status.NOT_FOUND) {
+            // Only active registry cities have a home page (backlog §3.4); this
+            // used to answer 200 with an empty rail for any word at all.
+            throw SearchApiException.cityNotFound(city == null ? "" : city.trim());
+        }
+        PlacesClient.City canonical = lookup.city();
+        boolean unchecked = lookup.status() == PlacesClient.CityLookup.Status.UNAVAILABLE;
+        CityRef cityRef = new CityRef(canonical.slug(), canonical.name());
+        String slug = canonical.slug();
+        String label = canonical.name();
+
         // One call answers both questions: who holds the hero, and whether one
         // advertiser holds all of it (monetization derives that from inventory).
-        PlacementClient.LivePlacements heroSlots = placements.live(PlacementClient.CITY_HOME_HERO, display);
+        // Placement scopes are city slugs (BE2-14 V6).
+        PlacementClient.LivePlacements heroSlots = placements.live(PlacementClient.CITY_HOME_HERO, slug);
         boolean takenOver = heroSlots.takenOver();
 
         List<HomeSection> sections = new ArrayList<>();
 
-        List<PropertySummary> hero = byIds(heroSlots.listingIds());
+        List<PropertySummary> hero = promoted(PlacementClient.CITY_HOME_HERO, slug, heroSlots);
 
         if (takenOver && !hero.isEmpty()) {
             sections.add(new HomeSection("takeover",
@@ -110,37 +132,62 @@ public class HomeService {
             // Without the advertiser: repeating it under "also available" would
             // present a paid listing as an organic one.
             sections.add(new HomeSection("also-here", "Also available in " + label, "ORGANIC",
-                    recentlyListed(display, 4, heroSlots.listingIds())));
-            return new HomePage(display, true, sections);
+                    recentlyListed(slug, 4, heroSlots.listingIds())));
+            return new HomePage(cityRef, true, sections, unchecked);
         }
 
         if (!hero.isEmpty()) {
             sections.add(new HomeSection("hero", "Featured in " + label, "PROMOTED", hero));
         }
 
-        List<PropertySummary> featured = byIds(
-                placements.live(PlacementClient.CITY_HOME_FEATURED, display).listingIds());
+        List<PropertySummary> featured = promoted(PlacementClient.CITY_HOME_FEATURED, slug,
+                placements.live(PlacementClient.CITY_HOME_FEATURED, slug));
         if (!featured.isEmpty()) {
             sections.add(new HomeSection("featured", "Promoted in " + label, "PROMOTED", featured));
         }
 
         // Popularity, narrowed to this city. Trending is computed nationally, so
         // it is filtered rather than recomputed — the Redis counter is global.
-        List<PropertySummary> trending = discoveryService.trending(RAIL_SIZE * 3).stream()
-                .filter(summary -> display.equalsIgnoreCase(summary.city()))
-                .limit(RAIL_SIZE)
-                .toList();
+        List<PropertySummary> trending = discoveryService.trendingIn(slug, RAIL_SIZE);
         if (!trending.isEmpty()) {
             sections.add(new HomeSection("trending", "Trending in " + label, "ORGANIC", trending));
         }
 
         sections.add(new HomeSection("recent", "Recently listed in " + label, "ORGANIC",
-                recentlyListed(display, RAIL_SIZE)));
+                recentlyListed(slug, RAIL_SIZE)));
 
-        return new HomePage(display, false, sections);
+        return new HomePage(cityRef, false, sections, unchecked);
     }
 
     // -- helpers -------------------------------------------------------------
+
+    /**
+     * The live listings of a home surface, each with its {@code promotion}
+     * block (BE2-15, §3.4): surface, position in the section, creative slot,
+     * placement id and a WEB {@code promo} token, so the web counts home
+     * impressions through the same beacon as every other paid card. A listing
+     * monetization did not name a placement for (an older monetization) is
+     * still shown, without a block, and so is never counted.
+     */
+    private List<PropertySummary> promoted(String surface, String scopeKey, PlacementClient.LivePlacements slots) {
+        List<PropertySummary> listings = byIds(slots.listingIds());
+        if (listings.isEmpty()) {
+            return listings;
+        }
+        Map<String, PlacementClient.LivePlacement> byListing = new java.util.HashMap<>();
+        slots.placements().forEach(p -> byListing.putIfAbsent(p.listingId().toString(), p));
+
+        List<PropertySummary> out = new ArrayList<>(listings.size());
+        for (PropertySummary listing : listings) {
+            int position = out.size() + 1;
+            PlacementClient.LivePlacement placement = byListing.get(listing.id());
+            out.add(placement == null ? listing : listing.withPromotion(new Promotion(surface, position,
+                    PromotedSurface.creativeSlot(surface, position), placement.placementId().toString(),
+                    tokens.sign(placement.placementId(), surface, placement.listingId(), scopeKey, position,
+                            PromotionTokens.Channel.WEB))));
+        }
+        return out;
+    }
 
     /** Hydrates listing ids from the index, preserving the order given. */
     private List<PropertySummary> byIds(List<UUID> ids) {
@@ -187,7 +234,7 @@ public class HomeService {
                 b.mustNot(m -> m.terms(t -> t.field("id").terms(tv -> tv.value(excludedIds))));
             }
             if (city != null && !city.isBlank()) {
-                b.filter(f -> f.term(t -> t.field("city").value(city.trim().toLowerCase())));
+                b.filter(queryBuilder.cityFilter(city));
             }
             return b;
         }));
@@ -206,25 +253,6 @@ public class HomeService {
                 .map(SearchHit::getContent)
                 .map(PropertySummaryMapper::toSummary)
                 .toList();
-    }
-
-    /**
-     * "pune" to "Pune", "new delhi" to "New Delhi".
-     *
-     * <p>Only for display. Every lookup still uses the lowercase key, because
-     * that is how placements are stored and how the index is queried.
-     */
-    private static String titleCase(String value) {
-        if (value.isEmpty()) {
-            return value;
-        }
-        StringBuilder out = new StringBuilder(value.length());
-        boolean startOfWord = true;
-        for (char ch : value.toCharArray()) {
-            out.append(startOfWord ? Character.toUpperCase(ch) : Character.toLowerCase(ch));
-            startOfWord = ch == ' ' || ch == '-';
-        }
-        return out.toString();
     }
 
 }

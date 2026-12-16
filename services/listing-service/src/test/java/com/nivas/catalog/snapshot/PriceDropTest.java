@@ -22,7 +22,7 @@ class PriceDropTest {
 
     private final PropertyPriceChangeRepository changes = mock(PropertyPriceChangeRepository.class);
     private final ListingSnapshots snapshots = new ListingSnapshots(changes, null,
-            Clock.fixed(Instant.parse("2026-12-01T00:00:00Z"), ZoneOffset.UTC));
+            Clock.fixed(Instant.parse("2026-12-01T00:00:00Z"), ZoneOffset.UTC), null, null);
 
     private Property listingAt(String price) {
         Property p = mock(Property.class);

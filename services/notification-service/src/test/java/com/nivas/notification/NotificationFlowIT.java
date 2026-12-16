@@ -46,7 +46,8 @@ import com.nivas.testsupport.TestTokens;
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Import({ Containers.Postgres.class, Containers.Kafka.class, NotificationFlowIT.TopicsConfig.class })
+@Import({ Containers.Postgres.class, Containers.Redis.class, Containers.Kafka.class,
+        NotificationFlowIT.TopicsConfig.class })
 class NotificationFlowIT {
 
     private static final Duration WAIT = Duration.ofSeconds(30);

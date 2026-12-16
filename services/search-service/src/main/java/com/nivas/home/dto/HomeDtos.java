@@ -17,14 +17,28 @@ public final class HomeDtos {
      * set of slots could not express that without knowing about takeovers.
      */
     public record HomePage(
-            /** Null for the all-India page. */
-            String city,
+            /** The canonical city; null for the all-India page. */
+            CityRef city,
             /**
              * True when one advertiser holds every hero slot for this city.
              * Clients use it to drop the usual chrome and give the page over.
              */
             boolean takeover,
-            List<HomeSection> sections) {
+            List<HomeSection> sections,
+            /**
+             * True when the places directory could not be reached and the city
+             * was taken on trust. Not sent; the controller shortens the cache
+             * lifetime so an unchecked page is not held by a CDN for long.
+             */
+            @com.fasterxml.jackson.annotation.JsonIgnore boolean unchecked) {
+
+        public HomePage(CityRef city, boolean takeover, List<HomeSection> sections) {
+            this(city, takeover, sections, false);
+        }
+    }
+
+    /** {@code "city":{"slug":"bengaluru","name":"Bengaluru"}} (backlog §3.4). */
+    public record CityRef(String slug, String name) {
     }
 
     public record HomeSection(

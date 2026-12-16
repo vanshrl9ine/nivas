@@ -71,6 +71,15 @@ class ListingFlowIT {
     @Autowired
     com.nivas.catalog.PropertyService propertyService;
 
+    @Autowired
+    com.nivas.catalog.PropertyRepository properties;
+
+    @Autowired
+    com.nivas.views.ViewCountFlusher flusher;
+
+    @Autowired
+    org.springframework.transaction.PlatformTransactionManager transactions;
+
     RestClient http;
     UUID owner;
     String ownerToken;
@@ -102,10 +111,11 @@ class ListingFlowIT {
         assertThat(latest.get("status").asString()).isEqualTo("ACTIVE");
         assertThat(latest.get("qualityScore").asInt()).isPositive();
 
-        // The owner block is rendered from the user replica.
+        // The public seller block is rendered from the user replica; the owner block is gone.
         await().atMost(TIMEOUT).untilAsserted(() -> {
             JsonNode detail = http.get().uri("/api/v1/properties/{id}", first).retrieve().body(JsonNode.class);
-            assertThat(detail.get("owner").get("fullName").asString()).isEqualTo("Priya Sharma");
+            assertThat(detail.get("seller").get("displayName").asString()).isEqualTo("Priya S.");
+            assertThat(detail.has("owner")).isFalse();
         });
 
         // Free plan: one live listing. The second publish is refused, with a reason.
@@ -122,9 +132,22 @@ class ListingFlowIT {
                     .header("Authorization", ownerToken)
                     .body(Map.of("status", "ACTIVE")).retrieve().toEntity(JsonNode.class);
             assertThat(accepted.getStatusCode()).isEqualTo(HttpStatus.OK);
-            // Paid plan: verified badge on publish.
-            assertThat(accepted.getBody().get("verified").asBoolean()).isTrue();
+            // A paid plan no longer brings a verified badge (DEC-05, BE1-09).
+            assertThat(accepted.getBody().get("verified").asBoolean()).isFalse();
         });
+        assertThat(jdbc.queryForObject("SELECT verified FROM properties WHERE id = ?", Boolean.class, second))
+                .isFalse();
+        assertThat(latestSnapshot(second).get("verified").asBoolean()).isFalse();
+
+        // Only an admin sets it, by hand.
+        assertThat(http.post().uri("/api/v1/properties/{id}/verify", second).header("Authorization", ownerToken)
+                .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        String adminToken = TestTokens.bearer(TestTokens.user(UUID.randomUUID(), Role.ADMIN));
+        var verified = http.post().uri("/api/v1/properties/{id}/verify", second).header("Authorization", adminToken)
+                .retrieve().toEntity(JsonNode.class);
+        assertThat(verified.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(verified.getBody().get("verified").asBoolean()).isTrue();
+        assertThat(latestSnapshot(second).get("verified").asBoolean()).isTrue();
     }
 
     @Test
@@ -358,6 +381,220 @@ class ListingFlowIT {
                 .retrieve().body(JsonNode.class);
         assertThat(persisted.get("images").valueStream().map(n -> n.get("url").asString()))
                 .containsExactly("https://cdn.test/2.jpg");
+    }
+
+    @Test
+    void refSlugAndCanonicalCity() {
+        // Any spelling of a registry city is stored canonically.
+        JsonNode created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), Map.of("city", "bengaluru", "state", "Kerala")))
+                .retrieve().body(JsonNode.class);
+        UUID id = UUID.fromString(created.get("id").asString());
+        String ref = created.get("ref").asString();
+        assertThat(ref).matches("^[0-9abcdefghjkmnpqrstvwxyz]{8}$");
+        assertThat(created.get("city").asString()).isEqualTo("Bengaluru");
+        assertThat(created.get("state").asString()).isEqualTo("Karnataka");
+        assertThat(created.get("slug").asString()).isEqualTo("2-bhk-apartment-for-rent-in-bengaluru");
+        assertThat(created.get("citySlug").asString()).isEqualTo("bengaluru");
+        assertThat(created.get("localityUrlSlug").isNull()).isTrue();
+
+        // A city outside the registry is refused, with a code on the field.
+        var unknown = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), Map.of("city", "qatown18588")))
+                .retrieve().toEntity(JsonNode.class);
+        assertThat(unknown.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(unknown.getBody().get("code").asString()).isEqualTo("validation_failed");
+        assertThat(unknown.getBody().get("errors").get(0).get("field").asString()).isEqualTo("city");
+        assertThat(unknown.getBody().get("errors").get(0).get("code").asString()).isEqualTo("unknown_city");
+
+        // Title and price edits keep the slug and the ref.
+        JsonNode edited = put(id, Map.of("title", "A sunnier title for the same flat", "price", 45000));
+        assertThat(edited.get("slug").asString()).isEqualTo("2-bhk-apartment-for-rent-in-bengaluru");
+        assertThat(edited.get("ref").asString()).isEqualTo(ref);
+
+        // Locality and BHK changes move the slug, never the ref.
+        UUID koramangala = jdbc.queryForObject("SELECT id FROM localities WHERE slug = 'bengaluru-koramangala'",
+                UUID.class);
+        JsonNode moved = put(id, Map.of("localityId", koramangala, "bedrooms", 3));
+        assertThat(moved.get("slug").asString()).isEqualTo("3-bhk-apartment-for-rent-in-koramangala-bengaluru");
+        assertThat(moved.get("localityUrlSlug").asString()).isEqualTo("koramangala");
+        assertThat(moved.get("locality").get("urlSlug").asString()).isEqualTo("koramangala");
+        assertThat(moved.get("ref").asString()).isEqualTo(ref);
+
+        // The seller's own views carry the same identity.
+        JsonNode manage = http.get().uri("/api/v1/properties/{id}/manage", id).header("Authorization", ownerToken)
+                .retrieve().body(JsonNode.class);
+        assertThat(manage.get("ref").asString()).isEqualTo(ref);
+        assertThat(manage.get("slug").asString()).isEqualTo(moved.get("slug").asString());
+        JsonNode mine = http.get().uri("/api/v1/properties/mine").header("Authorization", ownerToken)
+                .retrieve().body(JsonNode.class);
+        JsonNode item = mine.get("content").valueStream()
+                .filter(n -> n.get("id").asString().equals(id.toString())).findFirst().orElseThrow();
+        assertThat(item.get("ref").asString()).isEqualTo(ref);
+        assertThat(item.get("slug").asString()).isEqualTo(moved.get("slug").asString());
+        assertThat(item.get("citySlug").asString()).isEqualTo("bengaluru");
+        assertThat(item.get("localityUrlSlug").asString()).isEqualTo("koramangala");
+
+        // The snapshot other services read carries them too, with the seller type.
+        JsonNode snapshot = latestSnapshot(id);
+        assertThat(snapshot.get("ref").asString()).isEqualTo(ref);
+        assertThat(snapshot.get("slug").asString()).isEqualTo("3-bhk-apartment-for-rent-in-koramangala-bengaluru");
+        assertThat(snapshot.get("citySlug").asString()).isEqualTo("bengaluru");
+        assertThat(snapshot.get("localityUrlSlug").asString()).isEqualTo("koramangala");
+        assertThat(snapshot.get("sellerType").asString()).isEqualTo("OWNER");
+
+        // An agent's listing says so once the profile replica knows.
+        replicate(Topics.USER, EventTypes.USER_UPDATED, owner, 1,
+                new UserChanged(owner, owner + "@example.test", "Asha Agent", "+919800000001", true, Role.AGENT,
+                        true));
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(jdbc.queryForObject(
+                "SELECT seller_type FROM seller_profiles WHERE user_id = ?", String.class, owner))
+                .isEqualTo("AGENT"));
+        put(id, Map.of("title", "An agent's sunnier title for the flat"));
+        assertThat(latestSnapshot(id).get("sellerType").asString()).isEqualTo("AGENT");
+    }
+
+    @Test
+    void closedTimeAndViewFlushes() {
+        UUID id = create();
+        assertThat(goLive(id).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(jdbc.queryForObject("SELECT closed_at FROM properties WHERE id = ?", java.sql.Timestamp.class, id)).isNull();
+
+        // Folding views in is not an edit: updated_at stays.
+        java.sql.Timestamp updatedAt = jdbc.queryForObject("SELECT updated_at FROM properties WHERE id = ?", java.sql.Timestamp.class, id);
+        new org.springframework.transaction.support.TransactionTemplate(transactions)
+                .executeWithoutResult(status -> properties.incrementViewCount(id, 5));
+        assertThat(jdbc.queryForObject("SELECT view_count FROM properties WHERE id = ?", Long.class, id))
+                .isEqualTo(5L);
+        assertThat(jdbc.queryForObject("SELECT updated_at FROM properties WHERE id = ?", java.sql.Timestamp.class, id))
+                .isEqualTo(updatedAt);
+
+        var rented = http.patch().uri("/api/v1/properties/{id}/status", id).header("Authorization", ownerToken)
+                .body(Map.of("status", "RENTED", "reason", "RENTED_ON_NIVAS")).retrieve().toBodilessEntity();
+        assertThat(rented.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(jdbc.queryForObject("SELECT closed_at FROM properties WHERE id = ?", java.sql.Timestamp.class, id))
+                .isNotNull();
+    }
+
+    @Test
+    void publicDetailIsPrivateAndViewsComeFromTheBeacon() {
+        replicate(Topics.USER, EventTypes.USER_UPDATED, owner, 1,
+                new UserChanged(owner, owner + "@example.test", "Priya Sharma", "+919800000000", true, Role.OWNER,
+                        true));
+        await().atMost(TIMEOUT).until(() -> jdbc.queryForObject(
+                "SELECT count(*) FROM seller_profiles WHERE user_id = ?", Long.class, owner) == 1);
+        UUID id = create();
+        assertThat(goLive(id).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        // Anonymous: no owner id, no phone, no email, no view count, coordinates to 2 places.
+        var anonymous = http.get().uri("/api/v1/properties/{id}", id).retrieve().toEntity(String.class);
+        assertThat(anonymous.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(anonymous.getHeaders().getCacheControl()).isEqualTo("public, max-age=60");
+        assertThat(anonymous.getBody()).doesNotContain(owner.toString()).doesNotContain("@")
+                .doesNotContain("viewCount").doesNotContain("\"owner\"");
+        // Ids are not phone numbers, even when a stretch of hex happens to be all digits.
+        String raw = anonymous.getBody().replaceAll("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "");
+        assertThat(java.util.regex.Pattern.compile("(\\+91[\\s-]?)?[6-9]\\d{9}").matcher(raw).find()).as(raw)
+                .isFalse();
+        JsonNode detail = codec.objectMapper().readTree(anonymous.getBody());
+        assertThat(detail.get("ref").asString()).matches("^[0-9abcdefghjkmnpqrstvwxyz]{8}$");
+        assertThat(detail.get("seller").get("type").asString()).isEqualTo("OWNER");
+        assertThat(detail.get("latitude").asDouble()).isEqualTo(12.97);
+
+        // The owner still sees everything on /manage.
+        JsonNode manage = http.get().uri("/api/v1/properties/{id}/manage", id).header("Authorization", ownerToken)
+                .retrieve().body(JsonNode.class);
+        assertThat(manage.get("owner").get("phone").asString()).isEqualTo("+919800000000");
+        assertThat(manage.has("viewCount")).isTrue();
+
+        // Reading the detail counts nothing; the beacon counts once per viewer.
+        for (int i = 0; i < 5; i++) {
+            http.get().uri("/api/v1/properties/{id}", id).retrieve().toBodilessEntity();
+        }
+        flusher.flush();
+        assertThat(viewCount(id)).isZero();
+
+        String viewer = UUID.randomUUID().toString();
+        assertThat(beacon(id, viewer, "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0", null).getStatusCode())
+                .isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(beacon(id, viewer, "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0", null).getStatusCode())
+                .isEqualTo(HttpStatus.NO_CONTENT);
+        flusher.flush();
+        assertThat(viewCount(id)).isEqualTo(1);
+
+        assertThat(beacon(id, UUID.randomUUID().toString(),
+                "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", null).getStatusCode())
+                .isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(beacon(id, UUID.randomUUID().toString(), "Mozilla/5.0 Chrome/131.0", ownerToken)
+                .getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        flusher.flush();
+        assertThat(viewCount(id)).isEqualTo(1);
+
+        var unknown = http.post().uri("/api/v1/properties/{id}/views", UUID.randomUUID())
+                .header("X-Viewer-Id", viewer).retrieve().toEntity(JsonNode.class);
+        assertThat(unknown.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(unknown.getBody().get("code").asString()).isEqualTo("listing_not_found");
+
+        // "Is this mine?"
+        var own = http.get().uri("/api/v1/properties/{id}/viewer", id).header("Authorization", ownerToken)
+                .retrieve().toEntity(JsonNode.class);
+        assertThat(own.getBody().get("own").asBoolean()).isTrue();
+        assertThat(own.getHeaders().getCacheControl()).isEqualTo("private, no-store");
+        String stranger = TestTokens.bearer(TestTokens.user(UUID.randomUUID(), Role.SEEKER));
+        assertThat(http.get().uri("/api/v1/properties/{id}/viewer", id).header("Authorization", stranger)
+                .retrieve().body(JsonNode.class).get("own").asBoolean()).isFalse();
+        assertThat(http.get().uri("/api/v1/properties/{id}/viewer", id).retrieve().toBodilessEntity()
+                .getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void anAgentsListingSaysAgent() {
+        UUID agent = UUID.randomUUID();
+        String agentToken = TestTokens.bearer(TestTokens.user(agent, Role.AGENT));
+        replicate(Topics.USER, EventTypes.USER_UPDATED, agent, 1,
+                new UserChanged(agent, agent + "@example.test", "Ravi Kumar", "+919800000002", true, Role.AGENT,
+                        true, true, "Southside Homes", "PRM/KA/RERA/1", "Karnataka"));
+        await().atMost(TIMEOUT).until(() -> jdbc.queryForObject(
+                "SELECT count(*) FROM seller_profiles WHERE user_id = ?", Long.class, agent) == 1);
+        JsonNode created = http.post().uri("/api/v1/properties").header("Authorization", agentToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"))).retrieve().body(JsonNode.class);
+        UUID id = UUID.fromString(created.get("id").asString());
+        http.patch().uri("/api/v1/properties/{id}/status", id).header("Authorization", agentToken)
+                .body(Map.of("status", "PENDING_REVIEW")).retrieve().toBodilessEntity();
+        http.patch().uri("/api/v1/properties/{id}/status", id).header("Authorization", agentToken)
+                .body(Map.of("status", "ACTIVE")).retrieve().toBodilessEntity();
+
+        JsonNode seller = http.get().uri("/api/v1/properties/{id}", id).retrieve().body(JsonNode.class).get("seller");
+        assertThat(seller.get("type").asString()).isEqualTo("AGENT");
+        assertThat(seller.get("displayName").asString()).isEqualTo("Ravi K.");
+        assertThat(seller.get("agencyName").asString()).isEqualTo("Southside Homes");
+    }
+
+    private org.springframework.http.ResponseEntity<Void> beacon(UUID id, String viewerId, String userAgent,
+            String token) {
+        var request = http.post().uri("/api/v1/properties/{id}/views", id).header("X-Viewer-Id", viewerId)
+                .header("User-Agent", userAgent);
+        if (token != null) {
+            request = request.header("Authorization", token);
+        }
+        return request.retrieve().toBodilessEntity();
+    }
+
+    private long viewCount(UUID id) {
+        return jdbc.queryForObject("SELECT view_count FROM properties WHERE id = ?", Long.class, id);
+    }
+
+    private JsonNode put(UUID id, Map<String, Object> overrides) {
+        var response = http.put().uri("/api/v1/properties/{id}", id).header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), overrides)).retrieve().toEntity(JsonNode.class);
+        assertThat(response.getStatusCode()).as("update: %s", response.getBody()).isEqualTo(HttpStatus.OK);
+        return response.getBody();
+    }
+
+    private JsonNode latestSnapshot(UUID id) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT payload FROM outbox_events WHERE aggregate_id = ? ORDER BY id", id.toString());
+        return codec.read(json(rows.getLast().get("payload"))).payload();
     }
 
     private UUID create() {

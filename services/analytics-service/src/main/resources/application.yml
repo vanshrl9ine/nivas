@@ -25,6 +25,11 @@ spring:
       enable-auto-commit: false
     listener:
       ack-mode: record
+  data:
+    redis:
+      host: ${NIVAS_REDIS_HOST:localhost}
+      port: ${NIVAS_REDIS_PORT:6379}
+      timeout: 500ms
   jackson:
     default-property-inclusion: always
 
@@ -61,6 +66,20 @@ nivas:
     # Which calendar a "day" belongs to. Sellers read their charts in Indian
     # time, and a view at 00:30 IST must not land on yesterday's bar.
     zone: Asia/Kolkata
+    promotion:
+      # More events than this from one IP in a minute are dropped (still 202).
+      ip-events-per-minute: ${NIVAS_PROMOTION_IP_EVENTS_PER_MINUTE:120}
+      # One counted click per token in this window (T-06).
+      click-window: PT10M
+      # A lead is credited to a placement when it arrives within this time of
+      # the recorded click (DEC-31).
+      attribution-window: PT24H
+      # promotion_seen and recorded clicks are deleted after this (PL-9).
+      retention: PT48H
+      purge-interval: PT1H
+  tokens:
+    # Verified here: promotion impression and click tokens (DEC-35, BE1-08).
+    required-purposes: promo
 
 springdoc:
   swagger-ui:

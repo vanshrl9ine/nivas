@@ -75,8 +75,9 @@ nivas:
       # its email is verified; taking an address out demotes it at its next
       # sign-in or refresh. Optional: unset means no administrators.
       emails: ${NIVAS_ADMIN_EMAILS:}
-      # Local stacks only, where nobody can verify an email yet. Production
-      # always requires it, whatever this says.
+      # Honoured only when NIVAS_ENV is local, ci or test (nobody can verify an
+      # email there yet). Everywhere else, unset NIVAS_ENV included, a listed
+      # account must verify its email, whatever this says.
       require-verified-email: ${NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL:true}
   security:
     issuer: nivas
@@ -90,6 +91,8 @@ nivas:
     monetization-service: ${NIVAS_CLIENT_MONETIZATION:{noop}dev-monetization-secret}
     analytics-service: ${NIVAS_CLIENT_ANALYTICS:{noop}dev-analytics-secret}
     notification-service: ${NIVAS_CLIENT_NOTIFICATION:{noop}dev-notification-secret}
+    # Calls notification-service to send codes by SMS (BE3-07).
+    otp-service: ${NIVAS_CLIENT_OTP:{noop}dev-otp-secret}
   # identity-service calls otp-service; it mints its own service token, so it
   # needs a client id (which enables the client beans) but no secret.
   client:

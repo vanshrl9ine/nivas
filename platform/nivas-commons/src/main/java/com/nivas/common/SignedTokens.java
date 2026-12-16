@@ -52,7 +52,7 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>Services get one from {@code NivasTokensAutoConfiguration}, built from the
  * environment by {@link #fromEnvironment}. Local and CI runs use built-in
- * {@code dev-only-…} secrets, which the production configuration guard refuses.
+ * {@code dev-only-…} secrets; production never does (see {@link #fromEnvironment}).
  */
 public final class SignedTokens {
 
@@ -144,19 +144,62 @@ public final class SignedTokens {
 
     /**
      * Builds the tokens for every known purpose ({@link #SECRET_ENV}) from
-     * environment lookups, e.g. {@code environment::getProperty}. A purpose whose
-     * secret is unset gets its built-in {@code dev-only} secret.
+     * environment lookups, e.g. {@code environment::getProperty}.
+     *
+     * <p>Outside production ({@code NIVAS_ENV} not {@code production}) a purpose
+     * whose secret is unset gets its built-in {@code dev-only} secret, so local
+     * runs and tests need no configuration.
+     *
+     * <p>In production there is no fallback: a purpose whose secret is unset is
+     * left out, so {@link #sign} and {@link #verify} for it throw and the
+     * endpoint using it fails closed (and {@code nivas.tokens.required-purposes}
+     * refuses start-up for the purposes a service needs). A configured secret,
+     * current or {@code _PREVIOUS}, that is still a development value
+     * ({@code dev-only} or {@code change-me}) refuses start-up. Messages name
+     * the variable, never the value.
+     *
+     * @throws IllegalStateException in production, for a development secret
      */
     public static SignedTokens fromEnvironment(Function<String, String> lookup, Clock clock) {
+        boolean production = NivasEnvironment.isProduction(lookup.apply(NivasEnvironment.VARIABLE));
         Map<String, PurposeSecrets> secrets = new LinkedHashMap<>();
         SECRET_ENV.forEach((purpose, env) -> {
-            String current = lookup.apply(env);
-            if (current == null || current.isBlank()) {
+            String current = blankToNull(lookup.apply(env));
+            String previous = blankToNull(lookup.apply(env + "_PREVIOUS"));
+            if (production) {
+                refuseDevelopmentValue(env, current);
+                refuseDevelopmentValue(env + "_PREVIOUS", previous);
+                if (current == null) {
+                    // Left out: sign/verify for this purpose throw, so whatever
+                    // uses it fails closed instead of trusting a public secret.
+                    return;
+                }
+            } else if (current == null) {
                 current = devSecret(purpose);
             }
-            secrets.put(purpose, new PurposeSecrets(current, lookup.apply(env + "_PREVIOUS")));
+            secrets.put(purpose, new PurposeSecrets(current, previous));
         });
         return new SignedTokens(secrets, clock);
+    }
+
+    /** Whether a secret is one of the built-in or placeholder development values. */
+    public static boolean isDevelopmentSecret(String secret) {
+        if (secret == null) {
+            return false;
+        }
+        String s = secret.toLowerCase(java.util.Locale.ROOT);
+        return s.contains(DEV_SECRET_MARKER) || s.contains("change-me");
+    }
+
+    private static void refuseDevelopmentValue(String variable, String value) {
+        if (isDevelopmentSecret(value)) {
+            throw new IllegalStateException(variable + " still has a development value (dev-only or change-me); "
+                    + "set a real secret for production");
+        }
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
     }
 
     /** Every known purpose with its built-in development secret; for tests and local runs. */

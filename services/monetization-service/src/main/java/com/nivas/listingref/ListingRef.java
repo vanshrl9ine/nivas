@@ -3,6 +3,7 @@ package com.nivas.listingref;
 import java.time.Instant;
 import java.util.UUID;
 
+import com.nivas.common.Slugs;
 import com.nivas.contracts.events.ListingSnapshot;
 import com.nivas.contracts.listing.PropertyStatus;
 
@@ -48,6 +49,10 @@ public class ListingRef {
     @Column(name = "state", length = 80)
     private String state;
 
+    /** The scope key of the listing's CITY surfaces (BE2-14). */
+    @Column(name = "city_slug", length = 80)
+    private String citySlug;
+
     @Column(name = "locality_id")
     private UUID localityId;
 
@@ -77,6 +82,10 @@ public class ListingRef {
         this.status = snapshot.status();
         this.title = truncate(snapshot.title(), 180);
         this.city = snapshot.city();
+        // Sent by listing-service from BE1-02; derived the same way until then.
+        this.citySlug = snapshot.citySlug() != null && !snapshot.citySlug().isBlank()
+                ? snapshot.citySlug()
+                : emptyToNull(Slugs.slugify(snapshot.city()));
         this.state = snapshot.state();
         this.localityId = snapshot.localityId();
         this.localitySlug = snapshot.localitySlug();
@@ -87,6 +96,10 @@ public class ListingRef {
 
     public boolean isActive() {
         return status == PropertyStatus.ACTIVE;
+    }
+
+    private static String emptyToNull(String value) {
+        return value == null || value.isEmpty() ? null : value;
     }
 
     private static String truncate(String value, int max) {
@@ -111,6 +124,11 @@ public class ListingRef {
 
     public String getCity() {
         return city;
+    }
+
+    /** The city slug; derived from the city name for a row written before it was kept. */
+    public String getCitySlug() {
+        return citySlug != null ? citySlug : emptyToNull(Slugs.slugify(city));
     }
 
     public String getState() {

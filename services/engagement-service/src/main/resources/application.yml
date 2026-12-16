@@ -68,6 +68,10 @@ nivas:
   security:
     issuer: nivas
     jwk-set-uri: ${NIVAS_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+  # Signed-token purposes this service signs or checks (commons SignedTokens):
+  # with NIVAS_ENV=production each needs its secret set, or start-up fails.
+  tokens:
+    required-purposes: unsub
   cache:
     default-ttl: 60s
     ttls:
