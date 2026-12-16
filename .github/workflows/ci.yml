@@ -73,6 +73,23 @@ jobs:
           ls services/*/target/failsafe-reports >/dev/null 2>&1 || { echo "No failsafe reports at all."; status=1; }
           exit $status
 
+      # The image jobs package these instead of compiling again (see Dockerfile).
+      - name: Collect service jars
+        run: |
+          mkdir -p ci-jars
+          for dir in services/*/; do
+            service=$(basename "$dir")
+            cp "$dir"target/"$service"-*.jar "ci-jars/$service.jar"
+          done
+          ls -l ci-jars
+
+      - name: Upload service jars
+        uses: actions/upload-artifact@v4
+        with:
+          name: service-jars
+          path: ci-jars/
+          retention-days: 1
+
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -86,6 +103,7 @@ jobs:
 
   images:
     name: Build service images
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -98,8 +116,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: service-jars
+          path: ci-jars
+
       - name: Build ${{ matrix.service }}
-        run: docker build --build-arg SERVICE=${{ matrix.service }} -t nivas/${{ matrix.service }}:ci .
+        run: >
+          docker build --build-arg SERVICE=${{ matrix.service }}
+          --build-arg JAR_SOURCE=prebuilt -t nivas/${{ matrix.service }}:ci .
 
   compose:
     name: Validate compose stack

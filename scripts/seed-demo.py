@@ -22,6 +22,8 @@ Standard library only, so there is nothing to install.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import hmac
 import json
 import random
 import sys
@@ -29,6 +31,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
@@ -45,6 +48,22 @@ OWNER = {
     "phone": "+919876543210",
     "role": "OWNER",
 }
+
+# A second seller: the biggest plan allows 25 live listings, and the demo
+# catalogue is larger than that, so the listings are split between two sellers,
+# each on a paid plan bought through the real checkout.
+AGENT = {
+    "email": "agent@nivas.demo",
+    "password": "demo-password-1234",
+    "fullName": "Rahul Verma",
+    "phone": "+919898989898",
+    "role": "AGENT",
+}
+
+# Must match nivas.payments.webhook-secret (the mock gateway's dev default).
+WEBHOOK_SECRET = "dev-only-webhook-secret-change-me"
+PLAN = "LISTING_25"
+PLAN_SIZE = 25
 
 SEEKER = {
     "email": "seeker@nivas.demo",
@@ -152,6 +171,19 @@ class Client:
 
     def patch(self, path: str, body: Any = None, **kwargs) -> Any:
         return self.request("PATCH", path, body, **kwargs)
+
+    def post_raw(self, path: str, raw: str, headers: dict[str, str]) -> Any:
+        """Posts an exact body: a webhook signature covers the bytes, not the JSON."""
+        request = urllib.request.Request(f"{self.base_url}{path}", data=raw.encode(), method="POST")
+        request.add_header("Content-Type", "application/json")
+        for key, value in headers.items():
+            request.add_header(key, value)
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                text = response.read().decode()
+                return json.loads(text) if text else None
+        except urllib.error.HTTPError as error:
+            raise ApiError(error.code, error.read().decode(errors="replace"), path) from None
 
 
 def log(message: str) -> None:
@@ -294,10 +326,48 @@ def build_listing(locality: dict, index: int) -> dict:
     }
 
 
-def publish(client: Client, property_id: str) -> None:
-    """DRAFT -> PENDING_REVIEW -> ACTIVE. The state machine forbids skipping."""
+def ensure_plan(client: Client, secret: str) -> None:
+    """
+    Buys the seller a paid plan unless they already have one, through the same
+    path a real purchase takes: checkout, then a signed payment webhook. The
+    free plan allows a single live listing, which is no catalogue at all.
+    """
+    current = client.get("/api/v1/me/entitlements")
+    if current and current.get("listingsAllowed", 0) >= PLAN_SIZE:
+        log(f"  already on {current.get('packageCode')}")
+        return
+    order = client.post("/api/v1/checkout", {"packageCode": PLAN})
+    body = json.dumps({
+        "id": f"evt_seed_{uuid.uuid4().hex[:16]}",
+        "event": "payment.captured",
+        "payload": {"payment": {"entity": {
+            "id": f"pay_seed_{uuid.uuid4().hex[:12]}",
+            "order_id": order["gatewayOrderId"],
+        }}},
+    })
+    signature = hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()
+    client.post_raw("/api/v1/payments/webhook", body, {"X-Nivas-Signature": signature})
+    log(f"  bought {PLAN} (order {order['orderId']})")
+
+
+def publish(client: Client, property_id: str, patience_seconds: float = 0) -> None:
+    """
+    DRAFT -> PENDING_REVIEW -> ACTIVE. The state machine forbids skipping.
+
+    Right after a purchase the listing service may not have heard about the new
+    plan yet (it arrives as an event), so a quota refusal is retried for up to
+    patience_seconds.
+    """
     client.patch(f"/api/v1/properties/{property_id}/status", {"status": "PENDING_REVIEW"})
-    client.patch(f"/api/v1/properties/{property_id}/status", {"status": "ACTIVE"})
+    deadline = time.monotonic() + patience_seconds
+    while True:
+        try:
+            client.patch(f"/api/v1/properties/{property_id}/status", {"status": "ACTIVE"})
+            return
+        except ApiError as error:
+            if error.status != 409 or time.monotonic() >= deadline:
+                raise
+            time.sleep(1)
 
 
 def wait_for_index(client: Client, expected: int, timeout_seconds: int = 120) -> int:
@@ -345,6 +415,8 @@ def main() -> int:
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL)
     parser.add_argument("--listings", type=int, default=36, help="how many listings to create")
     parser.add_argument("--skip-wait", action="store_true", help="do not wait for the API or the index")
+    parser.add_argument("--webhook-secret", default=WEBHOOK_SECRET,
+                        help="the payment webhook secret the backend is configured with")
     args = parser.parse_args()
 
     owner_client = Client(args.base_url)
@@ -355,8 +427,16 @@ def main() -> int:
     log("\nAccounts")
     owner = sign_in(owner_client, OWNER)
 
+    agent_client = Client(args.base_url)
+    sign_in(agent_client, AGENT)
+
     seeker_client = Client(args.base_url)
     seeker = sign_in(seeker_client, SEEKER)
+
+    log("\nPlans")
+    sellers = [owner_client, agent_client]
+    for seller in sellers:
+        ensure_plan(seller, args.webhook_secret)
 
     log("\nLocalities")
     by_city = load_localities(owner_client)
@@ -365,11 +445,18 @@ def main() -> int:
 
     log(f"\nCreating {args.listings} listings")
     created: list[dict] = []
+    published_by: dict[int, int] = {}
     for index in range(args.listings):
         locality = flat_localities[index % len(flat_localities)]
+        # The owner takes the first PLAN_SIZE, the agent the rest.
+        seller_index = 0 if index < PLAN_SIZE else 1
+        seller = sellers[seller_index]
         try:
-            listing = owner_client.post("/api/v1/properties", build_listing(locality, index))
-            publish(owner_client, listing["id"])
+            listing = seller.post("/api/v1/properties", build_listing(locality, index))
+            # The first publish after a purchase may beat the plan's event.
+            patience = 30 if seller_index not in published_by else 0
+            publish(seller, listing["id"], patience)
+            published_by[seller_index] = published_by.get(seller_index, 0) + 1
             created.append(listing)
             if (index + 1) % 6 == 0:
                 log(f"  published {index + 1}/{args.listings}")
@@ -444,6 +531,8 @@ def main() -> int:
     log("")
     log(f"  Owner   {OWNER['email']} / {OWNER['password']}")
     log(f"          {owner['role']} — has listings and enquiries")
+    log(f"  Agent   {AGENT['email']} / {AGENT['password']}")
+    log(f"          {AGENT['role']} — has the rest of the listings")
     log(f"  Seeker  {SEEKER['email']} / {SEEKER['password']}")
     log(f"          {seeker['role']} — has saved searches")
     log("")

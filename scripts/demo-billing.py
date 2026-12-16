@@ -126,9 +126,8 @@ def register_fresh_seller(api: Api) -> dict:
     """
     A brand-new owner for the quota walkthrough.
 
-    Deliberately not the demo account. That one has 36 live listings, which is
-    more than any pack grants, so "buying a bigger plan lets me publish" could
-    never be true for it — the quota would still, correctly, refuse. Testing an
+    Deliberately not the demo account. The seeder has already put that one on a
+    paid pack, so the free plan's limit could not be shown with it. Testing an
     entitlement rule against pre-existing state proves nothing about the rule.
     """
     email = f"seller-{uuid.uuid4().hex[:10]}@nivas.demo"
@@ -172,9 +171,37 @@ def create_listing(api: Api, title: str, city: str = "Bengaluru",
     return body["id"]
 
 
-def publish(api: Api, property_id: str):
+def publish(api: Api, property_id: str, patience_seconds: float = 0):
+    """
+    Submits and publishes a listing.
+
+    With patience, a 409 is retried until the deadline. A plan bought a moment
+    ago reaches the listing service as an event (outbox, then Kafka), so for a
+    second or so after the webhook the quota there is still the old one.
+    """
     api.patch(f"/api/v1/properties/{property_id}/status", {"status": "PENDING_REVIEW"})
-    return api.patch(f"/api/v1/properties/{property_id}/status", {"status": "ACTIVE"})
+    deadline = time.monotonic() + patience_seconds
+    while True:
+        status, body = api.patch(f"/api/v1/properties/{property_id}/status",
+                                 {"status": "ACTIVE"})
+        if status != 409 or time.monotonic() >= deadline:
+            return status, body
+        time.sleep(0.5)
+
+
+def eventually(probe, timeout_seconds: float = 15):
+    """
+    Polls probe() until it returns something truthy, or the deadline passes.
+
+    Services learn about each other's changes through events, so a read made
+    straight after a write elsewhere can legitimately still see the old state.
+    """
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        value = probe()
+        if value or time.monotonic() >= deadline:
+            return value
+        time.sleep(0.5)
 
 
 def wait_until_indexed(api: Api, property_id: str, timeout_seconds: int = 30) -> bool:
@@ -281,10 +308,11 @@ def main() -> int:
     check(ent["packageCode"] == "LISTING_5", "the webhook granted the new plan")
     check(ent["listingsAllowed"] == 5, "quota lifted to five")
 
-    status, _ = publish(api, second)
-    check(status == 200, "the second listing publishes now")
+    status, body = publish(api, second, patience_seconds=30)
+    check(status == 200, "the second listing publishes now", f"got {status}: {body}")
 
-    _, detail = api.get(f"/api/v1/properties/{second}")
+    detail = eventually(lambda: (lambda d: d if d.get("verified") else None)(
+        api.get(f"/api/v1/properties/{second}")[1])) or {}
     check(detail.get("verified") is True,
           "and a paid plan carries the verified badge")
 
@@ -294,13 +322,13 @@ def main() -> int:
     if city is None:
         print("  SKIP  every city's hero slots are already sold for today.")
         print("        Placements last 30 days; clear them to run this part again:")
-        print("        docker exec nivas-postgres psql -U nivas -d nivas "
+        print("        docker exec nivas-postgres psql -U nivas -d monetization "
               "-c \"delete from placements\"")
         return summarise()
 
     print(f"  ...using {city}, whose home page is still available")
     promoted = create_listing(api, "Spacious 3 BHK in Bandra West", city)
-    publish(api, promoted)
+    publish(api, promoted, patience_seconds=30)
     check(wait_until_indexed(api, promoted),
           "the promoted listing reached the search index")
 
@@ -310,7 +338,8 @@ def main() -> int:
     status, order = pay(api, args.secret, "AUDIENCE_MAXIMIZER", promoted, city)
     check(status == 201, "the maximizer was purchased", f"got {status}: {order}")
 
-    _, after = api.get("/api/v1/home/" + city)
+    after = eventually(lambda: (lambda h: h if h.get("takeover") else None)(
+        api.get("/api/v1/home/" + city)[1])) or {"takeover": False, "sections": []}
     check(after["takeover"], "the city page is now a takeover")
     check(any(s["id"] == "takeover" for s in after["sections"]),
           "and renders a takeover section")
