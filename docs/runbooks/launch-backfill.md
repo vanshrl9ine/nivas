@@ -48,3 +48,8 @@ round-1 data. Nothing here is needed on a fresh database.
   spelling per city.
 - `SELECT count(*) FROM properties WHERE public_ref IS NULL` is 0 (the column is
   NOT NULL, so this is a formality).
+- Verified badges (BE1-09, DEC-05): `V8__reset_verified` withdraws every badge in
+  the same deploy. `SELECT count(*) FROM properties WHERE verified` is 0, and
+  after the rebuild `GET /api/v1/search?size=100` has no `"verified":true`
+  (search's own reset is BE2-07). Only an admin's
+  `POST /api/v1/properties/{id}/verify` sets a badge from then on.

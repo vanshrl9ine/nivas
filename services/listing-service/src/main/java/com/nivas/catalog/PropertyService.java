@@ -310,15 +310,12 @@ public class PropertyService {
      * completeness error about a listing that is complete.
      */
     private void goLive(Property property) {
-        ListingQuota.Quota current = property.getStatus() == PropertyStatus.ACTIVE
-                ? quota.of(property.getOwnerId())
-                : quota.requireCapacity(property.getOwnerId());
+        if (property.getStatus() != PropertyStatus.ACTIVE) {
+            quota.requireCapacity(property.getOwnerId());
+        }
         property.requireComplete(locationProblems(property));
         property.publish(settings.activePeriod());
-        // Paid plans carry a verified badge; the free one does not.
-        if (current.autoVerify() && !property.isVerified()) {
-            property.verify();
-        }
+        // No plan grants the verified badge any more (DEC-05); only an admin's verify sets it.
     }
 
     /**

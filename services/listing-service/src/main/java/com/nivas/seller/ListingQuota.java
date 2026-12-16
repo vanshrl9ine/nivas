@@ -49,9 +49,8 @@ public class ListingQuota {
                 .orElse(null);
         String plan = entitlement == null ? FREE_PACKAGE : entitlement.getPackageCode();
         int allowed = entitlement == null ? FREE_LISTING_LIMIT : entitlement.getListingLimit();
-        boolean autoVerify = entitlement != null && entitlement.isAutoVerify();
         long used = properties.countByOwnerIdAndStatus(sellerId, PropertyStatus.ACTIVE);
-        return new Quota(plan, allowed, used, Math.max(0, allowed - used), autoVerify);
+        return new Quota(plan, allowed, used, Math.max(0, allowed - used));
     }
 
     /**
@@ -85,6 +84,7 @@ public class ListingQuota {
         return sellerId.getMostSignificantBits() ^ sellerId.getLeastSignificantBits();
     }
 
-    public record Quota(String plan, int allowed, long used, long remaining, boolean autoVerify) {
+    /** A plan's listing allowance. Plans no longer carry a verified badge (DEC-05). */
+    public record Quota(String plan, int allowed, long used, long remaining) {
     }
 }

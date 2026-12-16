@@ -132,9 +132,22 @@ class ListingFlowIT {
                     .header("Authorization", ownerToken)
                     .body(Map.of("status", "ACTIVE")).retrieve().toEntity(JsonNode.class);
             assertThat(accepted.getStatusCode()).isEqualTo(HttpStatus.OK);
-            // Paid plan: verified badge on publish.
-            assertThat(accepted.getBody().get("verified").asBoolean()).isTrue();
+            // A paid plan no longer brings a verified badge (DEC-05, BE1-09).
+            assertThat(accepted.getBody().get("verified").asBoolean()).isFalse();
         });
+        assertThat(jdbc.queryForObject("SELECT verified FROM properties WHERE id = ?", Boolean.class, second))
+                .isFalse();
+        assertThat(latestSnapshot(second).get("verified").asBoolean()).isFalse();
+
+        // Only an admin sets it, by hand.
+        assertThat(http.post().uri("/api/v1/properties/{id}/verify", second).header("Authorization", ownerToken)
+                .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        String adminToken = TestTokens.bearer(TestTokens.user(UUID.randomUUID(), Role.ADMIN));
+        var verified = http.post().uri("/api/v1/properties/{id}/verify", second).header("Authorization", adminToken)
+                .retrieve().toEntity(JsonNode.class);
+        assertThat(verified.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(verified.getBody().get("verified").asBoolean()).isTrue();
+        assertThat(latestSnapshot(second).get("verified").asBoolean()).isTrue();
     }
 
     @Test

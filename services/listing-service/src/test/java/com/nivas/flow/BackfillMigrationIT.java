@@ -28,7 +28,7 @@ import db.migration.V7_1__backfill_listing_refs;
  * (UAT-018, UAT-132): afterwards every listing has a unique valid ref, every
  * listing in a known city has its canonical spelling, closed listings have a
  * closed time, unknown cities are reported and left, and a second run changes
- * nothing.
+ * nothing. Also BE1-09's V8: every verified badge is withdrawn.
  */
 @RequiresDocker
 class BackfillMigrationIT {
@@ -57,11 +57,12 @@ class BackfillMigrationIT {
             String status = statuses.get(i % statuses.size());
             jdbc.update("""
                     INSERT INTO properties (owner_id, title, listing_type, property_type, status, price, city, state,
-                                            published_at, updated_at)
+                                            published_at, updated_at, verified, verified_at)
                     VALUES (gen_random_uuid(), ?, 'RENT', 'APARTMENT', ?, 30000, ?, 'Somewhere',
                             CASE WHEN ? <> 'DRAFT' AND ? <> 'PENDING_REVIEW' THEN now() - interval '30 days' END,
-                            now() - interval '1 day' * ?)
-                    """, "Fixture listing " + i, status, cities.get(i % cities.size()), status, status, i);
+                            now() - interval '1 day' * ?, ?, CASE WHEN ? THEN now() - interval '20 days' END)
+                    """, "Fixture listing " + i, status, cities.get(i % cities.size()), status, status, i,
+                    i % 4 == 0, i % 4 == 0);
         }
 
         Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
@@ -73,6 +74,19 @@ class BackfillMigrationIT {
         if (postgres != null) {
             postgres.stop();
         }
+    }
+
+    @Test
+    void everyBadgeIsWithdrawn() {
+        // BE1-09 (V8, DEC-05): 15 of the 60 had a badge from a paid plan.
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM properties WHERE verified OR verified_at IS NOT NULL",
+                Long.class)).isZero();
+        Map<Long, Long> byVersion = new HashMap<>();
+        jdbc.query("SELECT version, count(*) AS n FROM properties GROUP BY version",
+                rows -> {
+                    byVersion.put(rows.getLong("version"), rows.getLong("n"));
+                });
+        assertThat(byVersion).containsExactlyInAnyOrderEntriesOf(Map.of(0L, 45L, 1L, 15L));
     }
 
     @Test
