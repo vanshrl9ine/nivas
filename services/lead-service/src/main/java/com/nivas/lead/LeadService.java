@@ -19,6 +19,7 @@ import com.nivas.common.exception.BadRequestException;
 import com.nivas.common.PageResponse;
 import com.nivas.common.exception.NotFoundException;
 import com.nivas.config.LeadProperties;
+import com.nivas.contracts.events.LeadEvent;
 import com.nivas.lead.domain.Lead;
 import com.nivas.lead.domain.LeadStatus;
 import com.nivas.lead.dto.LeadDtos.CreateLeadRequest;
@@ -125,11 +126,19 @@ public class LeadService {
         // Re-read inside the transaction so the event carries the replica as committed.
         ListingRef current = listings.findById(listing.getId()).orElse(listing);
         Lead lead = new Lead(current, seekerId, request.name().trim(), request.email().trim(),
-                request.phone().trim(), request.message(), request.source(), idempotencyKey, naturalKey);
+                request.phone().trim(), request.message(), clientLabel(request.source()), idempotencyKey,
+                naturalKey)
+                // phoneVerified for enquiries arrives with F-28 (BE3-13).
+                .attributed(LeadEvent.Source.ENQUIRY, false, PromotionTokens.check(request.promotionToken()));
         Lead saved = leadRepository.saveAndFlush(lead);
         events.created(saved);
         log.info("Lead {} captured for listing {}", saved.getId(), listing.getId());
         return saved;
+    }
+
+    /** The client's own label for its enquiry; informational only (the lead's kind is {@code source}). */
+    static String clientLabel(String requested) {
+        return requested == null || requested.isBlank() ? null : requested.trim();
     }
 
     @Transactional(readOnly = true)

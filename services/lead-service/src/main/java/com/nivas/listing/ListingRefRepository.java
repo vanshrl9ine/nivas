@@ -24,23 +24,26 @@ public interface ListingRefRepository extends JpaRepository<ListingRef, UUID> {
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(value = """
-            INSERT INTO listing_ref (id, owner_id, title, city, status, version, updated_at)
-            VALUES (:id, :ownerId, :title, :city, :status, :version, now())
+            INSERT INTO listing_ref (id, owner_id, title, city, status, seller_type, version, updated_at)
+            VALUES (:id, :ownerId, :title, :city, :status, :sellerType, :version, now())
             ON CONFLICT (id) DO UPDATE SET
                 owner_id = EXCLUDED.owner_id,
                 title = EXCLUDED.title,
                 city = EXCLUDED.city,
                 status = EXCLUDED.status,
+                seller_type = EXCLUDED.seller_type,
                 version = EXCLUDED.version,
                 updated_at = now()
             WHERE listing_ref.version < EXCLUDED.version
             """, nativeQuery = true)
     int upsert(@Param("id") UUID id, @Param("ownerId") UUID ownerId, @Param("title") String title,
-            @Param("city") String city, @Param("status") String status, @Param("version") long version);
+            @Param("city") String city, @Param("status") String status, @Param("sellerType") String sellerType,
+            @Param("version") long version);
 
     default int upsert(ListingSnapshot snapshot) {
         return upsert(snapshot.id(), snapshot.ownerId(), truncate(snapshot.title(), 180),
-                truncate(snapshot.city(), 80), snapshot.status().name(), snapshot.version());
+                truncate(snapshot.city(), 80), snapshot.status().name(),
+                snapshot.sellerType() == null ? null : snapshot.sellerType().name(), snapshot.version());
     }
 
     private static String truncate(String value, int max) {

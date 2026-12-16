@@ -2,11 +2,14 @@ package com.nivas.otp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
@@ -51,6 +54,7 @@ class OtpServiceTest {
     private RecordingRedis redis;
     @SuppressWarnings("unchecked")
     private final KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);
+    private final NotificationClient notifications = mock(NotificationClient.class);
     private OtpService service;
     private Locale originalLocale;
 
@@ -69,7 +73,7 @@ class OtpServiceTest {
     private OtpService service(String pepper) {
         return new OtpService(redis, kafka, new EventCodec(json, "otp-service"),
                 new OtpProperties(pepper, Duration.ofMinutes(10), Duration.ofSeconds(30), 5, 5, 10),
-                new SimpleMeterRegistry());
+                new SimpleMeterRegistry(), notifications);
     }
 
     // ---- digest ------------------------------------------------------------------------------
@@ -101,16 +105,15 @@ class OtpServiceTest {
     @Test
     void issueStoresOnlyTheDigestOfTheCodeItDelivers() {
         redis.answer = List.of(1L, 0L);
-        when(kafka.send(eq(Topics.NOTIFICATION), eq(ADDRESS), anyString()))
-                .thenReturn(CompletableFuture.completedFuture(null));
 
         OtpService.Issued issued = service.issue(OtpPurpose.LOGIN, ADDRESS, null);
 
         assertThat(issued.resendAfterSeconds()).isEqualTo(30);
         assertThat(issued.expiresInSeconds()).isEqualTo(600);
 
-        String code = deliveredCode();
+        String code = smsCodes().getFirst();
         assertThat(code).matches("[0-9]{6}");
+        verify(kafka, never()).send(anyString(), anyString(), anyString());
 
         Call call = redis.calls.getFirst();
         assertThat(call.keys()).containsExactly(
@@ -124,21 +127,41 @@ class OtpServiceTest {
     }
 
     @Test
-    void deliveredNotificationCarriesTemplateChannelAndExpiry() {
+    void anSmsCodeGoesSynchronouslyToNotificationServiceUnderItsContractName() {
+        redis.answer = List.of(1L, 0L);
+
+        service.issue(OtpPurpose.LOGIN, ADDRESS, "sms");
+        service.issue(OtpPurpose.VERIFY_PHONE, ADDRESS, null);
+
+        ArgumentCaptor<String> dedupe = ArgumentCaptor.forClass(String.class);
+        verify(notifications).sendOtp(eq(OtpPurpose.LOGIN), eq("SMS"), eq(ADDRESS), anyString(), dedupe.capture(),
+                eq(10L));
+        verify(notifications).sendOtp(eq(OtpPurpose.VERIFY_PHONE), eq("SMS"), eq(ADDRESS), anyString(),
+                anyString(), eq(10L));
+        assertThat(dedupe.getValue()).startsWith("otp:LOGIN:").doesNotContain(ADDRESS);
+        assertThat(NotificationClient.wireName(OtpPurpose.LOGIN)).isEqualTo("SIGN_IN");
+        assertThat(OtpService.template(OtpPurpose.LOGIN)).isEqualTo("otp.sign_in");
+        assertThat(OtpService.template(OtpPurpose.LEAD_CONTACT)).isEqualTo("otp.lead_contact");
+    }
+
+    @Test
+    void anEmailCodeKeepsTheQueuedPath() {
         redis.answer = List.of(1L, 0L);
         when(kafka.send(eq(Topics.NOTIFICATION), eq(ADDRESS), anyString()))
                 .thenReturn(CompletableFuture.completedFuture(null));
 
-        service.issue(OtpPurpose.VERIFY_PHONE, ADDRESS, "WHATSAPP");
+        service.issue(OtpPurpose.VERIFY_PHONE, ADDRESS, "EMAIL");
 
         JsonNode envelope = deliveredEnvelope();
         assertThat(envelope.get("type").asString()).isEqualTo("notification.requested");
         JsonNode payload = envelope.get("payload");
         assertThat(payload.get("template").asString()).isEqualTo("otp.verify_phone");
         assertThat(payload.get("address").asString()).isEqualTo(ADDRESS);
-        assertThat(payload.get("channel").asString()).isEqualTo("WHATSAPP");
+        assertThat(payload.get("channel").asString()).isEqualTo("EMAIL");
         assertThat(payload.get("params").get("expiresInMinutes").asString()).isEqualTo("10");
-        assertThat(payload.get("dedupeKey").asString()).startsWith("otp:VERIFY_PHONE:" + ADDRESS + ":");
+        assertThat(payload.get("dedupeKey").asString()).startsWith("otp:VERIFY_PHONE:").doesNotContain(ADDRESS);
+        verify(notifications, never()).sendOtp(any(), anyString(), anyString(), anyString(), anyString(),
+                org.mockito.ArgumentMatchers.anyLong());
     }
 
     /**
@@ -150,8 +173,6 @@ class OtpServiceTest {
     @Test
     void codeIsAsciiDigitsWhateverTheDefaultLocale() {
         redis.answer = List.of(1L, 0L);
-        when(kafka.send(eq(Topics.NOTIFICATION), eq(ADDRESS), anyString()))
-                .thenReturn(CompletableFuture.completedFuture(null));
 
         for (String tag : List.of("mr-IN", "bn-IN", "ar-EG")) {
             Locale.setDefault(Locale.forLanguageTag(tag));
@@ -159,18 +180,12 @@ class OtpServiceTest {
             service.issue(OtpPurpose.LOGIN, ADDRESS, "SMS");
         }
 
-        ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
-        verify(kafka, org.mockito.Mockito.times(3)).send(eq(Topics.NOTIFICATION), eq(ADDRESS), sent.capture());
-        assertThat(sent.getAllValues())
-                .map(value -> json.readTree(value).get("payload").get("params").get("code").asString())
-                .allSatisfy(code -> assertThat(code).matches("[0-9]{6}"));
+        assertThat(smsCodes()).hasSize(3).allSatisfy(code -> assertThat(code).matches("[0-9]{6}"));
     }
 
     @Test
     void codesAreNotRepeatedAcrossIssues() {
         redis.answer = List.of(1L, 0L);
-        when(kafka.send(eq(Topics.NOTIFICATION), eq(ADDRESS), anyString()))
-                .thenReturn(CompletableFuture.completedFuture(null));
 
         Set<String> digests = new HashSet<>();
         for (int i = 0; i < 200; i++) {
@@ -190,6 +205,33 @@ class OtpServiceTest {
                 .isInstanceOfSatisfying(RateLimitExceededException.class,
                         ex -> assertThat(ex.getRetryAfter()).isEqualTo(Duration.ofSeconds(17)));
         verify(kafka, never()).send(anyString(), anyString(), anyString());
+        verifyNoInteractions(notifications);
+    }
+
+    @Test
+    void anSmsThatDidNotGoOutIsSmsUnavailableAndCostsNothing() {
+        redis.answer = List.of(1L, 0L);
+        doThrow(new NotificationClient.Refused(false, null, "provider down")).when(notifications)
+                .sendOtp(any(), anyString(), anyString(), anyString(), anyString(),
+                        org.mockito.ArgumentMatchers.anyLong());
+
+        assertThatThrownBy(() -> service.issue(OtpPurpose.LOGIN, ADDRESS, "SMS"))
+                .isInstanceOfSatisfying(SmsUnavailableException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("sms_unavailable"));
+        assertUndone();
+    }
+
+    @Test
+    void aDestinationLimitFromNotificationServiceIsARateLimitAndCostsNothing() {
+        redis.answer = List.of(1L, 0L);
+        doThrow(new NotificationClient.Refused(true, Duration.ofSeconds(1234), "destination_limited"))
+                .when(notifications).sendOtp(any(), anyString(), anyString(), anyString(), anyString(),
+                        org.mockito.ArgumentMatchers.anyLong());
+
+        assertThatThrownBy(() -> service.issue(OtpPurpose.LOGIN, ADDRESS, "SMS"))
+                .isInstanceOfSatisfying(RateLimitExceededException.class,
+                        ex -> assertThat(ex.getRetryAfter()).isEqualTo(Duration.ofSeconds(1234)));
+        assertUndone();
     }
 
     @Test
@@ -198,8 +240,12 @@ class OtpServiceTest {
         when(kafka.send(eq(Topics.NOTIFICATION), eq(ADDRESS), anyString()))
                 .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("broker down")));
 
-        assertThatThrownBy(() -> service.issue(OtpPurpose.LOGIN, ADDRESS, "SMS"))
+        assertThatThrownBy(() -> service.issue(OtpPurpose.LOGIN, ADDRESS, "EMAIL"))
                 .isInstanceOf(ServiceUnavailableException.class);
+        assertUndone();
+    }
+
+    private void assertUndone() {
         // The second script call is the undo, with the same keys (code, cooldown,
         // both quotas) and the digest of the code that was issued.
         assertThat(redis.calls).hasSize(2);
@@ -230,8 +276,11 @@ class OtpServiceTest {
         assertThat(service.verify(OtpPurpose.LOGIN, ADDRESS, "000000").verified()).isFalse();
     }
 
-    private String deliveredCode() {
-        return deliveredEnvelope().get("payload").get("params").get("code").asString();
+    private List<String> smsCodes() {
+        ArgumentCaptor<String> codes = ArgumentCaptor.forClass(String.class);
+        verify(notifications, org.mockito.Mockito.atLeastOnce()).sendOtp(any(), anyString(), anyString(),
+                codes.capture(), anyString(), org.mockito.ArgumentMatchers.anyLong());
+        return codes.getAllValues();
     }
 
     private JsonNode deliveredEnvelope() {

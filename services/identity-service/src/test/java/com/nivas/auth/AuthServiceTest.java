@@ -102,7 +102,7 @@ class AuthServiceTest {
         verify(outbox).record(eq(Topics.USER), eq(EventTypes.USER_REGISTERED), eq(user.getId().toString()),
                 eq(0L), event.capture());
         assertThat(event.getValue()).isEqualTo(new UserChanged(user.getId(), "asha@example.test", "Asha Rao",
-                "+919876543210", false, Role.OWNER, true));
+                "+919876543210", false, Role.OWNER, true, false, null, null, null));
 
         assertThat(response.user().id()).isEqualTo(user.getId());
         verify(refreshTokens).store(eq(user.getId()), any(UUID.class), eq(Duration.ofDays(30)));
