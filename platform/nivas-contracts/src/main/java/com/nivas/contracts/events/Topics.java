@@ -36,6 +36,13 @@ public final class Topics {
      */
     public static final String NOTIFICATION = "nivas.notification.v1";
 
+    /**
+     * notification-service today (EMAIL impressions of sponsored homes in alerts).
+     * Counted impressions and clicks on paid placements, consumed by
+     * analytics-service. Key: placement id. Payload: {@link PromotionEvent}.
+     */
+    public static final String PROMOTION = "nivas.promotion.v1";
+
     /** Suffix of the dead-letter topic for any of the above. */
     public static final String DEAD_LETTER_SUFFIX = ".DLT";
 

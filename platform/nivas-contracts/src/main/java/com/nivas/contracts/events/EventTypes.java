@@ -31,6 +31,10 @@ public final class EventTypes {
     /** Payload: {@link NotificationRequested}. */
     public static final String NOTIFICATION_REQUESTED = "notification.requested";
 
+    // nivas.promotion.v1
+    /** Payload: {@link PromotionEvent}. */
+    public static final String PROMOTION_RECORDED = "promotion.recorded";
+
     private EventTypes() {
     }
 }

@@ -16,6 +16,8 @@ import com.nivas.contracts.events.EventEnvelope;
 import com.nivas.contracts.events.EventTypes;
 import com.nivas.contracts.events.LeadEvent;
 import com.nivas.contracts.events.ListingSnapshot;
+import com.nivas.contracts.events.PromotionEvent;
+import com.nivas.contracts.events.Topics;
 import com.nivas.contracts.events.UserChanged;
 import com.nivas.contracts.identity.Role;
 import com.nivas.contracts.listing.AddressVisibility;
@@ -333,6 +335,62 @@ class EventCodecTest {
                     Role.OWNER, true);
             assertThat(legacy.emailVerified()).isFalse();
             assertThat(legacy.agencyName()).isNull();
+        }
+    }
+
+    @Nested
+    @DisplayName("PromotionEvent")
+    class PromotionEvents {
+
+        /** The first shape in the design (tech-design A3.2), before dedupeKey was added. */
+        static final String WITHOUT_DEDUPE_KEY = """
+                {"eventId":"8d1e2f3a-4b5c-4d6e-8f70-1a2b3c4d5e6f","placementId":"0b1f2e3d-4c5b-4a69-8877-665544332211",
+                 "surface":"ALERT_EMAIL","listingId":"19574e64-c30e-413e-8464-0b9e785fc5af","scopeKey":"",
+                 "type":"IMPRESSION","channel":"EMAIL","occurredAt":"2026-12-16T10:00:00Z"}
+                """;
+
+        @Test
+        @DisplayName("the topic and event type are fixed")
+        void names() {
+            assertThat(Topics.PROMOTION).isEqualTo("nivas.promotion.v1");
+            assertThat(EventTypes.PROMOTION_RECORDED).isEqualTo("promotion.recorded");
+        }
+
+        @Test
+        @DisplayName("an event without dedupeKey parses and de-duplicates on its event id")
+        void withoutDedupeKey() {
+            PromotionEvent e = parse(EventTypes.PROMOTION_RECORDED, WITHOUT_DEDUPE_KEY, PromotionEvent.class);
+
+            assertThat(e.surface()).isEqualTo("ALERT_EMAIL");
+            assertThat(e.scopeKey()).isEmpty();
+            assertThat(e.type()).isEqualTo(PromotionEvent.Type.IMPRESSION);
+            assertThat(e.channel()).isEqualTo(PromotionEvent.Channel.EMAIL);
+            assertThat(e.dedupeKey()).isNull();
+            assertThat(e.effectiveDedupeKey()).isEqualTo("8d1e2f3a-4b5c-4d6e-8f70-1a2b3c4d5e6f");
+        }
+
+        @Test
+        @DisplayName("an event with dedupeKey and an extra unknown field parses; the delivery id is the key")
+        void withDedupeKeyAndUnknownField() {
+            String json = WITHOUT_DEDUPE_KEY.replace("\"occurredAt\"",
+                    "\"dedupeKey\":\"delivery-42\",\"campaign\":\"x\",\"occurredAt\"");
+
+            PromotionEvent e = parse(EventTypes.PROMOTION_RECORDED, json, PromotionEvent.class);
+
+            assertThat(e.dedupeKey()).isEqualTo("delivery-42");
+            assertThat(e.effectiveDedupeKey()).isEqualTo("delivery-42");
+        }
+
+        @Test
+        @DisplayName("round trip through the codec")
+        void roundTrip() {
+            PromotionEvent original = new PromotionEvent(UUID.randomUUID(), UUID.randomUUID(), "SEARCH_TOP",
+                    UUID.randomUUID(), "bengaluru", PromotionEvent.Type.CLICK, PromotionEvent.Channel.WEB,
+                    Instant.parse("2026-12-16T10:00:00Z"), null);
+            EventEnvelope written = codec.envelope(EventTypes.PROMOTION_RECORDED,
+                    original.placementId().toString(), 0, original);
+
+            assertThat(codec.payload(codec.read(codec.write(written)), PromotionEvent.class)).isEqualTo(original);
         }
     }
 }
