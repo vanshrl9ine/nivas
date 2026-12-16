@@ -913,7 +913,8 @@ endpoint whose entire job is to hand out paid entitlements.
 signature to anyone willing to time enough requests.
 
 **3. Idempotency at two levels.**
-- `UNIQUE (gateway, event_id)` — the same event twice inserts nothing.
+- A unique index on `(gateway, event_id)` over verified deliveries — the same
+  event twice inserts nothing.
 - `Order.markPaid()` returns false if already paid — catches a *different* event
   id describing the same payment, which the first check cannot see.
 
@@ -921,7 +922,9 @@ Providers retry until they get a 2xx, so replays are **normal traffic**, not an
 attack.
 
 **4. Failed signatures are recorded too.** A forged or misconfigured webhook is
-exactly the thing worth being able to inspect afterwards.
+exactly the thing worth being able to inspect afterwards. But a rejected
+delivery does not reserve the event id, or anyone could post an id first and
+make the provider's genuine delivery look like a replay.
 
 ### The `REQUIRES_NEW` bug, worth telling
 
