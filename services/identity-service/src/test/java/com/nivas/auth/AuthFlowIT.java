@@ -848,7 +848,58 @@ class AuthFlowIT {
                         .doesNotContainIgnoringCase(email).contains("\"role\": \"AGENT\"")));
     }
 
+    @Test
+    void anAdminRelabelsASellerAsAnAgentAndOtherServicesHearOfIt() {
+        String adminEmail = uniqueEmail();
+        String adminId = register(adminEmail, PASSWORD, null).getBody().get("user").get("id").asString();
+        jdbc.update("UPDATE users SET role = 'ADMIN' WHERE id = ?::uuid", adminId);
+        String admin = login(adminEmail, PASSWORD).getBody().get("accessToken").asString();
+        String email = uniqueEmail();
+        JsonNode owner = register(email, PASSWORD, "OWNER").getBody();
+        String ownerId = owner.get("user").get("id").asString();
+        Map<String, String> toAgent = Map.of("sellerType", "AGENT", "reason", "Posts as owner; RERA agent");
+
+        assertThat(sellerType(owner.get("accessToken").asString(), ownerId, toAgent).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(sellerType(admin, ownerId, Map.of("sellerType", "AGENT")).getStatusCode())
+                .as("a reason is required").isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(sellerType(admin, ownerId, Map.of("sellerType", "BROKER", "reason", "x")).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        String seekerId = register(uniqueEmail(), PASSWORD, null).getBody().get("user").get("id").asString();
+        ResponseEntity<JsonNode> seeker = sellerType(admin, seekerId, toAgent);
+        assertThat(seeker.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(seeker.getBody().get("code").asString()).isEqualTo("not_a_seller");
+        assertThat(adminAudit(ownerId)).isEmpty();
+
+        ResponseEntity<JsonNode> relabelled = sellerType(admin, ownerId, toAgent);
+        assertThat(relabelled.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(relabelled.getBody().get("sellerType").asString()).isEqualTo("AGENT");
+        assertThat(relabelled.getBody().get("role").asString()).isEqualTo("AGENT");
+        assertThat(sellerType(admin, ownerId, toAgent).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        assertThat(adminAudit(ownerId)).singleElement().satisfies(row -> assertThat(row)
+                .containsEntry("actor_type", "ADMIN").containsEntry("actor_user_id", UUID.fromString(adminId))
+                .containsEntry("action", "SELLER_TYPE_CHANGED").containsEntry("previous_value", "OWNER")
+                .containsEntry("new_value", "AGENT").containsEntry("reason", "Posts as owner; RERA agent"));
+        // The seller's next sign-in carries the new role; listing-service relabels from the event.
+        assertThat(login(email, PASSWORD).getBody().get("user").get("role").asString()).isEqualTo("AGENT");
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(jdbc.queryForList("""
+                SELECT payload -> 'payload' ->> 'role' FROM outbox_events
+                WHERE aggregate_id = ? AND event_type = 'user.updated' AND status = 'PUBLISHED'""",
+                String.class, ownerId)).containsExactly("AGENT"));
+
+        // And back.
+        assertThat(sellerType(admin, ownerId, Map.of("sellerType", "OWNER", "reason", "Appeal upheld"))
+                .getBody().get("role").asString()).isEqualTo("OWNER");
+        assertThat(adminAudit(ownerId)).hasSize(2);
+    }
+
     // ---- helpers -----------------------------------------------------------------------------
+
+    private ResponseEntity<JsonNode> sellerType(String access, String userId, Map<String, String> body) {
+        return http.post().uri("/api/v1/admin/users/{id}/seller-type", userId)
+                .header("Authorization", "Bearer " + access).body(body).retrieve().toEntity(JsonNode.class);
+    }
 
     private ResponseEntity<JsonNode> deleteMe(String access, Map<String, String> body) {
         return http.method(org.springframework.http.HttpMethod.DELETE).uri("/api/v1/auth/me")

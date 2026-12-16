@@ -20,6 +20,8 @@ public class AdminAudit {
 
     /** An admin disabled the account (BE3-04). Values: ENABLED → DISABLED. */
     public static final String ACCOUNT_DEACTIVATED = "ACCOUNT_DEACTIVATED";
+    /** An admin changed the seller type (the role between OWNER and AGENT, BE3-12). Values: the roles. */
+    public static final String SELLER_TYPE_CHANGED = "SELLER_TYPE_CHANGED";
     /** The owner deleted the account (BE3-04, F-31), recorded as SYSTEM. Values: ENABLED → DELETED. */
     public static final String ACCOUNT_DELETED = "ACCOUNT_DELETED";
     /** The {@code reason} on a self-service deletion row. */
