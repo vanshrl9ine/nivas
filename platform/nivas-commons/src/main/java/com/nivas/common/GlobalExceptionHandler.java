@@ -95,6 +95,14 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(AuthenticationException.class)
     public ProblemDetail handleAuthentication(AuthenticationException ex) {
+        // A sign-in attempt that was refused (wrong password or code, disabled
+        // account) says why, in the words the service chose; those messages are
+        // written not to reveal whether an account exists. Anything else is a
+        // request that simply was not authenticated.
+        if (ex instanceof org.springframework.security.authentication.BadCredentialsException
+                || ex instanceof org.springframework.security.authentication.DisabledException) {
+            return problem(HttpStatus.UNAUTHORIZED, ex.getMessage(), "invalid_credentials");
+        }
         return problem(HttpStatus.UNAUTHORIZED, "Authentication is required", "unauthenticated");
     }
 

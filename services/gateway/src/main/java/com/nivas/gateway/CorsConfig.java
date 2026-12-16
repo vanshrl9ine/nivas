@@ -21,7 +21,9 @@ public class CorsConfig {
         cors.setAllowedOrigins(properties.allowedOrigins());
         cors.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Idempotency-Key", "X-Request-Id"));
-        cors.setExposedHeaders(List.of("X-Request-Id", "Retry-After"));
+        // Content-Disposition: so a fetched download (the leads CSV) can use the
+        // file name the server chose.
+        cors.setExposedHeaders(List.of("X-Request-Id", "Retry-After", "Content-Disposition"));
         // Bearer tokens, not cookies: no credentials mode needed.
         cors.setAllowCredentials(false);
         cors.setMaxAge(3600L);

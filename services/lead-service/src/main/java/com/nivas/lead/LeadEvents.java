@@ -94,6 +94,9 @@ public class LeadEvents {
         if (listing.getCity() != null) {
             params.put("city", listing.getCity());
         }
+        // Where the notification opens: a site path, never an absolute URL, so
+        // a notification can only ever send the seller somewhere on Nivas.
+        params.put("url", "/dashboard/leads");
         return params;
     }
 }

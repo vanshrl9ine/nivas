@@ -23,7 +23,8 @@ import com.nivas.contracts.listing.PropertyStatus;
 public class ListingQuota {
 
     /** Everyone is on a plan, always: no row means the free tier. */
-    static final String FREE_PACKAGE = "FREE";
+    /** The free plan's code, as monetization-service names it in entitlement events. */
+    static final String FREE_PACKAGE = "FREE_LISTING";
     static final int FREE_LISTING_LIMIT = 1;
 
     private final SellerEntitlementRepository entitlements;
@@ -58,9 +59,10 @@ public class ListingQuota {
             return quota;
         }
         throw new ConflictException(
-                ("Your %s plan allows %d live listing%s and you already have %d. "
+                ("Your %s allows %d live listing%s and you already have %d. "
                         + "Archive one, or upgrade to publish more.")
-                        .formatted(quota.plan(), quota.allowed(), quota.allowed() == 1 ? "" : "s", quota.used()));
+                        .formatted(FREE_PACKAGE.equals(quota.plan()) ? "free plan" : quota.plan() + " plan",
+                                quota.allowed(), quota.allowed() == 1 ? "" : "s", quota.used()));
     }
 
     public record Quota(String plan, int allowed, long used, long remaining, boolean autoVerify) {

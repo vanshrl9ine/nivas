@@ -370,6 +370,7 @@ public class OrderService {
         params.put("amount", BigDecimal.valueOf(order.getAmountPaise()).movePointLeft(2).toPlainString());
         params.put("currency", order.getCurrency());
         params.put("reason", reason);
+        params.put("url", "/dashboard/orders/" + order.getId());
         outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, order.getUserId().toString(), 0,
                 new NotificationRequested("order:" + order.getId() + ":refund", "billing.refund",
                         order.getUserId(), null, null, params));
@@ -430,6 +431,7 @@ public class OrderService {
         params.put("amount", amount.toPlainString());
         params.put("currency", order.getCurrency());
         params.put("paidAt", order.getPaidAt().toString());
+        params.put("url", "/dashboard/orders/" + order.getId());
         if (order.getCouponCode() != null) {
             params.put("couponCode", order.getCouponCode());
             params.put("discount", BigDecimal.valueOf(order.getDiscountPaise()).movePointLeft(2).toPlainString());

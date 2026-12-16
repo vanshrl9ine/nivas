@@ -75,7 +75,7 @@ class TemplateRegistryTest {
     @Test
     void urlParameterBecomesTheLink() {
         RenderedMessage message = registry.render("saved-search.alert",
-                Map.of("count", "3", "searchName", "2 BHK Baner", "url", "https://nivas.example/s/1"),
+                Map.of("matchCount", "3", "savedSearchName", "2 BHK Baner", "url", "https://nivas.example/s/1"),
                 NotificationChannel.IN_APP);
         assertThat(message.title()).isEqualTo("3 new homes for \"2 BHK Baner\"");
         assertThat(message.link()).isEqualTo("https://nivas.example/s/1");

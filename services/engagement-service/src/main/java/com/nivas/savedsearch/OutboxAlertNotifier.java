@@ -54,6 +54,7 @@ public class OutboxAlertNotifier implements AlertNotifier {
         Map<String, String> params = new LinkedHashMap<>();
         params.put("savedSearchId", saved.getId().toString());
         params.put("savedSearchName", saved.getName());
+        params.put("url", "/saved-searches");
         params.put("matchCount", Integer.toString(matches.size()));
         params.put("listingIds", matches.stream().map(m -> m.listingId().toString())
                 .collect(Collectors.joining(",")));

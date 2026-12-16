@@ -106,7 +106,7 @@ class ListingFlowIT {
         UUID second = create();
         var refused = goLive(second);
         assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
-        assertThat(refused.getBody()).contains("FREE plan");
+        assertThat(refused.getBody()).contains("free plan");
 
         // A purchase in monetization arrives as an event; no call is made back.
         replicate(Topics.BILLING, EventTypes.ENTITLEMENT_CHANGED, owner, 0,
@@ -126,6 +126,16 @@ class ListingFlowIT {
         UUID id = create();
         var live = goLive(id);
         assertThat(live.getStatusCode()).as("go live: %s", live.getBody()).isEqualTo(HttpStatus.OK);
+
+        // Publishing a live listing again would be a refresh that skips the cooldown.
+        var republish = http.patch().uri("/api/v1/properties/{id}/status", id).header("Authorization", ownerToken)
+                .body(Map.of("status", "ACTIVE")).retrieve().toEntity(String.class);
+        assertThat(republish.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        // And the refresh cooldown starts at publish, with a readable wait.
+        var refresh = http.post().uri("/api/v1/properties/{id}/refresh", id).header("Authorization", ownerToken)
+                .retrieve().toEntity(String.class);
+        assertThat(refresh.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(refresh.getBody()).contains("again in 24 hours");
 
         var asUser = http.get().uri("/internal/listings/{id}", id).header("Authorization", ownerToken)
                 .retrieve().toBodilessEntity();

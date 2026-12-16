@@ -57,7 +57,12 @@ public final class ListingQuality {
         score += award(p.getFacing() != null, 3, "facing", "Add the facing direction", missing);
         score += award(p.getFloorNumber() != null && p.getTotalFloors() != null, 4, "floor",
                 "Add the floor and total floors", missing);
-        score += award(p.getAvailableFrom() != null || p.getPossessionStatus() != null, 3, "availability",
+        // Possession always has a value (it defaults to ready to move), so it
+        // only counts as said when it needs no date; otherwise the date is the
+        // answer a buyer is looking for.
+        score += award(p.getAvailableFrom() != null
+                || p.getPossessionStatus() == com.nivas.contracts.listing.PossessionStatus.READY_TO_MOVE, 3,
+                "availability",
                 "Say when it is available", missing);
         score += award(p.isVerified(), 5, "verified", "Get the listing verified", missing);
 

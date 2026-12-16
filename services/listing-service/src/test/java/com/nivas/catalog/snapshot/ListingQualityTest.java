@@ -71,4 +71,17 @@ class ListingQualityTest {
         }
         assertThat(ListingQuality.assess(p).tips()).extracting(ListingQuality.Tip::code).doesNotContain("photos");
     }
+
+    @Test
+    @DisplayName("an under-construction listing without a date is asked when it will be ready")
+    void underConstructionNeedsADate() {
+        Property ready = bare();
+        assertThat(ListingQuality.assess(ready).tips()).extracting(ListingQuality.Tip::code)
+                .doesNotContain("availability");
+
+        Property building = bare();
+        building.updateAttributes(PossessionStatus.UNDER_CONSTRUCTION, null, null);
+        assertThat(ListingQuality.assess(building).tips()).extracting(ListingQuality.Tip::code)
+                .contains("availability");
+    }
 }

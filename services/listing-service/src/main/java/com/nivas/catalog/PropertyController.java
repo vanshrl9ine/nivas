@@ -137,8 +137,11 @@ public class PropertyController {
     public ResponseEntity<Void> archive(@PathVariable UUID propertyId,
             @RequestParam(required = false) String reason,
             @CurrentUser AppUserPrincipal principal) {
-        propertyService.archive(propertyId, reason == null ? null : reason.substring(0, Math.min(32, reason.length())),
-                principal);
+        // Same rule as the PATCH body: refused, not silently cut short.
+        if (reason != null && reason.length() > 32) {
+            throw new com.nivas.common.exception.BadRequestException("A reason can be at most 32 characters");
+        }
+        propertyService.archive(propertyId, reason, principal);
         return ResponseEntity.noContent().build();
     }
 

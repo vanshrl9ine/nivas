@@ -68,8 +68,8 @@ public class TemplateRegistry {
                     "Follow up: {{listingTitle}}",
                     "Reminder to follow up on the enquiry for \"{{listingTitle}}\". {{note}}"),
             "saved-search.alert", new Template(
-                    "{{count}} new homes for \"{{searchName}}\"",
-                    "{{count}} new listings match your saved search \"{{searchName}}\". "
+                    "{{matchCount}} new homes for \"{{savedSearchName}}\"",
+                    "{{matchCount}} new listings match your saved search \"{{savedSearchName}}\". "
                             + "Have a look before someone else does."),
             "billing.receipt", new Template(
                     "Receipt: {{packageName}}",

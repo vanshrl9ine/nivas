@@ -28,6 +28,7 @@ import com.nivas.catalog.snapshot.ListingQuality;
 import com.nivas.catalog.snapshot.ListingSnapshots;
 import com.nivas.common.PageResponse;
 import com.nivas.common.exception.BadRequestException;
+import com.nivas.common.exception.ConflictException;
 import com.nivas.common.exception.ForbiddenException;
 import com.nivas.common.exception.NotFoundException;
 import com.nivas.config.CacheNames;
@@ -162,7 +163,11 @@ public class PropertyService {
         Property property = load(propertyId);
         requireCanManage(property, principal);
 
-        if (target == PropertyStatus.ACTIVE) {
+        if (target == PropertyStatus.ACTIVE && property.getStatus() == PropertyStatus.ACTIVE) {
+            // Publishing again would reset the expiry and the freshness date,
+            // which is a refresh that skips the refresh cooldown.
+            throw new ConflictException("This listing is already live; use Refresh to keep it at the top");
+        } else if (target == PropertyStatus.ACTIVE) {
             goLive(property);
         } else if (target == PropertyStatus.EXPIRED) {
             throw new BadRequestException("Listings expire on their own; archive it instead");
@@ -173,8 +178,9 @@ public class PropertyService {
     }
 
     /**
-     * Brings an EXPIRED (or archived-by-mistake DRAFT) listing back in one step
-     * with all its details, photos and price history intact. The commonest
+     * Brings an EXPIRED listing back in one step, straight to live, with all its
+     * details, photos and price history intact. It was already reviewed when it
+     * was first published, so it does not go through review again. The commonest
      * reason a seller re-enters a listing from scratch is that the old one
      * lapsed; this makes that unnecessary.
      */
@@ -201,8 +207,11 @@ public class PropertyService {
         requireCanManage(property, principal);
         if (property.getRefreshedAt() != null
                 && property.getRefreshedAt().plus(settings.refreshCooldown()).isAfter(clock.instant())) {
-            throw new BadRequestException("This listing was refreshed recently; try again after "
-                    + property.getRefreshedAt().plus(settings.refreshCooldown()));
+            java.time.Duration wait = java.time.Duration.between(clock.instant(),
+                    property.getRefreshedAt().plus(settings.refreshCooldown()));
+            long hours = Math.max(1, (wait.toMinutes() + 59) / 60);
+            throw new ConflictException("This listing was refreshed or published recently. You can refresh it again in "
+                    + hours + (hours == 1 ? " hour." : " hours."));
         }
         property.refresh(settings.activePeriod());
         return saveAndPublish(property);

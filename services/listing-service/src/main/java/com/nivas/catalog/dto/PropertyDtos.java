@@ -259,7 +259,8 @@ public final class PropertyDtos {
             Instant publishedAt,
             Instant expiresAt,
             String closedReason,
-            Instant updatedAt) {
+            Instant updatedAt,
+            Instant refreshedAt) {
 
         public static OwnerListingResponse from(Property property) {
             return new OwnerListingResponse(
@@ -275,7 +276,8 @@ public final class PropertyDtos {
                     property.getPublishedAt(),
                     property.getExpiresAt(),
                     property.getClosedReason(),
-                    property.getUpdatedAt());
+                    property.getUpdatedAt(),
+                    property.getRefreshedAt());
         }
     }
 }
