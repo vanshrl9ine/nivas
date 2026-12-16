@@ -259,6 +259,30 @@ class GatewayRoutingTest {
         assertThat(head[6]).isEqualTo("true");
     }
 
+    /**
+     * DEC-88: the one listed edge-only write, the promoted-link click, is trusted
+     * with the key, so analytics knows the website sent it; the forwarded visitor
+     * address becomes its client IP and the header itself is not passed on.
+     */
+    @Test
+    void theClickIntakeIsTheOneTrustedWrite() throws Exception {
+        String[] keyed = send("POST", "/api/v1/analytics/promotion-clicks",
+                Map.of("X-Nivas-Edge-Key", EDGE_KEY, "X-Nivas-Client-Ip", "203.0.113.7")).body().split("\\|", -1);
+        assertThat(keyed[0]).isEqualTo("analytics");
+        assertThat(keyed[1].split(",")[0]).as("first X-Forwarded-For entry").isEqualTo("203.0.113.7");
+        assertThat(keyed[5]).isEmpty();
+        assertThat(keyed[6]).isEqualTo("true");
+
+        String[] withoutKey = send("POST", "/api/v1/analytics/promotion-clicks",
+                Map.of("X-Nivas-Client-Ip", "203.0.113.7")).body().split("\\|", -1);
+        assertThat(withoutKey[1]).as("a visitor address without the key is ignored").doesNotContain("203.0.113.7");
+        assertThat(withoutKey[6]).isEmpty();
+
+        String[] otherAnalyticsWrite = send("POST", "/api/v1/analytics/promotion-events",
+                Map.of("X-Nivas-Edge-Key", EDGE_KEY)).body().split("\\|", -1);
+        assertThat(otherAnalyticsWrite[6]).isEmpty();
+    }
+
     /** B1-W1-8: doubled slashes, dot segments and path parameters do not get past the block list. */
     @ParameterizedTest
     @CsvSource({ "//internal/places", "/api/../internal/places", "/internal;x=1/places", "/actuator/./prometheus",

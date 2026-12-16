@@ -20,10 +20,17 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param trustedPermitsPerWindow requests per window for all trusted
  *                                (server-side rendering) calls together: one
  *                                shared bucket, not one per IP
+ * @param clickPermitsPerClient   edge-only clicks ({@link EdgeFilter#EDGE_ONLY_WRITES})
+ *                                per visitor per window, keyed on the visitor address
+ *                                the website's server forwards
+ * @param clickPermitsGlobal      edge-only clicks per window for all visitors whose
+ *                                address was not forwarded, together: a conservative
+ *                                cap, so a leaked key cannot flood the route
  */
 @ConfigurationProperties(prefix = "nivas.edge")
 public record EdgeProperties(Integer permitsPerWindow, Duration window, List<String> blockedPrefixes,
-        List<String> allowedOrigins, String trustedKey, Integer trustedPermitsPerWindow) {
+        List<String> allowedOrigins, String trustedKey, Integer trustedPermitsPerWindow,
+        Integer clickPermitsPerClient, Integer clickPermitsGlobal) {
 
     public EdgeProperties {
         permitsPerWindow = permitsPerWindow == null ? 600 : permitsPerWindow;
@@ -34,6 +41,8 @@ public record EdgeProperties(Integer permitsPerWindow, Duration window, List<Str
                 : List.copyOf(allowedOrigins);
         trustedKey = trustedKey == null || trustedKey.isBlank() ? null : trustedKey.trim();
         trustedPermitsPerWindow = trustedPermitsPerWindow == null ? 30_000 : trustedPermitsPerWindow;
+        clickPermitsPerClient = clickPermitsPerClient == null ? 30 : clickPermitsPerClient;
+        clickPermitsGlobal = clickPermitsGlobal == null ? 300 : clickPermitsGlobal;
     }
 
     /** Whether a trusted key is configured; without one every request is untrusted. */
@@ -47,6 +56,7 @@ public record EdgeProperties(Integer permitsPerWindow, Duration window, List<Str
         return "EdgeProperties[permitsPerWindow=" + permitsPerWindow + ", window=" + window + ", blockedPrefixes="
                 + blockedPrefixes + ", allowedOrigins=" + allowedOrigins + ", trustedKey="
                 + (trustedKey == null ? "unset" : "set") + ", trustedPermitsPerWindow=" + trustedPermitsPerWindow
+                + ", clickPermitsPerClient=" + clickPermitsPerClient + ", clickPermitsGlobal=" + clickPermitsGlobal
                 + "]";
     }
 }

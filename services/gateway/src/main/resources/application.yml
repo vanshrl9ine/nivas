@@ -135,6 +135,10 @@ nivas:
     # The website's server-side rendering key (backlog §3.8). Unset: no trusted lane.
     trusted-key: ${NIVAS_EDGE_TRUSTED_KEY:}
     trusted-permits-per-window: ${NIVAS_EDGE_TRUSTED_PERMITS:30000}
+    # Edge-only writes (promoted link clicks, DEC-88): per visitor address the
+    # website's server forwards, and for all clicks without one together.
+    click-permits-per-client: ${NIVAS_EDGE_CLICK_PERMITS:30}
+    click-permits-global: ${NIVAS_EDGE_CLICK_GLOBAL_PERMITS:300}
 
 ---
 # Production (NIVAS_ENV=production): the gateway sits behind a load balancer.
