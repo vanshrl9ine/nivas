@@ -115,7 +115,8 @@ class EmailRendererTest {
         assertThat(tokens.verify(SignedTokens.UNSUBSCRIBE, token)).hasValueSatisfying(claims -> assertThat(claims)
                 .containsEntry("c", "LISTING_UPDATES").containsEntry("r", recipient.toString()));
         assertThat(email.headers()).containsEntry("List-Unsubscribe-Post", "List-Unsubscribe=One-Click");
-        assertThat(email.html()).contains(SITE + "/account/notifications?");
+        // BE3-17: the visible link opens the category page with the same token (it POSTs; DEC-16).
+        assertThat(email.html()).contains(SITE + "/account/email-preferences?t=" + token);
     }
 
     @Test

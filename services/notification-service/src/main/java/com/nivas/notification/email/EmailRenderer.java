@@ -143,8 +143,11 @@ public class EmailRenderer {
             String t = tokens.sign(SignedTokens.UNSUBSCRIBE, Map.of("c", category.name(), "r", recipientId.toString()),
                     SignedTokens.UNSUBSCRIBE_TTL);
             oneClick = api == null ? null : api + PREFERENCES_ONE_CLICK + t;
+            // BE3-17: the web page offers "stop these emails" for this category and POSTs (DEC-16).
+            model.put("preferencesUrl", properties.site() + "/account/email-preferences?t="
+                    + URLEncoder.encode(t, StandardCharsets.UTF_8) + "&" + utm(campaign));
         }
-        model.put("preferencesUrl", properties.site() + "/account/notifications?" + utm(campaign));
+        model.putIfAbsent("preferencesUrl", properties.site() + "/account/notifications?" + utm(campaign));
         headers.put("List-Unsubscribe", oneClick == null ? mailto : "<" + oneClick + ">, " + mailto);
         if (oneClick != null) {
             headers.put("List-Unsubscribe-Post", ONE_CLICK);
