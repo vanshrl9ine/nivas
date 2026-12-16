@@ -3,6 +3,7 @@ package com.nivas.notification.sms;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -125,7 +126,7 @@ class SmsSenderTest {
                 Kind.TRANSACTIONAL)).isInstanceOf(SmsRefused.class);
 
         assertThat(gateway.requests).isEmpty();
-        verify(caps, never()).take(anyString());
+        verify(caps, never()).take(anyString(), anyString());
         assertThat(meters.counter("sms_template_unregistered_total", "template", "otp.lead_contact").count())
                 .isEqualTo(1);
         assertThat(output).contains("otp.lead_contact").doesNotContain("9876543210").doesNotContain("482913");
@@ -197,7 +198,7 @@ class SmsSenderTest {
         Recording gateway = new Recording(request -> new SmsResult("sid", "queued"));
         SmsSender sender = sender(gateway, properties(null, "exotel", "otp.sign_in=1107000000000001"));
 
-        when(caps.take("+919876543210")).thenReturn(
+        when(caps.take(eq("+919876543210"), anyString())).thenReturn(
                 new SmsCaps.Decision(SmsCaps.Outcome.DESTINATION_LIMITED, Duration.ofMinutes(20)));
         assertThatThrownBy(() -> sender.send(UUID.randomUUID(), "otp.sign_in", "+919876543210", CODE, Kind.OTP))
                 .isInstanceOfSatisfying(SmsRefused.class, r -> {
@@ -205,7 +206,7 @@ class SmsSenderTest {
                     assertThat(r.retryAfter()).isEqualTo(Duration.ofMinutes(20));
                 });
 
-        when(caps.take("+919876543210")).thenReturn(
+        when(caps.take(eq("+919876543210"), anyString())).thenReturn(
                 new SmsCaps.Decision(SmsCaps.Outcome.PLATFORM_CAP_REACHED, Duration.ofHours(3)));
         assertThatThrownBy(() -> sender.send(UUID.randomUUID(), "otp.sign_in", "+919876543210", CODE, Kind.OTP))
                 .isInstanceOfSatisfying(SmsRefused.class, r -> assertThat(r.reason()).isEqualTo(Reason.PLATFORM_CAP));
@@ -226,7 +227,7 @@ class SmsSenderTest {
     }
 
     private void allowed() {
-        when(caps.take(anyString())).thenReturn(SmsCaps.Decision.ALLOWED);
+        when(caps.take(anyString(), anyString())).thenReturn(SmsCaps.Decision.ALLOWED);
     }
 
     private SmsSender sender(SmsGateway gateway, SmsProperties properties) {
