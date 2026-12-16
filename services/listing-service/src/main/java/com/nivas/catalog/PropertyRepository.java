@@ -39,6 +39,10 @@ public interface PropertyRepository extends JpaRepository<Property, UUID> {
     @Query("SELECT p FROM Property p WHERE p.id = :id")
     Optional<Property> findByIdWithDetail(@Param("id") UUID id);
 
+    @EntityGraph(attributePaths = { "locality" })
+    @Query("SELECT p FROM Property p WHERE p.publicRef = :ref")
+    Optional<Property> findByPublicRef(@Param("ref") String ref);
+
     @EntityGraph(attributePaths = { "locality", "images" })
     Page<Property> findByOwnerId(UUID ownerId, Pageable pageable);
 

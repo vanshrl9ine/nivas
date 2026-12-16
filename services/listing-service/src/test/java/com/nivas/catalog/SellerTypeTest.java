@@ -39,4 +39,32 @@ class SellerTypeTest {
         profile.apply("Asha", null, role, 1);
         return profile;
     }
+
+    @Test
+    @DisplayName("the public seller block: short name, agency details for agents only")
+    void summary() {
+        SellerProfile owner = new SellerProfile(UUID.randomUUID());
+        owner.apply("Priya  Sharma ", "+919800000000", "OWNER", 1, true, "Ignored Agency", "X", "Y");
+        com.nivas.seller.SellerSummary ownerView = com.nivas.seller.SellerSummary.of(owner);
+        assertThat(ownerView.displayName()).isEqualTo("Priya S.");
+        assertThat(ownerView.phoneVerified()).isTrue();
+        assertThat(ownerView.agencyName()).isNull();
+        assertThat(ownerView.reraNumber()).isNull();
+
+        SellerProfile agent = new SellerProfile(UUID.randomUUID());
+        agent.apply("ravi kumar", null, "AGENT", 1, false, "Southside Homes", "PRM/1", "Karnataka");
+        com.nivas.seller.SellerSummary agentView = com.nivas.seller.SellerSummary.of(agent);
+        assertThat(agentView.displayName()).isEqualTo("ravi K.");
+        assertThat(agentView.type()).isEqualTo(SellerType.AGENT);
+        assertThat(agentView.agencyName()).isEqualTo("Southside Homes");
+        assertThat(agentView.reraState()).isEqualTo("Karnataka");
+
+        SellerProfile single = new SellerProfile(UUID.randomUUID());
+        single.apply("Madonna", null, "OWNER", 1);
+        assertThat(com.nivas.seller.SellerSummary.of(single).displayName()).isEqualTo("Madonna");
+        SellerProfile nameless = new SellerProfile(UUID.randomUUID());
+        nameless.apply(" ", null, "AGENT", 1);
+        assertThat(com.nivas.seller.SellerSummary.of(nameless).displayName()).isEqualTo("Agent");
+        assertThat(com.nivas.seller.SellerSummary.of(null).displayName()).isEqualTo("Owner");
+    }
 }
