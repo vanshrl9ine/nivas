@@ -35,9 +35,11 @@ public class AdminUserController {
     }
 
     private final AdminUserService service;
+    private final UserRepublisher republisher;
 
-    public AdminUserController(AdminUserService service) {
+    public AdminUserController(AdminUserService service, UserRepublisher republisher) {
         this.service = service;
+        this.republisher = republisher;
     }
 
     @PostMapping("/{id}/deactivate")
@@ -46,6 +48,12 @@ public class AdminUserController {
             @Valid @RequestBody(required = false) ReasonRequest body) {
         service.deactivate(admin.getId(), id, body == null ? null : body.reason());
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/republish")
+    @Operation(summary = "Re-send every account to the replicas in lead and listing (existing databases, B3-W1-2)")
+    public UserRepublisher.Result republish(@CurrentUser AppUserPrincipal admin) {
+        return republisher.republishAll("admin " + admin.getId());
     }
 
     @PostMapping("/{id}/seller-type")

@@ -704,9 +704,11 @@ class AuthFlowIT {
         String other = register(uniqueEmail(), PASSWORD, null).getBody().get("accessToken").asString();
         int callsBefore = OTP_CALLS.size();
         ResponseEntity<JsonNode> taken = phoneRequest(other, "+91 " + digits);
-        assertThat(taken.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
-        assertThat(taken.getBody().get("code").asString()).isEqualTo("phone_in_use");
-        assertThat(OTP_CALLS).as("no code is spent on a taken number").hasSize(callsBefore);
+        // B3-W1-3: the request step answers 202 whether or not the number is taken.
+        assertThat(taken.getStatusCode()).isEqualTo(phoneRequest(other, randomMobile()).getStatusCode())
+                .isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(OTP_CALLS).as("no code is spent on a taken number").hasSize(callsBefore + 1);
+        assertThat(OTP_CALLS.getLast().body().get("address").asString()).doesNotEndWith(digits);
         assertThat(phoneVerify(other, digits, VALID_CODE).getBody().get("code").asString())
                 .isEqualTo("phone_in_use");
 
@@ -803,6 +805,47 @@ class AuthFlowIT {
         // Signing in by phone again makes a fresh account: the old one kept no number.
         assertThat(verifyOtp(digits, VALID_CODE, null).getBody().get("user").get("id").asString())
                 .isNotEqualTo(userId);
+    }
+
+    @Test
+    void republishingSendsEveryAccountAgainForTheReplicas() {
+        String adminEmail = uniqueEmail();
+        String adminId = register(adminEmail, PASSWORD, null).getBody().get("user").get("id").asString();
+        jdbc.update("UPDATE users SET role = 'ADMIN' WHERE id = ?::uuid", adminId);
+        String admin = login(adminEmail, PASSWORD).getBody().get("accessToken").asString();
+        JsonNode seller = register(uniqueEmail(), PASSWORD, "OWNER").getBody();
+        String sellerId = seller.get("user").get("id").asString();
+        long before = userEvents(sellerId);
+
+        String service = token("client_credentials", "lead-service", "dev-lead-secret", null).getBody()
+                .get("access_token").asString();
+        ResponseEntity<JsonNode> internal = http.post().uri("/internal/users/republish")
+                .header("Authorization", "Bearer " + service).retrieve().toEntity(JsonNode.class);
+        assertThat(internal.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(internal.getBody().get("published").asInt()).isGreaterThanOrEqualTo(2);
+        assertThat(userEvents(sellerId)).isEqualTo(before + 1);
+        assertThat(jdbc.queryForObject("""
+                SELECT payload -> 'payload' ->> 'email' FROM outbox_events
+                WHERE aggregate_id = ? AND event_type = 'user.updated' ORDER BY id DESC LIMIT 1""",
+                String.class, sellerId)).isNotNull();
+
+        ResponseEntity<JsonNode> byAdmin = http.post().uri("/api/v1/admin/users/republish")
+                .header("Authorization", "Bearer " + admin).retrieve().toEntity(JsonNode.class);
+        assertThat(byAdmin.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(userEvents(sellerId)).isEqualTo(before + 2);
+
+        // A person's token reaches neither the internal route nor, unless ADMIN, the admin one.
+        String sellerAccess = seller.get("accessToken").asString();
+        assertThat(http.post().uri("/internal/users/republish").header("Authorization", "Bearer " + sellerAccess)
+                .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(http.post().uri("/api/v1/admin/users/republish").header("Authorization", "Bearer " + sellerAccess)
+                .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(userEvents(sellerId)).isEqualTo(before + 2);
+    }
+
+    private long userEvents(String userId) {
+        return jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE aggregate_id = ? AND event_type = 'user.updated'",
+                Long.class, userId);
     }
 
     @Test
