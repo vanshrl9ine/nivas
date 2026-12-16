@@ -359,7 +359,7 @@ class SearchPipelineIT {
 
     /**
      * BE2-17 (F-05): similar homes are live listings of the same city and
-     * listing type, never the listing itself; size is capped at 12.
+     * listing type, never the listing itself; at most 12.
      */
     @Test
     void similarHomesStayInTheCityAndListingType() {
@@ -382,10 +382,14 @@ class SearchPipelineIT {
         publish(forSale);
         publish(snapshot(archived, 1, PropertyStatus.ACTIVE, city));
         publish(snapshot(archived, 2, PropertyStatus.ARCHIVED, city));
-        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(city)).hasSize(15));
+        List<String> live = new java.util.ArrayList<>(alike);
+        live.add(viewed.toString());
+        live.add(forSale.id().toString());
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(city))
+                .containsExactlyInAnyOrderElementsOf(live));
         await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(elsewhere)).hasSize(1));
 
-        var capped = http.get().uri("/api/v1/properties/{id}/similar?size=50", viewed)
+        var capped = http.get().uri("/api/v1/properties/{id}/similar?size=12", viewed)
                 .retrieve().toEntity(PropertySummary[].class);
         assertThat(capped.getHeaders().get("Cache-Control")).containsExactly("public, max-age=300");
         List<String> ids = java.util.Arrays.stream(capped.getBody()).map(PropertySummary::id).toList();
@@ -415,6 +419,32 @@ class SearchPipelineIT {
                     .retrieve().toEntity(String.class);
             assertThat(response.getStatusCode().value()).as(bad).isEqualTo(400);
             assertThat(response.getBody()).as(bad).contains("\"code\":\"invalid_parameter\"");
+        }
+    }
+
+    /**
+     * DEC-45 (awaiting the tech director's ruling): a size above 12 is capped,
+     * not refused. Kept apart so a contrary ruling changes only this test.
+     */
+    @Test
+    void similarSizeAboveTwelveIsCapped() {
+        UUID viewed = UUID.randomUUID();
+        String city = "Capville" + Math.abs(viewed.getLeastSignificantBits() % 100000);
+        publish(snapshot(viewed, 1, PropertyStatus.ACTIVE, city));
+        List<String> alike = new java.util.ArrayList<>();
+        for (int i = 0; i < 13; i++) {
+            UUID id = UUID.randomUUID();
+            alike.add(id.toString());
+            publish(snapshot(id, 1, PropertyStatus.ACTIVE, city));
+        }
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(city)).hasSize(14));
+
+        for (String size : List.of("13", "50")) {
+            var response = http.get().uri("/api/v1/properties/{id}/similar?size={size}", viewed, size)
+                    .retrieve().toEntity(PropertySummary[].class);
+            assertThat(response.getStatusCode().value()).as(size).isEqualTo(200);
+            assertThat(response.getBody()).as(size).hasSize(12)
+                    .extracting(PropertySummary::id).isSubsetOf(alike);
         }
     }
 

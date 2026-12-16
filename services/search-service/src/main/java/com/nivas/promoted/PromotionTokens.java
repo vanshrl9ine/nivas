@@ -24,7 +24,12 @@ public class PromotionTokens {
     public enum Channel {
         /** Pages: longer than any CDN or ISR lifetime. */
         WEB(SignedTokens.PROMO_WEB_TTL),
-        /** The in-app notification of an alert: kept as long as the email's (DEC-41). */
+        /**
+         * The in-app notification of an alert: kept as long as the email's.
+         * DEC-41, a contract deviation awaiting the tech director's ruling
+         * (§A4.7 says 24 h): if it goes the other way, this line becomes
+         * {@code SignedTokens.PROMO_WEB_TTL} and {@code PromotionTokensTest} follows.
+         */
         INAPP(SignedTokens.PROMO_EMAIL_TTL),
         /** Alert emails are opened days later. */
         EMAIL(SignedTokens.PROMO_EMAIL_TTL);

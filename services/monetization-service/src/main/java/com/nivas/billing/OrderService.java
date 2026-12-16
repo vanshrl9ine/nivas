@@ -239,10 +239,26 @@ public class OrderService {
                     ? "This package promotes a listing in its locality, and this listing has none"
                     : "This package needs a city");
         }
-        if (requested != null && !requested.isBlank()) {
-            log.debug("Checkout scope sent by the client ignored; the listing's own scope is used");
-        }
+        onClientScope(requested, own, locality);
         return own;
+    }
+
+    /**
+     * What a scope sent by the client does: nothing. It is ignored and the
+     * listing's own scope is booked (DEC-42).
+     *
+     * <p>DEC-42 is a contract deviation awaiting the tech director's ruling
+     * (round 1 refused a different scope with 400). This method is the only
+     * place that decides it: to refuse again, throw here when {@code requested}
+     * is not blank and differs from {@code own} (ignoring case), e.g.
+     * {@code BadRequestException("This package promotes a listing in its own city (" + own + "), not " + requested)};
+     * the only test to change is {@code BillingFlowIT.aCityPlacementMustBeForTheListingsOwnCity}.
+     */
+    private static void onClientScope(String requested, String own, boolean locality) {
+        if (requested != null && !requested.isBlank() && !requested.trim().equalsIgnoreCase(own)) {
+            log.debug("Checkout {} scope sent by the client ignored; the listing's own scope is used",
+                    locality ? "locality" : "city");
+        }
     }
 
     private void assertInventoryAvailable(SalesPackage salesPackage, String city) {

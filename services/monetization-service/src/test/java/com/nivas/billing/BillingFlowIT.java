@@ -470,6 +470,11 @@ class BillingFlowIT {
      * Since BE2-14 the scope is taken from the listing replica and whatever the
      * client sends is ignored, so the order is for the listing's own city slug
      * however the client spells another city or its own.
+     *
+     * <p>DEC-42, a contract deviation awaiting the tech director's ruling: this
+     * is the only test that sends a scope other than the listing's own, so a
+     * contrary ruling (400 again) changes only this test and
+     * {@code OrderService.onClientScope}.
      */
     @Test
     void aCityPlacementMustBeForTheListingsOwnCity() {
