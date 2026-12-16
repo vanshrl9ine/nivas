@@ -1,10 +1,15 @@
-"""Every line of scripts/contract/it-pending.properties names a real contract or launch IT (DEC-33)."""
+"""Every line of scripts/contract/it-pending.properties names a real contract or launch IT (DEC-33) and an
+open item with its owner and priority (DEC-75)."""
 import pathlib
 import re
+import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 PENDING = ROOT / "scripts" / "contract" / "it-pending.properties"
+sys.path.insert(0, str(ROOT / "scripts" / "contract"))
+
+from nivas_contract import runner  # noqa: E402
 
 
 def entries():
@@ -34,9 +39,8 @@ class ItPendingTest(unittest.TestCase):
         self.assertTrue(tests, "no *ContractIT.java found")
         for key, ticket in entries().items():
             with self.subTest(key=key):
-                # a backlog ticket (BE2-19) or a review finding with its own fix (B1-W1-3)
-                self.assertRegex(ticket, r"\b((BE|FE|QA)\d-\d\d|B\d-W\d-\d+)\b",
-                                 "the value names the ticket it waits on")
+                # DEC-75: an open ticket, review finding or filed defect, then "| owner=<lane> | priority=P<n>"
+                self.assertEqual(runner.pending_problems(key, ticket), [], ticket)
                 cls, _, method = key.partition(".")
                 self.assertIn(cls, tests, "unknown test class")
                 if method != "*":
