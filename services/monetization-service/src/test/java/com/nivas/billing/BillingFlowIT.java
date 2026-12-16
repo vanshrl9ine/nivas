@@ -411,7 +411,7 @@ class BillingFlowIT {
     /** Moves the booking and its hold {@code days} earlier, as if the hold began that long ago. */
     private void backdate(Boosted b, int days) {
         jdbc.update("""
-                UPDATE placements SET period = daterange(lower(period) - ?, upper(period) - ?, '[)'),
+                UPDATE placements SET starts_on = starts_on - ?, ends_on = ends_on - ?,
                     paused_from = paused_from - ?
                 WHERE id = ?::uuid""", days, days, days, b.placementId());
     }
@@ -550,7 +550,7 @@ class BillingFlowIT {
 
     /** Booked [today-5, today-1), held from today-3, and swept as finished. */
     private void endedDuringTheHold(Boosted b) {
-        jdbc.update("UPDATE placements SET period = daterange(?, ?, '[)'), paused_from = ? WHERE id = ?::uuid",
+        jdbc.update("UPDATE placements SET starts_on = ?, ends_on = ?, paused_from = ? WHERE id = ?::uuid",
                 istToday().minusDays(5), istToday().minusDays(1), istToday().minusDays(3), b.placementId());
         placementService.expireFinished();
         assertThat(placementRow(b).get("status")).isEqualTo("EXPIRED");
