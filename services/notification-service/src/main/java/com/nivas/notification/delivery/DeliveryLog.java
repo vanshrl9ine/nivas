@@ -66,6 +66,66 @@ public class DeliveryLog {
     }
 
     /**
+     * Records a request that the caller sends itself, right now (a synchronous
+     * OTP SMS): already claimed for its one attempt, and never due for the
+     * retry job, which only looks at rows with a {@code next_attempt_at}.
+     *
+     * @return the new delivery's id, or empty when the dedupe key was seen before
+     */
+    public Optional<UUID> enqueueClaimed(String dedupeKey, String template, NotificationChannel channel,
+            String address, Map<String, String> params) {
+        return jdbc.sql("""
+                INSERT INTO notification_deliveries (dedupe_key, template, channel, address, params, status,
+                        attempts, next_attempt_at)
+                VALUES (:dedupeKey, :template, :channel, :address, CAST(:params AS jsonb), 'QUEUED', 1, NULL)
+                ON CONFLICT (dedupe_key) DO NOTHING
+                RETURNING id
+                """)
+                .param("dedupeKey", dedupeKey)
+                .param("template", template)
+                .param("channel", channel.name())
+                .param("address", address)
+                .param("params", new SqlParameterValue(Types.VARCHAR,
+                        params == null ? null : json.writeValueAsString(params)))
+                .query(UUID.class)
+                .optional();
+    }
+
+    /** What the provider answered when it took the message. */
+    public void recordProviderAccepted(UUID id, String providerMessageId, String providerStatus) {
+        jdbc.sql("""
+                UPDATE notification_deliveries
+                SET provider_message_id = :messageId, provider_status = :status, provider_status_at = now(),
+                    updated_at = now()
+                WHERE id = :id
+                """)
+                .param("id", id)
+                .param("messageId", truncate(providerMessageId, 100))
+                .param("status", truncate(providerStatus, 32))
+                .update();
+    }
+
+    /**
+     * A later status from the provider's delivery callback.
+     *
+     * @return whether a delivery with this id exists
+     */
+    public boolean recordProviderStatus(UUID id, String providerStatus) {
+        return jdbc.sql("""
+                UPDATE notification_deliveries
+                SET provider_status = :status, provider_status_at = now(), updated_at = now()
+                WHERE id = :id
+                """)
+                .param("id", id)
+                .param("status", truncate(providerStatus, 32))
+                .update() == 1;
+    }
+
+    private static String truncate(String value, int max) {
+        return value == null || value.length() <= max ? value : value.substring(0, max);
+    }
+
+    /**
      * Claims a delivery for one attempt: counts the attempt and pushes
      * {@code next_attempt_at} out by {@code lease}, all in one statement. If the
      * worker dies mid-send, the delivery becomes due again when the lease runs

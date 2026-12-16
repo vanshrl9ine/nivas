@@ -57,6 +57,47 @@ class NivasTokensAutoConfigurationTest {
     }
 
     @Test
+    @DisplayName("production: a required purpose with no secret refuses start-up, naming the variable (B1-W0-1)")
+    void requiredPurposeMissingInProduction() {
+        runner.withPropertyValues("NIVAS_ENV=production", "NIVAS_PROMOTION_TOKEN_SECRET=" + SECRET,
+                "nivas.tokens.required-purposes=promo, leadverify")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure()).rootCause()
+                            .hasMessageContaining("NIVAS_LEAD_VERIFY_SECRET").hasMessageNotContaining(SECRET);
+                });
+    }
+
+    @Test
+    @DisplayName("production: required purposes that are all set start; unknown purpose names are refused")
+    void requiredPurposesPresentInProduction() {
+        runner.withPropertyValues("NIVAS_ENV=production", "NIVAS_PROMOTION_TOKEN_SECRET=" + SECRET,
+                "nivas.tokens.required-purposes=promo")
+                .run(context -> assertThat(context.getBean(SignedTokens.class).purposes()).containsExactly("promo"));
+        runner.withPropertyValues("NIVAS_ENV=production", "nivas.tokens.required-purposes=promotion")
+                .run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
+    @DisplayName("production: a dev-only secret in the environment refuses start-up")
+    void devSecretInProduction() {
+        runner.withPropertyValues("NIVAS_ENV=production",
+                "NIVAS_UNSUBSCRIBE_TOKEN_SECRET=" + SignedTokens.devSecret(SignedTokens.UNSUBSCRIBE))
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure()).rootCause()
+                            .hasMessageContaining("NIVAS_UNSUBSCRIBE_TOKEN_SECRET");
+                });
+    }
+
+    @Test
+    @DisplayName("outside production required purposes are satisfied by the dev fallback")
+    void requiredPurposesOutsideProduction() {
+        runner.withPropertyValues("nivas.tokens.required-purposes=promo,unsub,smscb,leadverify")
+                .run(context -> assertThat(context.getBean(SignedTokens.class).purposes()).hasSize(4));
+    }
+
+    @Test
     @DisplayName("a service's own beans win")
     void overridable() {
         BotUserAgents own = new BotUserAgents(true);

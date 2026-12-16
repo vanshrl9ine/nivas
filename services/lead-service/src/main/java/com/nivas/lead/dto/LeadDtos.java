@@ -24,7 +24,14 @@ public final class LeadDtos {
             @NotBlank @Pattern(regexp = "^\\+?[0-9]{7,15}$",
                     message = "Phone must be 7-15 digits, optionally starting with +") String phone,
             @Size(max = 1000) String message,
-            @Size(max = 32) String source) {
+            @Size(max = 32) String source,
+            // Checked by PromotionTokens (400 invalid_parameter over 512 characters).
+            String promotionToken) {
+
+        /** Without a promotion token, as callers built it before BE3-09. */
+        public CreateLeadRequest(String name, String email, String phone, String message, String source) {
+            this(name, email, phone, message, source, null);
+        }
     }
 
     public record LeadStatusUpdate(@NotNull LeadStatus status) {
@@ -50,7 +57,9 @@ public final class LeadDtos {
             String phone,
             String message,
             LeadStatus status,
+            /** {@code ENQUIRY} or {@code CONTACT_REVEAL} (BE3-09). */
             String source,
+            boolean phoneVerified,
             Instant createdAt,
             Instant firstRespondedAt,
             Instant followUpAt) {
@@ -65,7 +74,8 @@ public final class LeadDtos {
                     lead.getPhone(),
                     lead.getMessage(),
                     lead.getStatus(),
-                    lead.getSource(),
+                    lead.getSource().name(),
+                    lead.isPhoneVerified(),
                     lead.getCreatedAt(),
                     lead.getFirstRespondedAt(),
                     lead.getFollowUpAt());

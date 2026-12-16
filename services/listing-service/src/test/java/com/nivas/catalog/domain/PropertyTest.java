@@ -288,4 +288,55 @@ class PropertyTest {
         assertThat(property.getStatus()).isEqualTo(PropertyStatus.RENTED);
         assertThat(property.getClosedReason()).isEqualTo("RENTED_ON_NIVAS");
     }
+
+    @Test
+    @DisplayName("closed time is set when the listing leaves the market and cleared on repost")
+    void closedTime() {
+        for (PropertyStatus closed : List.of(PropertyStatus.SOLD, PropertyStatus.RENTED, PropertyStatus.ARCHIVED,
+                PropertyStatus.EXPIRED)) {
+            Property property = publishable();
+            property.publish(PERIOD);
+            assertThat(property.getClosedAt()).isNull();
+
+            if (closed == PropertyStatus.EXPIRED) {
+                property.expire();
+            } else {
+                property.close(closed, null);
+            }
+            assertThat(property.getClosedAt()).as(closed.name()).isNotNull();
+        }
+
+        Property expired = publishable();
+        expired.publish(PERIOD);
+        expired.expire();
+        expired.publish(PERIOD);
+        assertThat(expired.getClosedAt()).isNull();
+
+        // Sold, then archived: still closed since the sale.
+        Property sold = publishable();
+        sold.publish(PERIOD);
+        sold.close(PropertyStatus.SOLD, "SOLD_ON_NIVAS");
+        java.time.Instant soldAt = sold.getClosedAt();
+        sold.close(PropertyStatus.ARCHIVED, null);
+        assertThat(sold.getClosedAt()).isEqualTo(soldAt);
+
+        // Back to a draft is not closed.
+        Property draft = publishable();
+        draft.publish(PERIOD);
+        draft.transitionTo(PropertyStatus.DRAFT);
+        assertThat(draft.getClosedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("a public ref is assigned once and never changed")
+    void publicRefIsPermanent() {
+        Property property = draft();
+        assertThat(property.getPublicRef()).isNull();
+
+        property.assignPublicRef("k7m2x9qa");
+        property.assignPublicRef("zzzzzzzz");
+
+        assertThat(property.getPublicRef()).isEqualTo("k7m2x9qa");
+        assertThat(property.needsReindex()).isTrue();
+    }
 }

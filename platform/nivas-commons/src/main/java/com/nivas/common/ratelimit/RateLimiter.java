@@ -51,6 +51,10 @@ public class RateLimiter {
     }
 
     public Decision tryConsume(String bucket, String subject, int permits, Duration window) {
+        if (RateLimitSubject.TRUSTED_EDGE.equals(subject)) {
+            // Anonymous per-IP limits do not apply to the trusted edge (§3.8).
+            return Decision.allowedWith(permits);
+        }
         String key = KEY_PREFIX + bucket + ":" + subject;
         long now = System.currentTimeMillis();
 

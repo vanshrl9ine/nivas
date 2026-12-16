@@ -186,6 +186,14 @@ class Oracles(unittest.TestCase):
         self.assertTrue(pii.pii_findings({"a": "call +91 9812345678"}))
         self.assertTrue(pii.pii_findings({"a": ["reach me on 9812345678 today"]}))
         self.assertTrue(pii.pii_findings({"contact": "someone@example.com"}))
+        # Review Q1-W0-1: formatted numbers, incl. the §3.5 displayPhone format, and 12-digit integers.
+        for leaked in ("+91 98765 43210", "98765 43210", "98765-43210", "+91-98765-43210", "919876543210",
+                       "call 98765 43210 after 6", "+91 9876543210", "+919876543210"):
+            with self.subTest(leaked=leaked):
+                self.assertTrue(pii.pii_findings({"description": leaked}))
+        self.assertTrue(pii.pii_findings({"contactNumber": 919876543210}))
+        self.assertEqual(pii.pii_findings({"amountPaise": 919876543210, "pincode": "560 034", "year": "2026 12345"}),
+                         [])
         self.assertEqual(pii.pii_findings({"price": 9812345678, "ref": "k7m2x9qa", "pin": "560034"}), [])
         found = pii.pii_findings({"a": "+919812345678"})[0]
         self.assertNotIn("9812345678", found)  # findings are masked

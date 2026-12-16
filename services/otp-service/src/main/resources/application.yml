@@ -38,6 +38,19 @@ management:
       application: ${spring.application.name}
 
 nivas:
+  # Calls notification-service (POST /internal/notifications/otp) with a
+  # service token from identity-service.
+  client:
+    id: otp-service
+    secret: ${NIVAS_CLIENT_SECRET:dev-otp-secret}
+    token-uri: ${NIVAS_TOKEN_URI:http://localhost:8081/oauth2/token}
+  services:
+    notification: ${NIVAS_NOTIFICATION_URL:http://localhost:8088}
+  http:
+    connect-timeout: 1s
+    # The OTP send contract's timeout (backlog §3.17.1): notification-service
+    # answers within its 5 s send budget, provider retry included.
+    read-timeout: 6s
   security:
     issuer: nivas
     jwk-set-uri: ${NIVAS_JWKS_URI:http://localhost:8081/.well-known/jwks.json}

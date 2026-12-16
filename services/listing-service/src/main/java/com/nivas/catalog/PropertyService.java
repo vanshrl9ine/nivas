@@ -39,6 +39,7 @@ import com.nivas.config.ListingProperties;
 import com.nivas.contracts.identity.Role;
 import com.nivas.contracts.listing.Amenity;
 import com.nivas.contracts.listing.PropertyStatus;
+import com.nivas.place.PlaceDirectory;
 import com.nivas.security.AppUserPrincipal;
 import com.nivas.seller.ListingQuota;
 import com.nivas.seller.SellerProfileRepository;
@@ -74,11 +75,12 @@ public class PropertyService {
     private final ListingProperties settings;
     private final ListingExpiryNotices expiryNotices;
     private final Clock clock;
+    private final PlaceDirectory places;
 
     public PropertyService(PropertyRepository propertyRepository, PropertyPriceChangeRepository priceChanges,
             LocalityRepository localityRepository, SellerProfileRepository sellers, ListingQuota quota,
             ListingSnapshots snapshots, ListingProperties settings, ListingExpiryNotices expiryNotices,
-            Clock clock) {
+            Clock clock, PlaceDirectory places) {
         this.propertyRepository = propertyRepository;
         this.priceChanges = priceChanges;
         this.localityRepository = localityRepository;
@@ -88,6 +90,7 @@ public class PropertyService {
         this.settings = settings;
         this.expiryNotices = expiryNotices;
         this.clock = clock;
+        this.places = places;
     }
 
     // -- reads ---------------------------------------------------------------
@@ -105,7 +108,29 @@ public class PropertyService {
         if (!property.getStatus().isSearchable()) {
             throw NotFoundException.of("Listing", propertyId);
         }
-        return detail(property);
+        return PropertyDetailResponse.from(property, sellers.findById(property.getOwnerId()).orElse(null),
+                ListingSlugs.identity(property, places), true);
+    }
+
+    /** Who a view beacon is about: an ACTIVE listing's owner and city. */
+    public record ViewTarget(UUID ownerId, String city) {
+    }
+
+    /** @throws ListingNotFoundException unless the listing is live */
+    @Transactional(readOnly = true)
+    public ViewTarget viewTarget(UUID propertyId) {
+        return propertyRepository.findViewTargetById(propertyId)
+                .filter(target -> target.getStatus() == PropertyStatus.ACTIVE)
+                .map(target -> new ViewTarget(target.getOwnerId(), target.getCity()))
+                .orElseThrow(() -> new ListingNotFoundException("Listing was not found"));
+    }
+
+    /** Whether the caller owns the listing, whatever its status. */
+    @Transactional(readOnly = true)
+    public boolean isOwnedBy(UUID propertyId, UUID userId) {
+        return propertyRepository.findViewTargetById(propertyId)
+                .map(target -> target.getOwnerId().equals(userId))
+                .orElseThrow(() -> new ListingNotFoundException("Listing was not found"));
     }
 
     /** The owner's own view, which unlike the public one includes drafts. */
@@ -121,7 +146,8 @@ public class PropertyService {
         Page<Property> page = status == null
                 ? propertyRepository.findByOwnerId(ownerId, pageable)
                 : propertyRepository.findByOwnerIdAndStatus(ownerId, status, pageable);
-        return PageResponse.from(page, OwnerListingResponse::from);
+        return PageResponse.from(page, property -> OwnerListingResponse.from(property,
+                ListingSlugs.identity(property, places)));
     }
 
     /** Score plus the concrete fixes that would raise it, for the seller dashboard. */
@@ -137,9 +163,11 @@ public class PropertyService {
     @Transactional
     public PropertyDetailResponse create(UpsertPropertyRequest request, AppUserPrincipal principal) {
         requireConsistentAreas(request);
+        PlaceDirectory.City city = requireKnownCity(request);
         Property property = new Property(principal.getId(), request.title().trim(), request.listingType(),
-                request.propertyType(), request.price(), request.city().trim(), request.state().trim());
-        apply(property, request);
+                request.propertyType(), request.price(), city.name(), city.state());
+        apply(property, request, city);
+        assignRef(property);
         Property saved = propertyRepository.saveAndFlush(property);
 
         log.info("Created listing {} for owner {}", saved.getId(), principal.getId());
@@ -156,7 +184,9 @@ public class PropertyService {
         requireConsistentAreas(request);
         Property property = load(propertyId);
         requireCanManage(property, principal);
-        apply(property, request);
+        PlaceDirectory.City city = requireKnownCity(request);
+        apply(property, request, city);
+        assignRef(property);
         propertyRepository.saveAndFlush(property);
 
         // Only emit when something another service could see changed — the
@@ -253,6 +283,17 @@ public class PropertyService {
     }
 
     /**
+     * Hides a live listing pending moderation, inside the caller's transaction
+     * (report auto-hide, BE1-11). The snapshot tells search to drop it.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    @CacheEvict(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#property.id")
+    public void holdForReview(Property property) {
+        property.holdForReview(clock.instant());
+        saveAndPublish(property);
+    }
+
+    /**
      * Called by {@link com.nivas.catalog.lifecycle.ListingExpiryJob}, one
      * listing per call so a failure cannot roll back a whole batch.
      */
@@ -280,15 +321,16 @@ public class PropertyService {
      * completeness error about a listing that is complete.
      */
     private void goLive(Property property) {
-        ListingQuota.Quota current = property.getStatus() == PropertyStatus.ACTIVE
-                ? quota.of(property.getOwnerId())
-                : quota.requireCapacity(property.getOwnerId());
+        if (property.isHeldForReview()) {
+            throw new ConflictException("Visitors reported this listing, so it is hidden while our team reviews it. "
+                    + "We will tell you the outcome.");
+        }
+        if (property.getStatus() != PropertyStatus.ACTIVE) {
+            quota.requireCapacity(property.getOwnerId());
+        }
         property.requireComplete(locationProblems(property));
         property.publish(settings.activePeriod());
-        // Paid plans carry a verified badge; the free one does not.
-        if (current.autoVerify() && !property.isVerified()) {
-            property.verify();
-        }
+        // No plan grants the verified badge any more (DEC-05); only an admin's verify sets it.
     }
 
     /**
@@ -328,6 +370,7 @@ public class PropertyService {
     }
 
     private PropertyDetailResponse saveAndPublish(Property property) {
+        assignRef(property);
         propertyRepository.saveAndFlush(property);
         snapshots.publish(property);
         log.info("Listing {} is now {} (v{})", property.getId(), property.getStatus(), property.getVersion());
@@ -340,7 +383,30 @@ public class PropertyService {
     }
 
     private PropertyDetailResponse detail(Property property) {
-        return PropertyDetailResponse.from(property, sellers.findById(property.getOwnerId()).orElse(null));
+        return PropertyDetailResponse.from(property, sellers.findById(property.getOwnerId()).orElse(null),
+                ListingSlugs.identity(property, places));
+    }
+
+    /**
+     * A new listing gets its permanent ref here. One created before refs gets
+     * its own on its next write, if the backfill has not reached it yet.
+     */
+    private void assignRef(Property property) {
+        if (property.getPublicRef() == null) {
+            property.assignPublicRef(ListingRefs.unused(propertyRepository::existsByPublicRef));
+        }
+    }
+
+    /**
+     * {@code city} must name an active registry city, by name, slug or alias in
+     * any case; the listing stores the canonical name and the registry's state.
+     * Free text here is how the index came to hold "Bengaluru" and "bengaluru"
+     * side by side, and test cities in production.
+     */
+    private PlaceDirectory.City requireKnownCity(UpsertPropertyRequest request) {
+        return places.findActiveCity(request.city()).orElseThrow(() -> new ValidationException(
+                "Choose a city from the list",
+                List.of(new ApiException.FieldError("city", "unknown_city", "is not a city we list yet"))));
     }
 
     /** Built-up area includes the carpet area, so it cannot be smaller. */
@@ -353,7 +419,7 @@ public class PropertyService {
         }
     }
 
-    private void apply(Property property, UpsertPropertyRequest request) {
+    private void apply(Property property, UpsertPropertyRequest request, PlaceDirectory.City city) {
         property.updateBasics(request.title().trim(), request.description(),
                 request.propertyType(), request.listingType());
 
@@ -372,8 +438,8 @@ public class PropertyService {
                 : localityRepository.findById(request.localityId())
                         .orElseThrow(() -> NotFoundException.of("Locality", request.localityId()));
 
-        property.updateLocation(locality, request.addressLine(), request.city().trim(),
-                request.state().trim(), request.pincode(), request.latitude(), request.longitude());
+        property.updateLocation(locality, request.addressLine(), city.name(),
+                city.state(), request.pincode(), request.latitude(), request.longitude());
 
         property.setAvailableFrom(request.availableFrom());
         property.setReraId(request.reraId());

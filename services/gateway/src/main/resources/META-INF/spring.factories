@@ -1,0 +1,3 @@
+# Refuses to start the gateway with a configuration unfit for production (BE1-08).
+org.springframework.boot.EnvironmentPostProcessor=\
+com.nivas.gateway.GatewayProductionGuard

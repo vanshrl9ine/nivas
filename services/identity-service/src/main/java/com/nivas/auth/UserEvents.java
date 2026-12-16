@@ -34,7 +34,9 @@ public class UserEvents {
     }
 
     static UserChanged payload(User user) {
+        // Agent profile fields stay null until identity stores them (BE3-16).
         return new UserChanged(user.getId(), user.getEmail(), user.getFullName(), user.getPhone(),
-                user.isPhoneVerified(), user.getRole(), user.isEnabled());
+                user.isPhoneVerified(), user.getRole(), user.isEnabled(), user.isEmailVerified(),
+                null, null, null);
     }
 }
