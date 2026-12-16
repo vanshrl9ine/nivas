@@ -18,6 +18,8 @@ spring:
       ddl-auto: validate
   flyway:
     locations: classpath:db/messaging,classpath:db/migration
+    # V1_1 (review B3-W2-1) arrived after V2/V3 were applied on wave-2 databases.
+    out-of-order: true
   data:
     redis:
       host: ${NIVAS_REDIS_HOST:localhost}
