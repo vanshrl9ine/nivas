@@ -10,13 +10,10 @@ import com.nivas.notification.NotificationProperties;
 import com.nivas.notification.template.OtpMasking;
 
 /**
- * Stand-ins for the email and push vendors: they write the message to the
- * log and report success. SMS has its own adapter ({@code sms/}: a logging
- * gateway by default, Exotel when configured).
- *
- * <p>No vendor is integrated yet. Swapping one in is a new
- * {@link NotificationProvider} bean for that channel; nothing else changes,
- * because the dispatcher picks providers by channel.
+ * The push stand-in: it writes the message to the log and reports success.
+ * Email ({@code email/}: this logging provider by default, SMTP when
+ * configured) and SMS ({@code sms/}) choose their own; {@link LoggingProvider}
+ * is the shared logging implementation.
  *
  * <p>OTP codes are masked unless {@code nivas.notification.log-otp-codes} is
  * set, which only local development should do: there the log is the only way
@@ -24,11 +21,6 @@ import com.nivas.notification.template.OtpMasking;
  */
 @Configuration(proxyBeanMethods = false)
 public class LoggingProviders {
-
-    @Bean
-    NotificationProvider emailProvider(NotificationProperties properties) {
-        return new LoggingProvider(NotificationChannel.EMAIL, properties.logOtpCodes());
-    }
 
     @Bean
     NotificationProvider pushProvider(NotificationProperties properties) {

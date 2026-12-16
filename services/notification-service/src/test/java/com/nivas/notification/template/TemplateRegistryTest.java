@@ -21,6 +21,35 @@ class TemplateRegistryTest {
         }
     }
 
+    /** BE3-08: every §3.17.4 id is registered, renders in both channels, and reads free of the T-12 words. */
+    @Test
+    void everyCatalogueTemplateRendersInBothChannels() {
+        java.util.regex.Pattern t12 = java.util.regex.Pattern.compile(
+                "\\b(webhook|mock|provider|sandbox|stub|payload)s?\\b", java.util.regex.Pattern.CASE_INSENSITIVE);
+        Map<String, String> params = new java.util.HashMap<>();
+        for (String key : new String[] { "listingTitle", "city", "code", "expiresInMinutes", "matchCount",
+                "savedSearchName", "packageName", "currency", "amount", "orderId", "expiresOn", "reason", "outcome",
+                "slaHours", "price", "surface", "endsOn", "views", "leads", "field", "url" }) {
+            params.put(key, "7");
+        }
+        for (String id : TemplateRegistry.CATALOGUE) {
+            assertThat(registry.knows(id)).as(id).isTrue();
+            for (NotificationChannel channel : new NotificationChannel[] { NotificationChannel.EMAIL,
+                    NotificationChannel.IN_APP }) {
+                RenderedMessage message = registry.render(id, params, channel);
+                assertThat(message.fallback()).as(id).isFalse();
+                assertThat(message.title() + " " + message.body()).as(id).doesNotContain("{{");
+                assertThat(t12.matcher(message.title() + " " + message.body()).find()).as(id).isFalse();
+            }
+        }
+        assertThat(TemplateRegistry.category("saved_search.alert")).isEqualTo(NotificationCategory.ALERTS);
+        assertThat(TemplateRegistry.category("saved-search.alert")).isEqualTo(NotificationCategory.ALERTS);
+        assertThat(TemplateRegistry.category("auth.password_changed")).isEqualTo(NotificationCategory.SECURITY);
+        assertThat(TemplateRegistry.category("listing.expiring")).isEqualTo(NotificationCategory.LISTING_UPDATES);
+        assertThat(TemplateRegistry.category("billing.receipt")).isEqualTo(NotificationCategory.TRANSACTIONAL);
+        assertThat(TemplateRegistry.category("brand.new-thing")).isEqualTo(NotificationCategory.TRANSACTIONAL);
+    }
+
     /** PM-11: the two listing-lifecycle messages render fully and link to the listing. */
     @Test
     void listingExpiryMessages() {

@@ -37,6 +37,21 @@ spring:
   jackson:
     default-property-inclusion: always
 
+  # SMTP (BE3-08, tech-design A5.1); used only when NIVAS_EMAIL_PROVIDER=smtp.
+  mail:
+    host: ${NIVAS_SMTP_HOST:localhost}
+    port: ${NIVAS_SMTP_PORT:587}
+    username: ${NIVAS_SMTP_USERNAME:}
+    password: ${NIVAS_SMTP_PASSWORD:}
+    default-encoding: UTF-8
+    properties:
+      mail.smtp.auth: ${NIVAS_SMTP_AUTH:true}
+      mail.smtp.starttls.enable: ${NIVAS_SMTP_STARTTLS:true}
+      mail.smtp.starttls.required: ${NIVAS_SMTP_STARTTLS:true}
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 10000
+      mail.smtp.writetimeout: 10000
+
 server:
   port: ${NIVAS_PORT:8088}
   shutdown: graceful
@@ -54,9 +69,14 @@ management:
         enabled: true
       group:
         readiness:
-          # "sms: enabled|disabled" only; never a host, key or number.
-          include: readinessState,sms
+          # "sms|email: enabled|disabled" only; never a host, key or number.
+          include: readinessState,sms,email
           show-details: always
+  health:
+    # Boot's own mail check would connect to the SMTP host on every probe; the
+    # "email" indicator reports configuration only.
+    mail:
+      enabled: false
   metrics:
     tags:
       application: ${spring.application.name}
@@ -80,12 +100,25 @@ nivas:
     # providers standing in for a real SMS vendor, the log is the only place a
     # developer can read the code. Never enable it anywhere logs are shipped.
     log-otp-codes: ${NIVAS_LOG_OTP_CODES:false}
-    max-attempts: 5
-    # First retry after this, doubling each attempt (30s, 1m, 2m, 4m).
+    # NIVAS_NOTIFY_MAX_ATTEMPTS: attempts before a delivery is given up (DEAD).
+    # Email retries follow their own schedule (1m, 5m, 15m, 1h, 2h, 2h).
+    max-attempts: ${NIVAS_NOTIFY_MAX_ATTEMPTS:6}
+    # Other channels: first retry after this, doubling each attempt.
     retry-initial-backoff: 30s
     retry-max-backoff: 30m
     retry-interval: PT15S
     retry-batch-size: 50
+  # Email (BE3-08, tech-design A5.1). Off by default: the logging provider
+  # writes a masked line. NIVAS_EMAIL_PROVIDER=smtp sends through spring.mail.
+  email:
+    provider: ${NIVAS_EMAIL_PROVIDER:logging}
+    from: ${NIVAS_EMAIL_FROM:no-reply@nivas.example}
+    reply-to: ${NIVAS_EMAIL_REPLY_TO:}
+    site-url: ${NIVAS_SITE_URL:http://localhost:3000}
+    # Required in production (BE1-08 guard); shown in every email footer.
+    postal-address: ${NIVAS_POSTAL_ADDRESS:}
+    # Public API base for one-click unsubscribe links (same variable as the SMS callback).
+    api-base-url: ${NIVAS_PUBLIC_API_URL:}
   # SMS (BE3-07, tech-design §A5.2). Off by default: the logging provider
   # writes messages to the log. It counts as "enabled" only when NIVAS_ENV is
   # local, ci, test or unset; elsewhere phone codes answer 503 sms_unavailable.

@@ -3,6 +3,7 @@ package com.nivas.notification.delivery;
 import java.time.Duration;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -38,6 +39,12 @@ public class DeliveryDispatcher {
 
     /** Long enough for any provider call to finish; short enough that a crash is retried soon. */
     static final Duration CLAIM_LEASE = Duration.ofMinutes(2);
+
+    /** Waits between email attempts, by attempts made so far. */
+    static final List<Duration> EMAIL_RETRY = List.of(Duration.ofMinutes(1), Duration.ofMinutes(5),
+            Duration.ofMinutes(15), Duration.ofHours(1), Duration.ofHours(2), Duration.ofHours(2));
+
+    static final String DEAD_LETTERED = "notifications_dead_lettered_total";
 
     private final DeliveryLog deliveries;
     private final RecipientContacts contacts;
@@ -88,14 +95,32 @@ public class DeliveryDispatcher {
 
         } catch (Exception ex) {
             boolean last = delivery.attempts() >= properties.maxAttempts();
-            Duration retryIn = last ? null : properties.backoffAfter(delivery.attempts());
-            deliveries.markFailed(delivery.id(), describe(ex), retryIn, sensitive);
+            Duration retryIn = last ? null : retryAfter(delivery);
+            if (last) {
+                deliveries.markDead(delivery.id(), describe(ex), sensitive);
+                meters.counter(DEAD_LETTERED, "channel", delivery.channel().name().toLowerCase(Locale.ROOT))
+                        .increment();
+            } else {
+                deliveries.markFailed(delivery.id(), describe(ex), retryIn, sensitive);
+            }
             meters.counter("nivas.notification.delivery", "channel", delivery.channel().name(),
                     "outcome", last ? "gave-up" : "retrying").increment();
             log.warn("Delivery {} ({}) attempt {}/{} failed{}", delivery.id(), delivery.template(),
                     delivery.attempts(), properties.maxAttempts(), last ? "; giving up" : "; will retry in " + retryIn,
                     ex);
         }
+    }
+
+    /**
+     * Email follows tech-design A5.1 (1 m, 5 m, 15 m, 1 h, 2 h, 2 h); other
+     * channels the configured doubling backoff.
+     */
+    Duration retryAfter(Delivery delivery) {
+        if (delivery.channel() == NotificationChannel.EMAIL) {
+            int index = Math.max(0, Math.min(delivery.attempts() - 1, EMAIL_RETRY.size() - 1));
+            return EMAIL_RETRY.get(index);
+        }
+        return properties.backoffAfter(delivery.attempts());
     }
 
     /**

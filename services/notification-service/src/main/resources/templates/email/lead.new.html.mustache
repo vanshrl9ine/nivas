@@ -1,0 +1,7 @@
+<h1 style="margin:0 0 16px;font-size:20px;">New enquiry for {{params.listingTitle}}</h1>
+<p style="margin:0 0 16px;">{{#params.leadName}}{{params.leadName}} is{{/params.leadName}}{{^params.leadName}}Someone is{{/params.leadName}} interested in your listing "{{params.listingTitle}}"{{#params.city}} in {{params.city}}{{/params.city}}.</p>
+{{#params.message}}<blockquote style="margin:0 0 16px;padding:8px 12px;border-left:3px solid #e7e5e4;color:#44403c;">{{params.message}}</blockquote>{{/params.message}}
+{{#params.leadPhone}}<p style="margin:0 0 16px;">Phone: {{params.leadPhone}}</p>{{/params.leadPhone}}
+{{#listing}}<p style="margin:0 0 16px;">Listing: <a href="{{url}}">{{title}}</a></p>{{/listing}}
+<p style="margin:0 0 16px;">Sellers who reply within an hour are far more likely to close.</p>
+{{#cta}}<p style="margin:24px 0 0;"><a href="{{url}}" style="display:inline-block;padding:10px 18px;background:#b45309;color:#ffffff;text-decoration:none;border-radius:6px;">{{label}}</a></p>{{/cta}}

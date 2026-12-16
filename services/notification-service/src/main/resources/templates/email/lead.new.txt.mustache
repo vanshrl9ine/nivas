@@ -1,0 +1,13 @@
+New enquiry for {{params.listingTitle}}
+
+{{#params.leadName}}{{params.leadName}} is{{/params.leadName}}{{^params.leadName}}Someone is{{/params.leadName}} interested in your listing "{{params.listingTitle}}"{{#params.city}} in {{params.city}}{{/params.city}}.
+{{#params.message}}
+"{{params.message}}"
+{{/params.message}}{{#params.leadPhone}}
+Phone: {{params.leadPhone}}
+{{/params.leadPhone}}
+{{#listing}}Listing: {{url}}
+{{/listing}}Sellers who reply within an hour are far more likely to close.
+{{#cta}}
+
+{{label}}: {{url}}{{/cta}}

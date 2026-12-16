@@ -1,0 +1,155 @@
+package com.nivas.notification.email;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Clock;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.junit.jupiter.api.Test;
+
+import com.nivas.common.SignedTokens;
+import com.nivas.notification.template.TemplateRegistry;
+
+class EmailRendererTest {
+
+    /** T-12: words that must never reach a reader. */
+    static final Pattern T12 = Pattern.compile("\\b(webhook|mock|provider|sandbox|stub|payload)s?\\b",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern HREF = Pattern.compile("href=\"([^\"]+)\"");
+    private static final Pattern IMG = Pattern.compile("<img[^>]*src=\"([^\"]+)\"");
+    private static final String SITE = "https://www.nivas.test";
+    private static final String COVER = "https://media.nivas.test/l/abc/cover.jpg";
+
+    private final SignedTokens tokens = SignedTokens.withDevSecrets(Clock.systemUTC());
+    private final EmailRenderer renderer = new EmailRenderer(new TemplateRegistry(),
+            new EmailProperties("smtp", "hello@nivas.test", null, SITE + "/", "12 MG Road, Bengaluru 560001",
+                    "https://api.nivas.test"),
+            tokens);
+
+    @Test
+    void everyCatalogueTemplateRendersCleanlyInBothParts() {
+        for (String id : TemplateRegistry.CATALOGUE) {
+            EmailContent email = renderer.render(UUID.randomUUID(), id, UUID.randomUUID(), sample());
+            assertThat(email.subject()).as(id).isNotBlank().doesNotContain("{{");
+            for (String part : List.of(email.html(), email.text())) {
+                assertThat(part).as(id).doesNotContain("{{").contains("12 MG Road, Bengaluru 560001")
+                        .contains(SITE + "/grievance?").contains(SITE + "/safety?");
+                assertThat(T12.matcher(visibleText(part)).find()).as(id + " T-12 words").isFalse();
+            }
+            Matcher img = IMG.matcher(email.html());
+            while (img.find()) {
+                assertThat(img.group(1)).as(id + " image").isIn(SITE + "/logo.png", COVER);
+            }
+            Matcher href = HREF.matcher(email.html());
+            while (href.find()) {
+                String url = href.group(1).replace("&amp;", "&");
+                assertThat(url).as(id + " link").startsWith(SITE + "/");
+                assertThat(url).as(id + " link").contains("utm_medium=email").doesNotContain("@")
+                        .doesNotContain("9876543210");
+                for (String param : url.substring(url.indexOf('?') + 1).split("&")) {
+                    assertThat(param).as(id + " link parameter").matches("(utm_source|utm_medium|utm_campaign|t|token)=.*");
+                }
+            }
+        }
+    }
+
+    @Test
+    void listingLinksUseTheRefAndForeignLinksAreDropped() {
+        Map<String, String> params = sample();
+        params.put("url", "https://evil.test/phish");
+        EmailContent email = renderer.render(UUID.randomUUID(), "lead.new", UUID.randomUUID(), params);
+        assertThat(email.html()).contains(SITE + "/properties/NV7K2Q9X?utm_source=nivas&amp;utm_medium=email"
+                + "&amp;utm_campaign=lead_new").doesNotContain("evil.test");
+        assertThat(email.text()).contains(SITE + "/properties/NV7K2Q9X?utm_source=nivas&utm_medium=email");
+    }
+
+    @Test
+    void userTextIsEscapedInHtml() {
+        Map<String, String> params = sample();
+        params.put("listingTitle", "<script>alert(1)</script> & co");
+        EmailContent email = renderer.render(UUID.randomUUID(), "lead.new", null, params);
+        assertThat(email.html()).doesNotContain("<script>").contains("&lt;script&gt;");
+        assertThat(email.subject()).isEqualTo("New enquiry for <script>alert(1)</script> & co");
+    }
+
+    @Test
+    void thePasswordResetLinkIsAbsolute() {
+        EmailContent email = renderer.render(UUID.randomUUID(), "auth.password_reset_email", null,
+                Map.of("url", "/reset-password?token=abc123", "expiresInMinutes", "30"));
+        assertThat(email.text()).contains(SITE + "/reset-password?token=abc123&utm_source=nivas");
+        assertThat(email.html()).contains(SITE + "/reset-password?token=abc123&amp;utm_source=nivas");
+        assertThat(email.headers()).isEmpty();
+    }
+
+    @Test
+    void alertsCarryOneClickUnsubscribeAndTransactionalMailDoesNot() {
+        Map<String, String> params = sample();
+        params.put("unsubscribeToken", "v1.alert-token.sig");
+        EmailContent alert = renderer.render(UUID.randomUUID(), "saved_search.alert", UUID.randomUUID(), params);
+        assertThat(alert.headers()).containsEntry("List-Unsubscribe",
+                "<https://api.nivas.test/api/v1/saved-searches/unsubscribe/one-click?t=v1.alert-token.sig>, "
+                        + "<mailto:unsubscribe@nivas.test?subject=unsubscribe>")
+                .containsEntry("List-Unsubscribe-Post", "List-Unsubscribe=One-Click");
+        assertThat(alert.html()).contains(SITE + "/alerts/unsubscribe?t=v1.alert-token.sig");
+        // The old id still finds the alert layout and its headers.
+        assertThat(renderer.render(UUID.randomUUID(), "saved-search.alert", null, params).headers())
+                .containsKey("List-Unsubscribe-Post");
+
+        for (String id : List.of("lead.new", "billing.receipt", "auth.password_changed", "otp.sign_in")) {
+            assertThat(renderer.render(UUID.randomUUID(), id, UUID.randomUUID(), sample()).headers()).as(id).isEmpty();
+        }
+    }
+
+    @Test
+    void listingUpdatesPointAtTheSignedCategoryUnsubscribe() {
+        UUID recipient = UUID.randomUUID();
+        EmailContent email = renderer.render(UUID.randomUUID(), "listing.expiring", recipient, sample());
+        String header = email.headers().get("List-Unsubscribe");
+        assertThat(header).startsWith("<https://api.nivas.test/api/v1/notifications/preferences/unsubscribe?t=");
+        String token = header.substring(header.indexOf("?t=") + 3, header.indexOf('>'));
+        assertThat(tokens.verify(SignedTokens.UNSUBSCRIBE, token)).hasValueSatisfying(claims -> assertThat(claims)
+                .containsEntry("c", "LISTING_UPDATES").containsEntry("r", recipient.toString()));
+        assertThat(email.headers()).containsEntry("List-Unsubscribe-Post", "List-Unsubscribe=One-Click");
+        assertThat(email.html()).contains(SITE + "/account/notifications?");
+    }
+
+    @Test
+    void withoutAnApiAddressOnlyTheMailtoIsOffered() {
+        EmailRenderer noApi = new EmailRenderer(new TemplateRegistry(),
+                new EmailProperties("smtp", "hello@nivas.test", null, SITE, null, null), tokens);
+        Map<String, String> params = sample();
+        params.put("unsubscribeToken", "v1.t.s");
+        EmailContent email = noApi.render(UUID.randomUUID(), "saved_search.alert", null, params);
+        assertThat(email.headers()).containsOnlyKeys("List-Unsubscribe");
+        assertThat(email.headers().get("List-Unsubscribe")).startsWith("<mailto:");
+        assertThat(email.text()).contains("Nivas").doesNotContain(" · ");
+    }
+
+    static Map<String, String> sample() {
+        Map<String, String> params = new HashMap<>();
+        for (String key : List.of("listingTitle", "city", "code", "expiresInMinutes", "matchCount", "savedSearchName",
+                "packageName", "currency", "amount", "orderId", "expiresOn", "reason", "outcome", "slaHours", "price",
+                "surface", "endsOn", "views", "leads", "field", "note")) {
+            params.put(key, "x");
+        }
+        params.put("listingTitle", "2 BHK in Baner");
+        params.put("city", "Pune");
+        params.put("code", "482913");
+        params.put("expiresInMinutes", "10");
+        params.put("matchCount", "3");
+        params.put("ref", "NV7K2Q9X");
+        params.put("url", "/dashboard/leads");
+        params.put("coverImageUrl", COVER);
+        return params;
+    }
+
+    /** Text a reader sees: tags and attribute values removed. */
+    static String visibleText(String part) {
+        return part.replaceAll("(?s)<head>.*?</head>", " ").replaceAll("<[^>]+>", " ");
+    }
+}

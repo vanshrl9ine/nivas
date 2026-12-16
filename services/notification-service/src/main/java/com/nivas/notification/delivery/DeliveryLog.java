@@ -195,6 +195,20 @@ public class DeliveryLog {
                 .update();
     }
 
+    /** Gives up on a delivery whose retries are used up; its secrets go with it. */
+    public void markDead(UUID id, String error, boolean clearParams) {
+        jdbc.sql("""
+                UPDATE notification_deliveries
+                SET status = 'DEAD', last_error = :error, next_attempt_at = NULL,
+                    params = CASE WHEN :clearParams THEN NULL ELSE params END, updated_at = now()
+                WHERE id = :id
+                """)
+                .param("id", id)
+                .param("error", error)
+                .param("clearParams", clearParams)
+                .update();
+    }
+
     /** Deliveries whose next attempt is due, oldest first. */
     public List<UUID> due(int maxAttempts, int limit) {
         return jdbc.sql("""

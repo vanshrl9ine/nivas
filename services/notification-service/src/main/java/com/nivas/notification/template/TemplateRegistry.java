@@ -35,8 +35,16 @@ public class TemplateRegistry {
     /** The parameter that, when present, becomes the message's link. */
     static final String LINK_PARAM = "url";
 
-    record Template(String title, String body) {
+    record Template(String title, String body, NotificationCategory category) {
+
+        Template(String title, String body) {
+            this(title, body, NotificationCategory.TRANSACTIONAL);
+        }
     }
+
+    private static final NotificationCategory SECURITY = NotificationCategory.SECURITY;
+    private static final NotificationCategory ALERTS = NotificationCategory.ALERTS;
+    private static final NotificationCategory LISTING_UPDATES = NotificationCategory.LISTING_UPDATES;
 
     /**
      * Generic text for a template this service does not know. Deliberately
@@ -92,7 +100,7 @@ public class TemplateRegistry {
                     "{{matchCount}} new {{matchCount|home|homes}} for \"{{savedSearchName}}\"",
                     "{{matchCount}} new {{matchCount|listing matches|listings match}} your saved search "
                             + "\"{{savedSearchName}}\". "
-                            + "Have a look before someone else does.")),
+                            + "Have a look before someone else does.", ALERTS)),
             Map.entry("billing.receipt", new Template(
                     "Receipt: {{packageName}}",
                     "Thank you for your payment of {{currency}} {{amount}} for {{packageName}}. "
@@ -105,11 +113,97 @@ public class TemplateRegistry {
             Map.entry("listing.expiring", new Template(
                     "\"{{listingTitle}}\" expires on {{expiresOn}}",
                     "Your listing \"{{listingTitle}}\" in {{city}} stops being shown in search on {{expiresOn}}. "
-                            + "If it is still available, Refresh it to keep it live.")),
+                            + "If it is still available, Refresh it to keep it live.", LISTING_UPDATES)),
             Map.entry("listing.expired", new Template(
                     "\"{{listingTitle}}\" has expired",
                     "Your listing \"{{listingTitle}}\" in {{city}} is no longer shown in search. "
-                            + "If it is still available, Repost it in one step, with its details and photos intact.")));
+                            + "If it is still available, Repost it in one step, with its details and photos intact.",
+                    LISTING_UPDATES)),
+            // The rest of the §3.17.4 catalogue (BE3-08): every id a producer may send.
+            Map.entry("auth.email_verify", new Template(
+                    "Confirm your email address",
+                    "Confirm that this is your email address for Nivas by opening this link within "
+                            + "{{expiresInMinutes}} minutes: {{url}} If you did not ask for this, ignore this email.")),
+            Map.entry("auth.welcome", new Template(
+                    "Welcome to Nivas",
+                    "Your Nivas account is ready. Save searches to hear about new homes first, "
+                            + "or post your property for free.")),
+            Map.entry("auth.password_changed", new Template(
+                    "Your Nivas password was changed",
+                    "The password of your Nivas account was changed and your other sessions were signed out. "
+                            + "If this was not you, reset your password now and contact us.", SECURITY)),
+            Map.entry("auth.contact_changed", new Template(
+                    "Your Nivas contact details were changed",
+                    "The {{field}} on your Nivas account was changed. "
+                            + "If this was not you, reset your password now and contact us.", SECURITY)),
+            Map.entry("lead.enquiry_sent", new Template(
+                    "Your enquiry for {{listingTitle}} was sent",
+                    "We sent your enquiry about \"{{listingTitle}}\" in {{city}} to the seller. "
+                            + "Never pay a token amount before you have seen the home and its papers.")),
+            Map.entry("saved_search.alert", new Template(
+                    "{{matchCount}} new {{matchCount|home|homes}} for \"{{savedSearchName}}\"",
+                    "{{matchCount}} new {{matchCount|listing matches|listings match}} your saved search "
+                            + "\"{{savedSearchName}}\". "
+                            + "Have a look before someone else does.", ALERTS)),
+            Map.entry("shortlist.price_drop", new Template(
+                    "Price reduced: {{listingTitle}}",
+                    "\"{{listingTitle}}\" in {{city}}, on your shortlist, is now {{price}}.", ALERTS)),
+            Map.entry("listing.live", new Template(
+                    "\"{{listingTitle}}\" is live",
+                    "Your listing \"{{listingTitle}}\" in {{city}} is now shown in search. "
+                            + "Reply to enquiries quickly; it is the best way to find the right person.",
+                    LISTING_UPDATES)),
+            Map.entry("moderation.takedown", new Template(
+                    "\"{{listingTitle}}\" was taken down",
+                    "Your listing \"{{listingTitle}}\" was removed from Nivas: {{reason}}. "
+                            + "If you think this is a mistake, reply through the grievance page.")),
+            Map.entry("moderation.report_outcome", new Template(
+                    "Update on your report",
+                    "Thank you for reporting \"{{listingTitle}}\". We reviewed it: {{outcome}}.")),
+            Map.entry("moderation.report_received", new Template(
+                    "We received your report",
+                    "Thank you for reporting \"{{listingTitle}}\". We will review it within {{slaHours}} hours.")),
+            Map.entry("billing.plan_expiring", new Template(
+                    "{{packageName}} ends on {{expiresOn}}",
+                    "Your {{packageName}} plan ends on {{expiresOn}}. Renew it to keep its benefits.",
+                    LISTING_UPDATES)),
+            Map.entry("billing.quota_reached", new Template(
+                    "You have used all listings in {{packageName}}",
+                    "You have used every listing included in {{packageName}}. "
+                            + "Upgrade or wait for a listing to end to post another.", LISTING_UPDATES)),
+            Map.entry("billing.boost_started", new Template(
+                    "Your boost for \"{{listingTitle}}\" has started",
+                    "\"{{listingTitle}}\" is now promoted on {{surface}} until {{endsOn}}.", LISTING_UPDATES)),
+            Map.entry("billing.boost_ended", new Template(
+                    "Your boost for \"{{listingTitle}}\" has ended",
+                    "The promotion of \"{{listingTitle}}\" on {{surface}} has ended. "
+                            + "See how it did in your dashboard.", LISTING_UPDATES)),
+            Map.entry("billing.refund_issued", new Template(
+                    "Refund: {{packageName}}",
+                    "Your payment of {{currency}} {{amount}} for {{packageName}} is being refunded in full "
+                            + "and should reach you within 5–7 working days. Order reference: {{orderId}}.")),
+            Map.entry("seller.weekly_digest", new Template(
+                    "Your week on Nivas",
+                    "This week your listings were viewed {{views}} times and received {{leads}} enquiries.",
+                    LISTING_UPDATES)));
+
+    /** Every id in the §3.17.4 catalogue; {@code TemplateRegistryTest} renders each one. */
+    public static final java.util.List<String> CATALOGUE = java.util.List.of(
+            "otp.sign_in", "otp.verify_phone", "otp.lead_contact",
+            "auth.password_reset_email", "auth.password_reset_sms", "auth.email_verify", "auth.welcome",
+            "auth.password_changed", "auth.contact_changed",
+            "lead.new", "lead.contact_revealed", "lead.enquiry_sent",
+            "saved_search.alert", "shortlist.price_drop",
+            "listing.live", "listing.expiring", "listing.expired",
+            "moderation.takedown", "moderation.report_outcome", "moderation.report_received",
+            "billing.receipt", "billing.plan_expiring", "billing.quota_reached", "billing.boost_started",
+            "billing.boost_ended", "billing.refund_issued", "seller.weekly_digest");
+
+    /** The category of a template; unknown ids count as TRANSACTIONAL (no unsubscribe offered). */
+    public static NotificationCategory category(String templateId) {
+        Template template = templateId == null ? null : TEMPLATES.get(templateId);
+        return template == null ? NotificationCategory.TRANSACTIONAL : template.category();
+    }
 
     public boolean knows(String templateId) {
         return templateId != null && TEMPLATES.containsKey(templateId);
