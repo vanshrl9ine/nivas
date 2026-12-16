@@ -10,6 +10,7 @@ import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.nivas.admin.AdminBootstrap;
 import com.nivas.auth.domain.User;
 import com.nivas.auth.dto.AuthDtos.LoginRequest;
 import com.nivas.auth.dto.AuthDtos.OtpRequestedResponse;
@@ -20,10 +21,7 @@ import com.nivas.auth.dto.AuthDtos.UserResponse;
 import com.nivas.auth.jwt.JwtService;
 import com.nivas.common.exception.ConflictException;
 import com.nivas.contracts.events.EventTypes;
-import com.nivas.contracts.events.Topics;
-import com.nivas.contracts.events.UserChanged;
 import com.nivas.contracts.identity.Role;
-import com.nivas.messaging.OutboxRecorder;
 
 @Service
 public class AuthService {
@@ -38,16 +36,19 @@ public class AuthService {
     private final JwtService jwtService;
     private final RefreshTokenStore refreshTokenStore;
     private final OtpClient otpClient;
-    private final OutboxRecorder outbox;
+    private final UserEvents userEvents;
+    private final AdminBootstrap adminBootstrap;
 
     public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtService jwtService,
-            RefreshTokenStore refreshTokenStore, OtpClient otpClient, OutboxRecorder outbox) {
+            RefreshTokenStore refreshTokenStore, OtpClient otpClient, UserEvents userEvents,
+            AdminBootstrap adminBootstrap) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.refreshTokenStore = refreshTokenStore;
         this.otpClient = otpClient;
-        this.outbox = outbox;
+        this.userEvents = userEvents;
+        this.adminBootstrap = adminBootstrap;
     }
 
     @Transactional
@@ -81,8 +82,11 @@ public class AuthService {
      * Verifies credentials directly rather than going through
      * {@code AuthenticationManager}: the work is a repository lookup and one
      * password comparison, and doing it here keeps the failure mode uniform.
+     *
+     * <p>Not read-only: issuing tokens can change the account's role (see
+     * {@link #issueTokens}).
      */
-    @Transactional(readOnly = true)
+    @Transactional
     public TokenResponse login(LoginRequest request) {
         User user = userRepository.findByEmailNormalised(request.email()).orElse(null);
 
@@ -142,7 +146,7 @@ public class AuthService {
      * <p>Rotation means a leaked refresh token is only useful until the legitimate
      * client next refreshes, at which point the stolen one is already revoked.
      */
-    @Transactional(readOnly = true)
+    @Transactional
     public TokenResponse refresh(String refreshToken) {
         JwtService.ParsedToken parsed;
         try {
@@ -191,7 +195,13 @@ public class AuthService {
                 .orElseThrow(() -> new BadCredentialsException("This account no longer exists"));
     }
 
+    /**
+     * Every sign-in, sign-up and refresh ends here, so this is where the
+     * configured admin list is applied: the role in the new tokens is the role
+     * the account should have now, not the one it had when it last signed in.
+     */
     private TokenResponse issueTokens(User user) {
+        user = adminBootstrap.reconcile(user);
         UUID tokenId = UUID.randomUUID();
         String accessToken = jwtService.issueAccessToken(user.getId(), user.getEmail(), user.getRole());
         String refreshToken = jwtService.issueRefreshToken(user.getId(), tokenId);
@@ -203,9 +213,7 @@ public class AuthService {
 
     /** Through the outbox, so other services learn of an account exactly when it commits. */
     private void publish(User user, String type) {
-        outbox.record(Topics.USER, type, user.getId().toString(), user.getVersion(),
-                new UserChanged(user.getId(), user.getEmail(), user.getFullName(), user.getPhone(),
-                        user.isPhoneVerified(), user.getRole(), user.isEnabled()));
+        userEvents.publish(user, type);
     }
 
     /** Self-registration cannot mint an ADMIN; anything unexpected becomes the least privileged role. */

@@ -36,6 +36,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.ActiveProfiles;
@@ -48,6 +49,7 @@ import org.testcontainers.kafka.KafkaContainer;
 
 import com.nimbusds.jwt.SignedJWT;
 import com.nivas.contracts.events.Topics;
+import com.nivas.security.NivasJwtAuthenticationConverter;
 import com.nivas.security.NivasJwtDecoders;
 import com.nivas.testsupport.Containers;
 import com.nivas.testsupport.RequiresDocker;
@@ -86,9 +88,14 @@ class AuthFlowIT {
     private static volatile int otpSendStatus = 202;
     private static final HttpServer OTP = otpStub();
 
+    /** The one address on NIVAS_ADMIN_EMAILS, spelled differently from how the account registers it. */
+    private static final String ADMIN_EMAIL = "Admin." + UUID.randomUUID().toString().substring(0, 8)
+            + "@Example.test";
+
     @DynamicPropertySource
     static void otpUrl(DynamicPropertyRegistry registry) {
         registry.add("nivas.services.otp", () -> "http://localhost:" + OTP.getAddress().getPort());
+        registry.add("nivas.identity.admin.emails", () -> " " + ADMIN_EMAIL.toUpperCase() + " ,other@example.test");
     }
 
     @AfterAll
@@ -335,6 +342,80 @@ class AuthFlowIT {
                 .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
     }
 
+    // ---- ADMIN bootstrap (NIVAS_ADMIN_EMAILS) -------------------------------------------------
+
+    @Test
+    void aListedAccountBecomesAdminOnceItsEmailIsVerifiedAndIsDemotedWhenNoLongerListed() {
+        JsonNode registered = register(ADMIN_EMAIL.toLowerCase(), PASSWORD, "OWNER").getBody();
+        String userId = registered.get("user").get("id").asString();
+        assertThat(registered.get("user").get("role").asString()).isEqualTo("OWNER");
+
+        // Listed but unverified: anyone can register an address, so that alone grants nothing.
+        JsonNode unverified = login(ADMIN_EMAIL, PASSWORD).getBody();
+        assertThat(unverified.get("user").get("role").asString()).isEqualTo("OWNER");
+        assertThat(viaJwks.decode(unverified.get("accessToken").asString()).getClaimAsString("role"))
+                .isEqualTo("OWNER");
+        assertThat(adminAudit(userId)).isEmpty();
+
+        // Stand-in for the email verification flow, which arrives with the account work.
+        jdbc.update("UPDATE users SET email_verified = true WHERE id = ?::uuid", userId);
+
+        ResponseEntity<JsonNode> promoted = login(ADMIN_EMAIL, PASSWORD);
+        assertThat(promoted.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(promoted.getBody().get("user").get("role").asString()).isEqualTo("ADMIN");
+        String access = promoted.getBody().get("accessToken").asString();
+        Jwt jwt = viaJwks.decode(access);
+        assertThat(jwt.getClaimAsString("role")).isEqualTo("ADMIN");
+        // What every other service does with the token, so hasRole('ADMIN')
+        // (search's POST /api/v1/admin/index/rebuild, for one) lets it through.
+        assertThat(new NivasJwtAuthenticationConverter().convert(jwt).getAuthorities())
+                .extracting(GrantedAuthority::getAuthority).containsExactly("ROLE_ADMIN");
+        assertThat(me(access).getBody().get("role").asString()).isEqualTo("ADMIN");
+
+        assertThat(adminAudit(userId)).singleElement().satisfies(row -> {
+            assertThat(row).containsEntry("actor_type", "SYSTEM").containsEntry("actor_user_id", null)
+                    .containsEntry("action", "ADMIN_GRANTED").containsEntry("previous_value", "OWNER")
+                    .containsEntry("new_value", "ADMIN").containsEntry("reason", "NIVAS_ADMIN_EMAILS");
+            assertThat(row.toString()).doesNotContainIgnoringCase(ADMIN_EMAIL);
+        });
+        assertThat(jdbc.queryForList("""
+                SELECT payload::jsonb->'payload'->>'role' FROM outbox_events
+                WHERE aggregate_id = ? AND event_type = 'user.updated'""", String.class, userId))
+                .containsExactly("ADMIN");
+
+        // Signing in again changes nothing and audits nothing.
+        String refresh = login(ADMIN_EMAIL, PASSWORD).getBody().get("refreshToken").asString();
+        assertThat(adminAudit(userId)).hasSize(1);
+
+        // The address leaves the list (here: the account's address no longer
+        // matches it). The next refresh already carries the old role.
+        String moved = "moved." + UUID.randomUUID().toString().substring(0, 8) + "@example.test";
+        jdbc.update("UPDATE users SET email = ? WHERE id = ?::uuid", moved, userId);
+        ResponseEntity<JsonNode> demoted = refresh(refresh);
+        assertThat(demoted.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(demoted.getBody().get("user").get("role").asString()).isEqualTo("OWNER");
+        assertThat(viaJwks.decode(demoted.getBody().get("accessToken").asString()).getClaimAsString("role"))
+                .isEqualTo("OWNER");
+        assertThat(adminAudit(userId)).hasSize(2).last().satisfies(row -> assertThat(row)
+                .containsEntry("action", "ADMIN_REVOKED").containsEntry("previous_value", "ADMIN")
+                .containsEntry("new_value", "OWNER"));
+        assertThat(login(moved, PASSWORD).getBody().get("user").get("role").asString()).isEqualTo("OWNER");
+        assertThat(adminAudit(userId)).hasSize(2);
+    }
+
+    @Test
+    void unlistedAccountsKeepTheirRoleAndNothingIsAudited() {
+        String email = uniqueEmail();
+        String userId = register(email, PASSWORD, "AGENT").getBody().get("user").get("id").asString();
+        jdbc.update("UPDATE users SET email_verified = true WHERE id = ?::uuid", userId);
+
+        JsonNode login = login(email, PASSWORD).getBody();
+
+        assertThat(login.get("user").get("role").asString()).isEqualTo("AGENT");
+        assertThat(viaJwks.decode(login.get("accessToken").asString()).getClaimAsString("role")).isEqualTo("AGENT");
+        assertThat(adminAudit(userId)).isEmpty();
+    }
+
     // ---- events ------------------------------------------------------------------------------
 
     @Test
@@ -428,6 +509,12 @@ class AuthFlowIT {
     }
 
     // ---- helpers -----------------------------------------------------------------------------
+
+    private List<Map<String, Object>> adminAudit(String userId) {
+        return jdbc.queryForList("""
+                SELECT actor_type, actor_user_id, action, previous_value, new_value, reason
+                FROM admin_audit WHERE target_user_id = ?::uuid ORDER BY id""", userId);
+    }
 
     private static String uniqueEmail() {
         return "User." + UUID.randomUUID().toString().substring(0, 8) + "@Example.test";

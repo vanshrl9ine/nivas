@@ -70,6 +70,14 @@ nivas:
     access-token-ttl: 15m
     refresh-token-ttl: 30d
     service-token-ttl: 5m
+    admin:
+      # Comma-separated. A listed account becomes ADMIN when it signs in, once
+      # its email is verified; taking an address out demotes it at its next
+      # sign-in or refresh. Optional: unset means no administrators.
+      emails: ${NIVAS_ADMIN_EMAILS:}
+      # Local stacks only, where nobody can verify an email yet. Production
+      # always requires it, whatever this says.
+      require-verified-email: ${NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL:true}
   security:
     issuer: nivas
   # Services allowed to request client_credentials tokens, with secret hashes.
