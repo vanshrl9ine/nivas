@@ -85,6 +85,19 @@ public class PublishChecks {
         }
     }
 
+    /**
+     * The same checks for a moderator putting a listing back live (restore, or
+     * dismissing the reports that hid it): a seller may have edited it while it
+     * was held or taken down. A refusal is a 409 naming the checks.
+     */
+    public void requireAllowedToRestore(Property property) {
+        try {
+            requireAllowed(property);
+        } catch (ValidationException e) {
+            throw new RestoreBlocked(e.getErrors());
+        }
+    }
+
     private boolean hasOwnTwin(Property property) {
         if (property.getLocality() == null || property.getPrice() == null) {
             return false;

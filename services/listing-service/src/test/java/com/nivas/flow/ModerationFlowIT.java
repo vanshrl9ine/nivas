@@ -245,6 +245,43 @@ class ModerationFlowIT {
         assertThat(audit.get(0).get("note").asString()).isEqualTo("Price checked with the seller");
     }
 
+    /**
+     * Review B1-W3-1: a seller can edit a listing while it is hidden; a moderator
+     * putting it back live runs the publish checks, and a refusal changes nothing.
+     */
+    @Test
+    void contactDetailsAddedWhileHiddenKeepItOffTheSite() {
+        Listing listing = live(user(Role.OWNER, true));
+        for (int i = 0; i < 3; i++) {
+            report(listing.id(), user(Role.SEEKER, true), "WRONG_PRICE");
+        }
+        assertThat(status(listing.id())).isEqualTo("PENDING_REVIEW");
+        Map<String, Object> withPhone = new HashMap<>(listingBody());
+        withPhone.put("description", "Sunny flat, quiet street. Call 98765 43210 for a visit.");
+        assertThat(call(HttpMethod.PUT, "/api/v1/properties/" + listing.id(), withPhone,
+                listing.owner().token()).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        for (String action : List.of("/reports/dismiss", "/restore")) {
+            ResponseEntity<JsonNode> refused = call(HttpMethod.POST, "/api/v1/admin/listings/" + listing.id() + action,
+                    action.equals("/restore") ? null : Map.of(), admin);
+            assertThat(refused.getStatusCode()).as(action).isEqualTo(HttpStatus.CONFLICT);
+            assertThat(refused.getBody().get("code").asString()).isEqualTo("publish_check_failed");
+            assertThat(refused.getBody().get("errors").get(0).get("code").asString())
+                    .isEqualTo("contact_details_in_text");
+            assertThat(status(listing.id())).isEqualTo("PENDING_REVIEW");
+            assertThat(jdbc.queryForObject("SELECT held_for_review_at IS NOT NULL FROM properties WHERE id = ?",
+                    Boolean.class, listing.id())).isTrue();
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM listing_reports WHERE property_id = ? AND status = 'OPEN'",
+                Long.class, listing.id())).isEqualTo(3);
+
+        assertThat(call(HttpMethod.PUT, "/api/v1/properties/" + listing.id(), listingBody(),
+                listing.owner().token()).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(call(HttpMethod.POST, "/api/v1/admin/listings/" + listing.id() + "/reports/dismiss", Map.of(),
+                admin).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(status(listing.id())).isEqualTo("ACTIVE");
+    }
+
     /** Review B1-W2-5: dismissing the reports that hid a listing puts it back live and tells its seller. */
     @Test
     void dismissingTheReportsOnAHiddenListingPutsItBack() {
