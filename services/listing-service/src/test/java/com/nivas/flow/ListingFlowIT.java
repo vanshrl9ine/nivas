@@ -422,6 +422,24 @@ class ListingFlowIT {
         assertThat(moved.get("locality").get("urlSlug").asString()).isEqualTo("koramangala");
         assertThat(moved.get("ref").asString()).isEqualTo(ref);
 
+        // A locality from another city is refused, on create and on update (B1-W1-3).
+        UUID elsewhere = jdbc.queryForObject("SELECT l.id FROM localities l JOIN cities c ON c.id = l.city_id "
+                + "WHERE c.name <> 'Bengaluru' ORDER BY l.slug LIMIT 1", UUID.class);
+        for (var request : List.of(
+                http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                        .body(listingBody(List.of("https://cdn.test/1.jpg"), Map.of("localityId", elsewhere))),
+                http.put().uri("/api/v1/properties/{id}", id).header("Authorization", ownerToken)
+                        .body(listingBody(List.of("https://cdn.test/1.jpg"), Map.of("localityId", elsewhere))))) {
+            var mismatch = request.retrieve().toEntity(JsonNode.class);
+            assertThat(mismatch.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(mismatch.getBody().get("code").asString()).isEqualTo("validation_failed");
+            assertThat(mismatch.getBody().get("errors").get(0).get("field").asString()).isEqualTo("localityId");
+            assertThat(mismatch.getBody().get("errors").get(0).get("code").asString())
+                    .isEqualTo("locality_city_mismatch");
+        }
+        assertThat(jdbc.queryForObject("SELECT locality_id FROM properties WHERE id = ?", UUID.class, id))
+                .isEqualTo(koramangala);
+
         // The seller's own views carry the same identity.
         JsonNode manage = http.get().uri("/api/v1/properties/{id}/manage", id).header("Authorization", ownerToken)
                 .retrieve().body(JsonNode.class);

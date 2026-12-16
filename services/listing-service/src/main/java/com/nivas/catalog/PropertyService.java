@@ -443,6 +443,14 @@ public class PropertyService {
                 List.of(new ApiException.FieldError("city", "unknown_city", "is not a city we list yet"))));
     }
 
+    private boolean inCity(Locality locality, PlaceDirectory.City city) {
+        if (locality.getCityId() != null) {
+            return locality.getCityId().equals(city.id());
+        }
+        return places.findActiveCity(locality.getCity()).map(PlaceDirectory.City::id)
+                .filter(id -> id.equals(city.id())).isPresent();
+    }
+
     /** Built-up area includes the carpet area, so it cannot be smaller. */
     static void requireConsistentAreas(UpsertPropertyRequest request) {
         if (request.carpetAreaSqft() != null && request.builtUpAreaSqft() != null
@@ -472,6 +480,13 @@ public class PropertyService {
         Locality locality = request.localityId() == null ? null
                 : localityRepository.findById(request.localityId())
                         .orElseThrow(() -> NotFoundException.of("Locality", request.localityId()));
+        if (locality != null && !inCity(locality, city)) {
+            // A Bandra locality on a Bengaluru listing breaks its locality link, the
+            // facet counts, locality promotions and the sitemap buckets (B1-W1-3).
+            throw new ValidationException("Choose a locality in " + city.name(),
+                    List.of(new ApiException.FieldError("localityId", "locality_city_mismatch",
+                            "is not in " + city.name())));
+        }
 
         property.updateLocation(locality, request.addressLine(), city.name(),
                 city.state(), request.pincode(), request.latitude(), request.longitude());
