@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -15,8 +16,11 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
@@ -29,6 +33,7 @@ import com.nivas.contracts.events.EventEnvelope;
 import com.nivas.contracts.events.EventTypes;
 import com.nivas.contracts.events.ListingSnapshot;
 import com.nivas.contracts.events.Topics;
+import com.nivas.contracts.events.UserChanged;
 import com.nivas.contracts.identity.Role;
 import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.messaging.EventCodec;
@@ -48,6 +53,7 @@ import com.nivas.testsupport.RequiresDocker;
         "nivas.client.token-uri=http://localhost:1/oauth2/token" })
 @AutoConfigureMockMvc
 @Import({ Containers.Postgres.class, Containers.Kafka.class, Containers.Redis.class })
+@ExtendWith(OutputCaptureExtension.class)
 class LeadFlowIT {
 
     @Autowired
@@ -170,6 +176,207 @@ class LeadFlowIT {
                 .andExpect(jsonPath("$.content[0].status").doesNotExist());
 
         mvc.perform(get("/api/v1/me/enquiries")).andExpect(status().isUnauthorized());
+    }
+
+    /** BE3-03 (§3.5, DEC-01): who may see a seller's number, what it costs, and what the seller gets. */
+    @Test
+    void aVerifiedBuyerRevealsTheSellersNumberOnceAndTheSellerGetsALead(CapturedOutput output) throws Exception {
+        UUID listingId = UUID.randomUUID();
+        UUID sellerId = UUID.randomUUID();
+        UUID buyerId = UUID.randomUUID();
+        UUID unverifiedId = UUID.randomUUID();
+        publishUser(new UserChanged(sellerId, "priya@example.test", "Priya Sharma", "+919876543210", true,
+                Role.OWNER, true, true, null, null, null), 1);
+        publishUser(new UserChanged(buyerId, null, "Arjun Rao", "+919812300001", true, Role.SEEKER, true, false,
+                null, null, null), 1);
+        publishUser(new UserChanged(unverifiedId, "u@example.test", "Una", "+919812300002", false, Role.SEEKER,
+                true, false, null, null, null), 1);
+        publish(snapshot(listingId, sellerId, 1, PropertyStatus.ACTIVE, "2BHK in HSR Layout"));
+        awaitReplicated(listingId, sellerId, buyerId, unverifiedId);
+
+        mvc.perform(post(REVEAL, listingId)).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("unauthenticated"));
+        mvc.perform(post(REVEAL, listingId).header("Authorization", bearer(unverifiedId)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("phone_verification_required"));
+        // Not in the replica at all (never verified anything): the same answer.
+        mvc.perform(post(REVEAL, listingId).header("Authorization", bearer(UUID.randomUUID())))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("phone_verification_required"));
+        mvc.perform(post(REVEAL, listingId).header("Authorization", bearer(sellerId)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("own_listing"));
+
+        String first = mvc.perform(post(REVEAL, listingId).header("Authorization", bearer(buyerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"promotionToken\":\"v1.promo-token-from-a-sponsored-card\"}"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("no-store"),
+                        org.hamcrest.Matchers.containsString("private"))))
+                .andExpect(jsonPath("$.phone").value("+919876543210"))
+                .andExpect(jsonPath("$.displayPhone").value("+91 98765 43210"))
+                .andExpect(jsonPath("$.whatsappUrl").value("https://wa.me/919876543210"))
+                .andExpect(jsonPath("$.seller.displayName").value("Priya S."))
+                .andExpect(jsonPath("$.seller.type").value("OWNER"))
+                .andExpect(jsonPath("$.address").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.revealedAt").exists())
+                .andReturn().getResponse().getContentAsString();
+        String revealedAt = com.jayway.jsonpath.JsonPath.read(first, "$.revealedAt");
+
+        // Again, with or without a body: the same answer, no new lead, no quota.
+        mvc.perform(post(REVEAL, listingId).header("Authorization", bearer(buyerId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.phone").value("+919876543210"))
+                .andExpect(jsonPath("$.revealedAt").value(revealedAt));
+        assertThat(jdbc.queryForList("SELECT source, seeker_id, email, phone FROM leads WHERE listing_id = ?",
+                listingId)).singleElement().satisfies(row -> {
+                    assertThat(row.get("source")).isEqualTo("CONTACT_REVEAL");
+                    assertThat(row.get("seeker_id")).isEqualTo(buyerId);
+                    assertThat(row.get("email")).isNull();
+                    assertThat(row.get("phone")).isEqualTo("+919812300001");
+                });
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM contact_reveals WHERE user_id = ?", Long.class,
+                buyerId)).isEqualTo(1L);
+
+        String leadId = jdbc.queryForObject("SELECT id::text FROM leads WHERE listing_id = ?", String.class,
+                listingId);
+        List<Map<String, Object>> outbox = jdbc.queryForList("""
+                SELECT topic, event_type, payload::text AS payload FROM outbox_events
+                WHERE payload -> 'payload' ->> 'leadId' = ?
+                   OR payload -> 'payload' -> 'params' ->> 'leadId' = ?
+                ORDER BY id""", leadId, leadId);
+        assertThat(outbox).hasSize(2);
+        assertThat(outbox.get(0)).containsEntry("topic", Topics.LEAD)
+                .containsEntry("event_type", EventTypes.LEAD_CREATED);
+        assertThat((String) outbox.get(0).get("payload"))
+                // jsonb text: a space after each colon.
+                .contains("\"source\": \"CONTACT_REVEAL\"", "\"phoneVerified\": true",
+                        "\"promotionToken\": \"v1.promo-token-from-a-sponsored-card\"")
+                .doesNotContain("9876543210", "9812300001");
+        assertThat(outbox.get(1)).containsEntry("topic", Topics.NOTIFICATION);
+        assertThat((String) outbox.get(1).get("payload"))
+                .contains("lead.contact_revealed", sellerId.toString(), "lead:" + leadId + ":revealed")
+                .doesNotContain("9876543210", "9812300001");
+
+        // The seller's CRM shows where the lead came from.
+        mvc.perform(get("/api/v1/leads")
+                        .header("Authorization", TestTokens.bearer(TestTokens.user(sellerId, Role.OWNER))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].id").value(leadId))
+                .andExpect(jsonPath("$.content[0].source").value("CONTACT_REVEAL"));
+
+        // An enquiry cannot pass itself off as a reveal, and is not folded into one.
+        mvc.perform(post("/api/v1/properties/{id}/leads", listingId).header("Authorization", bearer(buyerId))
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"name":"Arjun","email":"arjun@example.test","phone":"+919812300001",
+                                 "message":"Can I visit?","source":"contact_reveal"}"""))
+                .andExpect(status().isCreated());
+        assertThat(jdbc.queryForList("SELECT source FROM leads WHERE listing_id = ? ORDER BY created_at",
+                String.class, listingId)).containsExactly("CONTACT_REVEAL", "WEB");
+
+        // RENTED: gone for reveals too.
+        publish(snapshot(listingId, sellerId, 2, PropertyStatus.RENTED, "2BHK in HSR Layout"));
+        await().atMost(Duration.ofSeconds(60)).until(() -> "RENTED".equals(jdbc.queryForObject(
+                "SELECT status FROM listing_ref WHERE id = ?", String.class, listingId)));
+        mvc.perform(post(REVEAL, listingId).header("Authorization", bearer(buyerId)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("listing_not_found"));
+
+        // Neither number reaches the log.
+        assertThat(output).doesNotContain("9876543210").doesNotContain("9812300001");
+    }
+
+    @Test
+    void theEleventhDistinctRevealInAnHourIsRateLimitedButRepeatsStayFree() throws Exception {
+        UUID agentId = UUID.randomUUID();
+        UUID buyerId = UUID.randomUUID();
+        publishUser(new UserChanged(agentId, "agent@example.test", "Kiran Mehta", "9876500001", true, Role.AGENT,
+                true, true, "Mehta Realty", null, null), 1);
+        publishUser(new UserChanged(buyerId, "buyer@example.test", "Buyer", "+919812300009", true, Role.SEEKER,
+                true, true, null, null, null), 1);
+        List<UUID> listingIds = new java.util.ArrayList<>();
+        for (int i = 0; i < 11; i++) {
+            UUID id = UUID.randomUUID();
+            listingIds.add(id);
+            publish(snapshot(id, agentId, 1, PropertyStatus.ACTIVE, "Flat " + i));
+        }
+        awaitReplicated(listingIds.getLast(), agentId, buyerId);
+        await().atMost(Duration.ofSeconds(60)).until(() -> jdbc.queryForObject(
+                "SELECT count(*) FROM listing_ref WHERE owner_id = ?", Long.class, agentId) == 11);
+
+        for (int i = 0; i < 10; i++) {
+            mvc.perform(post(REVEAL, listingIds.get(i)).header("Authorization", bearer(buyerId)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.seller.type").value("AGENT"))
+                    .andExpect(jsonPath("$.seller.displayName").value("Mehta Realty"))
+                    .andExpect(jsonPath("$.phone").value("+919876500001"));
+        }
+        String retryAfter = mvc.perform(post(REVEAL, listingIds.get(10)).header("Authorization", bearer(buyerId)))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("rate_limited"))
+                .andExpect(header().exists("Retry-After"))
+                .andReturn().getResponse().getHeader("Retry-After");
+        assertThat(Long.parseLong(retryAfter)).isBetween(1L, 3600L);
+        // Already revealed: still answered.
+        mvc.perform(post(REVEAL, listingIds.getFirst()).header("Authorization", bearer(buyerId)))
+                .andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE seeker_id = ?", Long.class, buyerId))
+                .isEqualTo(10L);
+    }
+
+    @Test
+    void aSellerWithoutANumberTakesEnquiriesAndAnUnknownSellerFailsClosed() throws Exception {
+        UUID emailOnlySeller = UUID.randomUUID();
+        UUID unknownSeller = UUID.randomUUID();
+        UUID buyerId = UUID.randomUUID();
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        publishUser(new UserChanged(emailOnlySeller, "mail@example.test", "Mail Only", null, false, Role.OWNER,
+                true, true, null, null, null), 1);
+        publishUser(new UserChanged(buyerId, "b2@example.test", "B", "+919812300010", true, Role.SEEKER, true,
+                true, null, null, null), 1);
+        publish(snapshot(first, emailOnlySeller, 1, PropertyStatus.ACTIVE, "Studio"));
+        publish(snapshot(second, unknownSeller, 1, PropertyStatus.ACTIVE, "Villa"));
+        awaitReplicated(first, emailOnlySeller, buyerId);
+        await().atMost(Duration.ofSeconds(60)).until(() -> jdbc.queryForObject(
+                "SELECT count(*) FROM listing_ref WHERE id = ?", Long.class, second) == 1);
+
+        mvc.perform(post(REVEAL, first).header("Authorization", bearer(buyerId)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("seller_enquiries_only"));
+        mvc.perform(post(REVEAL, second).header("Authorization", bearer(buyerId)))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("temporarily_unavailable"));
+        // A listing not replicated here, with listing-service unreachable (as in this test): fails closed.
+        mvc.perform(post(REVEAL, UUID.randomUUID()).header("Authorization", bearer(buyerId)))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("temporarily_unavailable"));
+        // A token longer than the contract allows.
+        mvc.perform(post(REVEAL, first).header("Authorization", bearer(buyerId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"promotionToken\":\"" + "x".repeat(513) + "\"}"))
+                .andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE seeker_id = ?", Long.class, buyerId))
+                .isZero();
+    }
+
+    private static final String REVEAL = "/api/v1/properties/{id}/contact-reveal";
+
+    private static String bearer(UUID userId) {
+        return TestTokens.bearer(TestTokens.user(userId, Role.SEEKER));
+    }
+
+    private void publishUser(UserChanged user, long version) throws Exception {
+        EventEnvelope envelope = codec.envelope(EventTypes.USER_UPDATED, user.userId().toString(), version, user);
+        kafka.send(Topics.USER, user.userId().toString(), codec.write(envelope)).get();
+    }
+
+    private void awaitReplicated(UUID listingId, UUID... userIds) {
+        await().atMost(Duration.ofSeconds(60)).until(() -> jdbc.queryForObject(
+                "SELECT count(*) FROM listing_ref WHERE id = ?", Long.class, listingId) == 1
+                && java.util.Arrays.stream(userIds).allMatch(id -> jdbc.queryForObject(
+                        "SELECT count(*) FROM user_contacts WHERE user_id = ?", Long.class, id) == 1));
     }
 
     private void publish(ListingSnapshot snapshot) throws Exception {

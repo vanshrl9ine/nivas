@@ -81,6 +81,10 @@ public class TemplateRegistry {
                     "Someone is interested in your listing \"{{listingTitle}}\" in {{city}}. "
                             + "Sellers who reply within an hour are far more likely to close. "
                             + "Open your leads to respond.")),
+            Map.entry("lead.contact_revealed", new Template(
+                    "A buyer viewed your number for {{listingTitle}}",
+                    "A signed-in buyer with a verified phone viewed your number for \"{{listingTitle}}\" "
+                            + "in {{city}}. Expect a call; the enquiry is in your leads.")),
             Map.entry("lead.follow-up", new Template(
                     "Follow up: {{listingTitle}}",
                     "Reminder to follow up on the enquiry for \"{{listingTitle}}\". {{note}}")),

@@ -1,0 +1,156 @@
+package com.nivas.contact;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import com.nivas.common.exception.NotFoundException;
+import com.nivas.common.exception.ServiceUnavailableException;
+import com.nivas.common.ratelimit.RateLimiter;
+import com.nivas.contact.ContactRevealDtos.ContactRevealResponse;
+import com.nivas.contact.ContactRevealDtos.Seller;
+import com.nivas.contact.ContactRevealErrors.ListingNotFound;
+import com.nivas.contact.ContactRevealErrors.OwnListing;
+import com.nivas.contact.ContactRevealErrors.PhoneVerificationRequired;
+import com.nivas.contact.ContactRevealErrors.SellerEnquiriesOnly;
+import com.nivas.contact.ContactRevealErrors.TemporarilyUnavailable;
+import com.nivas.lead.LeadEvents;
+import com.nivas.lead.LeadRepository;
+import com.nivas.lead.domain.Lead;
+import com.nivas.listing.ListingDirectory;
+import com.nivas.listing.ListingRef;
+import com.nivas.listing.ListingRefRepository;
+import com.nivas.users.UserContacts;
+import com.nivas.users.UserContacts.UserContact;
+
+/**
+ * Contact reveal (§3.5, DEC-01): a signed-in user with a verified phone sees
+ * the seller's number, and the seller gets a lead.
+ *
+ * <p>Order of checks: the caller's own verification first (it costs nothing and
+ * answers most refusals), then the listing, then the seller. A repeat reveal of
+ * the same listing within 30 days is answered from the record, costs no quota
+ * and creates no lead; only a counted reveal takes from the limits (10 an hour,
+ * 30 a day per user).
+ *
+ * <p>Neither number is ever logged: log lines carry ids only.
+ */
+@Service
+public class ContactRevealService {
+
+    static final Duration FREE_REPEAT_WINDOW = Duration.ofDays(30);
+    static final int HOURLY_LIMIT = 10;
+    static final int DAILY_LIMIT = 30;
+    /** The dedupe key of reveal leads: apart from "u:" enquiries, so an enquiry is never folded into a reveal. */
+    static final String DEDUPE_PREFIX = "r:";
+
+    private static final Logger log = LoggerFactory.getLogger(ContactRevealService.class);
+
+    private final UserContacts users;
+    private final ListingDirectory listingDirectory;
+    private final ListingRefRepository listings;
+    private final ContactReveals reveals;
+    private final LeadRepository leads;
+    private final LeadEvents events;
+    private final RateLimiter rateLimiter;
+    private final TransactionTemplate transactions;
+    private final Clock clock;
+
+    public ContactRevealService(UserContacts users, ListingDirectory listingDirectory, ListingRefRepository listings,
+            ContactReveals reveals, LeadRepository leads, LeadEvents events, RateLimiter rateLimiter,
+            TransactionTemplate transactions, Clock clock) {
+        this.users = users;
+        this.listingDirectory = listingDirectory;
+        this.listings = listings;
+        this.reveals = reveals;
+        this.leads = leads;
+        this.events = events;
+        this.rateLimiter = rateLimiter;
+        this.transactions = transactions;
+        this.clock = clock;
+    }
+
+    /** Not {@code @Transactional}: the listing check may call listing-service. */
+    public ContactRevealResponse reveal(UUID listingId, UUID userId, String promotionToken) {
+        UserContact seeker = users.find(userId)
+                .filter(UserContact::enabled)
+                .filter(UserContact::hasVerifiedPhone)
+                .orElseThrow(PhoneVerificationRequired::new);
+
+        ListingRef listing = liveListing(listingId);
+        if (listing.isOwnedBy(userId)) {
+            throw new OwnListing();
+        }
+        // Fails closed: without the seller's record there is nothing true to show.
+        UserContact seller = users.find(listing.getOwnerId()).orElseThrow(() -> {
+            log.warn("Reveal on listing {}: seller {} not in the user replica", listingId, listing.getOwnerId());
+            return new TemporarilyUnavailable();
+        });
+        if (!seller.enabled()) {
+            throw new ListingNotFound();
+        }
+        if (seller.phone() == null || seller.phone().isBlank()) {
+            throw new SellerEnquiriesOnly();
+        }
+
+        // Microseconds: what Postgres stores, so a repeat answers the same revealedAt.
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        Instant since = now.minus(FREE_REPEAT_WINDOW);
+        Optional<Instant> earlier = reveals.revealedSince(userId, listingId, since);
+        if (earlier.isPresent()) {
+            return answer(listing, seller, earlier.get());
+        }
+
+        String subject = userId.toString();
+        rateLimiter.consume("contact-reveal-day", subject, DAILY_LIMIT, Duration.ofDays(1));
+        rateLimiter.consume("contact-reveal-hour", subject, HOURLY_LIMIT, Duration.ofHours(1));
+
+        Instant revealedAt = transactions.execute(status -> reveals.claim(userId, listingId, now, since)
+                .map(revealId -> {
+                    ListingRef current = listings.findById(listingId).orElse(listing);
+                    Lead lead = leads.saveAndFlush(new Lead(current, userId, leadName(seeker), seeker.email(),
+                            seeker.phone(), null, Lead.SOURCE_CONTACT_REVEAL, null, DEDUPE_PREFIX + userId));
+                    reveals.attachLead(revealId, lead.getId());
+                    events.revealed(lead, blankToNull(promotionToken));
+                    log.info("Contact reveal on listing {} created lead {}", listingId, lead.getId());
+                    return now;
+                })
+                // A concurrent click counted it first: this one is the free repeat.
+                .orElseGet(() -> reveals.revealedSince(userId, listingId, since).orElse(now)));
+        return answer(listing, seller, revealedAt);
+    }
+
+    private ListingRef liveListing(UUID listingId) {
+        try {
+            return listingDirectory.requireEnquirable(listingId);
+        } catch (NotFoundException ex) {
+            throw new ListingNotFound();
+        } catch (ServiceUnavailableException ex) {
+            throw new TemporarilyUnavailable();
+        }
+    }
+
+    private static ContactRevealResponse answer(ListingRef listing, UserContact seller, Instant revealedAt) {
+        String type = SellerCard.type(listing.getSellerType(), seller);
+        String phone = SellerCard.e164(seller.phone());
+        return new ContactRevealResponse(phone, SellerCard.display(phone), SellerCard.whatsappUrl(phone),
+                new Seller(SellerCard.displayName(seller, type), type), null, revealedAt);
+    }
+
+    private static String leadName(UserContact seeker) {
+        String name = seeker.fullName() == null ? "" : seeker.fullName().strip();
+        return name.isEmpty() ? "Nivas user" : name;
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.strip();
+    }
+}

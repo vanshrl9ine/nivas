@@ -33,6 +33,12 @@ import jakarta.persistence.Table;
 @Table(name = "leads")
 public class Lead extends AuditableEntity {
 
+    /**
+     * The {@code source} of a lead created by a contact reveal (BE3-03). Set only
+     * by lead-service itself: an enquiry that claims it is stored as {@code WEB}.
+     */
+    public static final String SOURCE_CONTACT_REVEAL = "CONTACT_REVEAL";
+
     @Id
     @GeneratedValue
     @Column(name = "id", nullable = false, updatable = false)
@@ -49,8 +55,8 @@ public class Lead extends AuditableEntity {
     @Column(name = "name", nullable = false, length = 120)
     private String name;
 
-    /** citext, so Hibernate needs the explicit definition. */
-    @Column(name = "email", nullable = false, columnDefinition = "citext")
+    /** citext, so Hibernate needs the explicit definition. Null only on a reveal by a phone-only account. */
+    @Column(name = "email", columnDefinition = "citext")
     private String email;
 
     @Column(name = "phone", nullable = false, length = 20)
@@ -175,6 +181,10 @@ public class Lead extends AuditableEntity {
 
     public String getSource() {
         return source;
+    }
+
+    public boolean isContactReveal() {
+        return SOURCE_CONTACT_REVEAL.equals(source);
     }
 
     public String getIdempotencyKey() {

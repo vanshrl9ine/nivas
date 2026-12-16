@@ -125,11 +125,20 @@ public class LeadService {
         // Re-read inside the transaction so the event carries the replica as committed.
         ListingRef current = listings.findById(listing.getId()).orElse(listing);
         Lead lead = new Lead(current, seekerId, request.name().trim(), request.email().trim(),
-                request.phone().trim(), request.message(), request.source(), idempotencyKey, naturalKey);
+                request.phone().trim(), request.message(), enquirySource(request.source()), idempotencyKey,
+                naturalKey);
         Lead saved = leadRepository.saveAndFlush(lead);
         events.created(saved);
         log.info("Lead {} captured for listing {}", saved.getId(), listing.getId());
         return saved;
+    }
+
+    /** A client may label its enquiry, but cannot pass it off as a contact reveal. */
+    static String enquirySource(String requested) {
+        if (requested == null || requested.isBlank() || Lead.SOURCE_CONTACT_REVEAL.equalsIgnoreCase(requested.trim())) {
+            return null;
+        }
+        return requested.trim();
     }
 
     @Transactional(readOnly = true)

@@ -32,6 +32,7 @@ public class LeadEvents {
 
     static final String TEMPLATE_NEW = "lead.new";
     static final String TEMPLATE_FOLLOW_UP = "lead.follow-up";
+    static final String TEMPLATE_CONTACT_REVEALED = "lead.contact_revealed";
     static final String CHANNEL_IN_APP = "IN_APP";
 
     private final OutboxRecorder outbox;
@@ -49,6 +50,24 @@ public class LeadEvents {
                         "lead:" + lead.getId() + ":owner",
                         TEMPLATE_NEW,
                         listing.getOwnerId(),
+                        null,
+                        CHANNEL_IN_APP,
+                        params(lead)));
+    }
+
+    /**
+     * A first reveal of the seller's number (BE3-03): the lead, carrying the
+     * promotion token it arrived with, and {@code lead.contact_revealed} to the
+     * seller. The seeker's number is not in either.
+     */
+    public void revealed(Lead lead, String promotionToken) {
+        outbox.record(Topics.LEAD, EventTypes.LEAD_CREATED, lead.getListing().getId().toString(), 0,
+                payload(lead, promotionToken));
+        outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, lead.getId().toString(), 0,
+                new NotificationRequested(
+                        "lead:" + lead.getId() + ":revealed",
+                        TEMPLATE_CONTACT_REVEALED,
+                        lead.getListing().getOwnerId(),
                         null,
                         CHANNEL_IN_APP,
                         params(lead)));
@@ -79,10 +98,20 @@ public class LeadEvents {
     }
 
     static LeadEvent payload(Lead lead) {
+        return payload(lead, null);
+    }
+
+    /**
+     * {@code phoneVerified}: a reveal always comes from a verified phone; for
+     * enquiries the flag arrives with F-28 (BE3-09, BE3-13).
+     */
+    static LeadEvent payload(Lead lead, String promotionToken) {
         ListingRef listing = lead.getListing();
+        boolean reveal = lead.isContactReveal();
         return new LeadEvent(lead.getId(), listing.getId(), listing.getOwnerId(), lead.getSeekerId(),
                 lead.getStatus().name(), listing.getTitle(), listing.getCity(), lead.getCreatedAt(),
-                lead.getFirstRespondedAt(), lead.getVersion());
+                lead.getFirstRespondedAt(), lead.getVersion(),
+                reveal ? LeadEvent.Source.CONTACT_REVEAL : LeadEvent.Source.ENQUIRY, reveal, promotionToken);
     }
 
     private static Map<String, String> params(Lead lead) {
