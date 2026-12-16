@@ -15,8 +15,16 @@ COPY .mvn .mvn
 COPY mvnw pom.xml ./
 COPY platform platform
 COPY services services
+# The Maven wrapper downloads Maven itself, once, with no retry; with ten
+# images building at once a single dropped download failed a whole CI job.
+# The build is retried with backoff: it is safe to repeat, and whatever was
+# downloaded before the failure stays in the cache mount.
 RUN --mount=type=cache,target=/root/.m2 \
-    ./mvnw -q -B -DskipTests -pl services/${SERVICE} -am package \
+    for attempt in 1 2 3 4; do \
+        ./mvnw -q -B -DskipTests -pl services/${SERVICE} -am package && break; \
+        if [ "$attempt" = 4 ]; then exit 1; fi; \
+        echo "Build failed (attempt $attempt); retrying" >&2; sleep $((attempt * 5)); \
+    done \
     && cp services/${SERVICE}/target/${SERVICE}-*.jar /app.jar \
     && java -Djarmode=tools -jar /app.jar extract --layers --launcher --destination /layers
 
