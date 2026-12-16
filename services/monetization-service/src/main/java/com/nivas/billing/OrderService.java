@@ -205,9 +205,13 @@ public class OrderService {
     }
 
     /**
-     * Scoped surfaces need a key. It defaults to the listing's own city, or for
-     * locality inventory to the listing's own locality — selling a locality slot
-     * keyed by a city name would book a partition nobody ever reads.
+     * Scoped surfaces need a key, and it is always the listing's own city, or
+     * for locality inventory the listing's own locality — selling a locality
+     * slot keyed by a city name would book a partition nobody ever reads.
+     *
+     * <p>A client may still send {@code city}, but only to restate that scope:
+     * taken unchecked, a seller could promote a listing on another city's home
+     * page, or pay for inventory in a city that does not exist (API-8).
      */
     private String requireScopeFor(SalesPackage salesPackage, String requested, ListingRef listing) {
         boolean needsScope = salesPackage.getSlotsPerSurface().keySet().stream()
@@ -215,16 +219,20 @@ public class OrderService {
         if (!needsScope) {
             return null;
         }
-        if (requested != null && !requested.isBlank()) {
-            return requested.trim();
-        }
         boolean locality = salesPackage.getSlotsPerSurface().keySet().stream()
                 .anyMatch(surface -> surface.getScopeType() == Surface.ScopeType.LOCALITY);
-        String fallback = locality ? listing.getLocalitySlug() : listing.getCity();
-        if (fallback == null || fallback.isBlank()) {
-            throw new BadRequestException(locality ? "This package needs a locality" : "This package needs a city");
+        String own = locality ? listing.getLocalitySlug() : listing.getCity();
+        if (own == null || own.isBlank()) {
+            throw new BadRequestException(locality
+                    ? "This package promotes a listing in its locality, and this listing has none"
+                    : "This package needs a city");
         }
-        return fallback;
+        if (requested != null && !requested.isBlank() && !requested.trim().equalsIgnoreCase(own.trim())) {
+            throw new BadRequestException(locality
+                    ? "This package promotes a listing in its own locality (" + own + "), not " + requested.trim()
+                    : "This package promotes a listing in its own city (" + own + "), not " + requested.trim());
+        }
+        return own;
     }
 
     private void assertInventoryAvailable(SalesPackage salesPackage, String city) {

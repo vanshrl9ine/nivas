@@ -427,6 +427,26 @@ class BillingFlowIT {
         }
     }
 
+    /** API-8: a city slot promotes a listing on its own city's page, nowhere else. */
+    @Test
+    void aCityPlacementMustBeForTheListingsOwnCity() {
+        UUID seller = UUID.randomUUID();
+        UUID listing = UUID.randomUUID();
+        String city = "Scopepur-" + UUID.randomUUID().toString().substring(0, 8);
+        publishListing(listing, seller, 1, PropertyStatus.ACTIVE, city);
+        await().atMost(Duration.ofSeconds(30)).until(() -> listingStatus(listing) != null);
+
+        var elsewhere = post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "BOOST_CITY_HOME",
+                "propertyId", listing.toString(), "city", "Nowhere-" + UUID.randomUUID()));
+        assertThat(elsewhere.getStatusCode().value()).isEqualTo(400);
+        assertThat(elsewhere.getBody().path("detail").asString()).contains(city);
+
+        // The listing's own city, however it is cased, is fine.
+        var own = post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "BOOST_CITY_HOME",
+                "propertyId", listing.toString(), "city", " " + city.toUpperCase() + " "));
+        assertThat(own.getStatusCode().value()).as("%s", own.getBody()).isEqualTo(201);
+    }
+
     // -- expiry --------------------------------------------------------------
 
     @Test
