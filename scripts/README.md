@@ -7,6 +7,7 @@ Python 3 standard library only unless noted. Run from the repository root.
 | `smoke-api.py` | API smoke test of a deployed stack (test-strategy §2.3, QA1-A) | only with `--write` |
 | `contract/run.py` | API contract checks and the shared fixtures for qa2's mock (backlog §3; see `contract/README.md`) | only with `--write` |
 | `stubs/*.py` | Razorpay, SMS and GA Measurement Protocol stub servers on 9109/9119/9129 (see `stubs/README.md`) | no |
+| `cleanup-test-data.py` | lists test data on a shared stack (dry run); `--apply` only with DEC-07 approval (runbook `docs/runbooks/test-data-cleanup.md`, QA1-C) | only with `--apply` |
 | `seed-demo.py` | seeds the demo accounts and listings (local, CI, staging only; never production) | yes |
 | `demo-billing.py` | walks the paid-plan journey end to end against the mock gateway | yes |
 | `load-test.js` | k6 load profile (k6 is not installed here) | no |
@@ -35,7 +36,8 @@ python3 scripts/smoke-api.py --list                           # checks and the t
 - `--write` registers `e2e+qa1-<runId>-{owner,seeker}@nivas.test`, publishes `E2E qa1-<runId> smoke 2 BHK`,
   sends one signed-in enquiry, buys LISTING_5 through the signed mock webhook (`NIVAS_WEBHOOK_SECRET`, else the
   dev default), then archives the listing and deletes the accounts in a `finally` block. Until account deletion
-  exists (BE3-04) the accounts and the order stay and are printed for QA1-C. It is refused for a non-local host
+  exists (BE3-04) the accounts and the order stay; they are printed and appended to
+  `$NIVAS_RUN_DIR/test-data-left.jsonl` (no secrets) for `cleanup-test-data.py`. It is refused for a non-local host
   without `--allow-remote`, and always for `$NIVAS_PROD_HOST`.
 - Signed-in reads use the demo accounts on localhost, else `NIVAS_CONTRACT_{SEEKER,OWNER}_EMAIL` / `_PASSWORD`.
 - Budgets: a run makes about 6 searches (the shared limit is 60 a minute per IP), no OTP and no anonymous

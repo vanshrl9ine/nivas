@@ -553,7 +553,37 @@ def cleanup(ctx: SmokeCtx) -> list[str]:
     if ctx.made.get("order"):
         left.append(f"order {ctx.made['order']} (orders are kept; the account owns it)")
     ctx.made["left"] = left
+    record_leftovers(ctx)
     return left
+
+
+def leftover_manifest() -> Path:
+    """Where runs record what they could not clean, for scripts/cleanup-test-data.py (QA1-C). No secrets."""
+    import tempfile
+    base = os.environ.get("NIVAS_RUN_DIR") or str(Path(tempfile.gettempdir()) / "nivas-run")
+    return Path(base) / "test-data-left.jsonl"
+
+
+def record_leftovers(ctx: SmokeCtx) -> None:
+    items = []
+    for label in ("seeker", "owner"):
+        if ctx.made.get(f"{label}-email") and not ctx.made.get(f"{label}-deleted"):
+            items.append({"kind": "account", "email": ctx.made[f"{label}-email"]})
+    if ctx.made.get("listing") and not ctx.made.get("listing-archived"):
+        items.append({"kind": "listing", "id": ctx.made["listing"]})
+    if ctx.made.get("order"):
+        items.append({"kind": "order", "id": ctx.made["order"], "buyer": ctx.made.get("owner-email")})
+    if not items:
+        return
+    path = leftover_manifest()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"runId": ctx.run_id, "baseUrl": ctx.base_url, "script": "smoke-api.py",
+                                "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                "items": items}) + "\n")
+    except OSError as e:
+        print(f"could not record leftovers in {path}: {e}", file=sys.stderr)
 
 
 @check("smoke.write.cleanup", "archive the run's listing; no residue of this run is left in search", writes=True)
