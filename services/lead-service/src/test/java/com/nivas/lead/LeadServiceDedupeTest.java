@@ -43,6 +43,7 @@ class LeadServiceDedupeTest {
     private final LeadEvents events = mock(LeadEvents.class);
     private final TransactionTemplate tx = mock(TransactionTemplate.class);
     private final ListingRef listing = mock(ListingRef.class);
+    private final LeadNoteRepository notes = mock(LeadNoteRepository.class);
     private final UUID listingId = UUID.randomUUID();
 
     private LeadService service;
@@ -58,6 +59,7 @@ class LeadServiceDedupeTest {
         when(leads.saveAndFlush(any(Lead.class))).thenAnswer(inv -> inv.getArgument(0));
         service = new LeadService(leads, directory, listings, events, mock(JdbcTemplate.class), tx,
                 new LeadProperties(null, Duration.ofHours(24), null, null), Clock.fixed(NOW, ZoneOffset.UTC));
+        service.notes(notes);
     }
 
     @Test
@@ -71,6 +73,56 @@ class LeadServiceDedupeTest {
         assertThat(result).isSameAs(existing);
         verify(leads, never()).saveAndFlush(any());
         verifyNoInteractions(events);
+        // BE3-05: the repeat's message is kept for the seller.
+        verify(notes).saveAndFlush(org.mockito.ArgumentMatchers.argThat(note -> note.isFromEnquirer()
+                && note.getBody().equals("Is it available?") && note.getAuthorId() == null));
+    }
+
+    @Test
+    void aRepeatReopensAWorkedLeadButNotSpamAndNeverTakesBudget() {
+        Lead worked = lead("p:9876543210");
+        worked.moveTo(com.nivas.lead.domain.LeadStatus.CONTACTED);
+        when(leads.findFirstByListingIdAndDedupeKeyAndCreatedAtAfterOrderByCreatedAtDesc(listingId,
+                "p:9876543210", NOW.minus(Duration.ofHours(24)))).thenReturn(Optional.of(worked));
+        Runnable budget = mock(Runnable.class);
+
+        LeadService.Accepted accepted = service.create(listingId, request("9876543210"), null, null, budget);
+
+        assertThat(accepted.deduplicated()).isTrue();
+        assertThat(accepted.created()).isFalse();
+        assertThat(worked.getStatus()).isEqualTo(com.nivas.lead.domain.LeadStatus.NEW);
+        verify(events).updated(worked);
+        verify(budget, never()).run();
+
+        Lead spam = lead("p:9000000000");
+        spam.moveTo(com.nivas.lead.domain.LeadStatus.SPAM);
+        when(leads.findFirstByListingIdAndDedupeKeyAndCreatedAtAfterOrderByCreatedAtDesc(listingId,
+                "p:9000000000", NOW.minus(Duration.ofHours(24)))).thenReturn(Optional.of(spam));
+        service.create(listingId, request("9000000000"), null, null, budget);
+        assertThat(spam.getStatus()).isEqualTo(com.nivas.lead.domain.LeadStatus.SPAM);
+        verify(budget, never()).run();
+    }
+
+    @Test
+    void onlyANewLeadTakesBudgetAndASpentBudgetWritesNothing() {
+        Runnable budget = mock(Runnable.class);
+        LeadService.Accepted accepted = service.create(listingId, request("9111111111"), null, null, budget);
+        assertThat(accepted.created()).isTrue();
+        verify(budget).run();
+
+        org.mockito.Mockito.doThrow(new IllegalStateException("429")).when(budget).run();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.create(listingId, request("9222222222"),
+                null, null, budget)).hasMessage("429");
+        verify(leads, org.mockito.Mockito.times(1)).saveAndFlush(any(Lead.class));
+
+        // An unknown listing is refused before any budget is asked for.
+        UUID unknown = UUID.randomUUID();
+        when(directory.requireEnquirable(unknown)).thenThrow(com.nivas.common.exception.NotFoundException.of(
+                "Listing", unknown));
+        Runnable untouched = mock(Runnable.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.create(unknown, request("9333333333"),
+                null, null, untouched)).isInstanceOf(com.nivas.common.exception.NotFoundException.class);
+        verify(untouched, never()).run();
     }
 
     @Test

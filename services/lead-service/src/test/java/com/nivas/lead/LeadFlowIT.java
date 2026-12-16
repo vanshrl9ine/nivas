@@ -72,7 +72,11 @@ class LeadFlowIT {
      * says otherwise; the snapshot fallback {@code /internal/listings/{id}} answers 503 ("unreachable").
      */
     static final Set<UUID> PRIVATE_ADDRESS = ConcurrentHashMap.newKeySet();
+    /** Listings whose seller takes enquiries only (F-46). */
+    static final Set<UUID> ENQUIRIES_ONLY = ConcurrentHashMap.newKeySet();
     static final Set<UUID> CONTACT_FAILING = ConcurrentHashMap.newKeySet();
+    /** Ids listing-service answers 404 for (otherwise its snapshot endpoint is "unreachable", 503). */
+    static final Set<UUID> UNKNOWN_LISTINGS = ConcurrentHashMap.newKeySet();
     static final HttpServer LISTING = listingStub();
 
     @DynamicPropertySource
@@ -99,13 +103,18 @@ class LeadFlowIT {
                     status = 200;
                     json = "{\"access_token\":\"" + TestTokens.service("lead-service")
                             + "\",\"token_type\":\"Bearer\",\"expires_in\":3600}";
+                } else if (path.startsWith("/internal/listings/") && UNKNOWN_LISTINGS.stream()
+                        .anyMatch(id -> path.equals("/internal/listings/" + id))) {
+                    status = 404;
                 } else if (contact.matches()) {
                     UUID id = UUID.fromString(contact.group(1));
                     if (CONTACT_FAILING.contains(id)) {
                         status = 500;
                     } else {
                         status = 200;
-                        json = "{\"status\":\"ACTIVE\",\"contactPreference\":\"PHONE_AND_ENQUIRY\",\"addressVisibility\":\""
+                        json = "{\"status\":\"ACTIVE\",\"contactPreference\":\""
+                                + (ENQUIRIES_ONLY.contains(id) ? "ENQUIRY_ONLY" : "PHONE_AND_ENQUIRY")
+                                + "\",\"addressVisibility\":\""
                                 + (PRIVATE_ADDRESS.contains(id) ? "PRIVATE" : "PUBLIC")
                                 + "\",\"addressLine\":\"14, 3rd Main, HSR Layout\",\"pincode\":\"560102\"}";
                     }
@@ -170,12 +179,13 @@ class LeadFlowIT {
                 .andReturn().getResponse().getContentAsString();
         String leadId = json.replaceAll(".*\"id\"\\s*:\\s*\"([^\"]+)\".*", "$1");
 
-        // Same seeker, same listing, minutes later: folded into the first lead.
+        // Same seeker, same listing, minutes later: added to the first lead (BE3-05: 200, deduplicated).
         mvc.perform(post("/api/v1/properties/{id}/leads", listingId)
                         .header("Authorization", userToken)
                         .contentType(MediaType.APPLICATION_JSON).content(body))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.id").value(leadId));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(leadId))
+                .andExpect(jsonPath("$.deduplicated").value(true));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE listing_id = ?", Long.class, listingId))
                 .isEqualTo(1L);
 
@@ -184,11 +194,22 @@ class LeadFlowIT {
                 WHERE payload -> 'payload' ->> 'leadId' = ?
                    OR payload -> 'payload' -> 'params' ->> 'leadId' = ?
                 ORDER BY id""", leadId, leadId);
-        assertThat(outbox).hasSize(4);
+        assertThat(outbox).hasSize(6);
         assertThat(outbox.get(0))
                 .containsEntry("topic", Topics.LEAD)
                 .containsEntry("event_type", EventTypes.LEAD_CREATED)
                 .containsEntry("aggregate_id", listingId.toString());
+        // BE3-17: the signed-in seeker's receipt, in the app and by email: nothing about the seller, not even
+        // the seller's own title.
+        assertThat(outbox.subList(4, 6)).extracting(row -> (String) row.get("payload")).satisfiesExactly(
+                inApp -> assertThat(inApp).contains("\"channel\": \"IN_APP\"",
+                        "\"dedupeKey\": \"lead:" + leadId + ":enquiry_sent\""),
+                email -> assertThat(email).contains("\"channel\": \"EMAIL\"",
+                        "\"dedupeKey\": \"lead:" + leadId + ":enquiry_sent:email\""));
+        assertThat(outbox.subList(4, 6)).allSatisfy(row -> assertThat((String) row.get("payload"))
+                .contains("\"template\": \"lead.enquiry_sent\"", "\"recipientId\": \"" + seekerId + "\"",
+                        "\"city\": \"Bengaluru\"")
+                .doesNotContain(ownerId.toString(), "2BHK in Indiranagar", "leadPhone", "asha@example.test"));
         assertThat((String) outbox.get(0).get("payload"))
                 .contains(ownerId.toString(), seekerId.toString(), "2BHK in Indiranagar")
                 // Contact details stay in lead-service.
@@ -238,12 +259,16 @@ class LeadFlowIT {
 
         mvc.perform(get("/api/v1/me/enquiries").header("Authorization", userToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.content.length()").value(1))
-                .andExpect(jsonPath("$.content[0].id").value(leadId))
-                .andExpect(jsonPath("$.content[0].propertyId").value(listingId.toString()))
-                .andExpect(jsonPath("$.content[0].propertyTitle").value("3BHK in Baner"))
-                .andExpect(jsonPath("$.content[0].createdAt").exists())
-                .andExpect(jsonPath("$.content[0].status").doesNotExist());
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(leadId))
+                .andExpect(jsonPath("$[0].type").value("ENQUIRY"))
+                .andExpect(jsonPath("$[0].message").value("Visit Sunday?"))
+                .andExpect(jsonPath("$[0].listing.id").value(listingId.toString()))
+                .andExpect(jsonPath("$[0].listing.title").value("3BHK in Baner"))
+                .andExpect(jsonPath("$[0].listing.live").value(true))
+                .andExpect(jsonPath("$[0].revealedPhone").doesNotExist())
+                .andExpect(jsonPath("$[0].createdAt").exists())
+                .andExpect(jsonPath("$[0].status").doesNotExist());
 
         mvc.perform(get("/api/v1/me/enquiries")).andExpect(status().isUnauthorized());
     }
@@ -465,6 +490,184 @@ class LeadFlowIT {
                 .isZero();
     }
 
+    /**
+     * Review B1-W2-3: a deactivated seller's listing may still be live in the replica until listing-service takes it
+     * down; it takes no enquiries (404, like a listing that is gone), and no lead is written.
+     */
+    @Test
+    void aDeactivatedSellersListingTakesNoEnquiries() throws Exception {
+        UUID sellerId = UUID.randomUUID();
+        UUID listingId = UUID.randomUUID();
+        publishUser(new UserChanged(sellerId, "gone@example.test", "Gone Seller", "+919876500023", true, Role.OWNER,
+                true, true, null, null, null), 1);
+        publish(snapshot(listingId, sellerId, 1, PropertyStatus.ACTIVE, "2BHK in Aundh"));
+        awaitReplicated(listingId, sellerId);
+        String enquiry = """
+                {"name":"Ravi","email":"ravi.b1w23@example.test","phone":"+919812300023","message":"Available?"}""";
+        mvc.perform(post("/api/v1/properties/{id}/leads", listingId)
+                        .contentType(MediaType.APPLICATION_JSON).content(enquiry))
+                .andExpect(status().isCreated());
+
+        // Deactivated: identity publishes the account scrubbed and disabled.
+        publishUser(new UserChanged(sellerId, null, null, null, false, Role.OWNER, false, false, null, null, null),
+                2);
+        await().atMost(Duration.ofSeconds(60)).until(() -> !jdbc.queryForObject(
+                "SELECT enabled FROM user_contacts WHERE user_id = ?", Boolean.class, sellerId));
+        mvc.perform(post("/api/v1/properties/{id}/leads", listingId)
+                        .contentType(MediaType.APPLICATION_JSON).content(enquiry.replace("23\"", "24\"")
+                                .replace("b1w23", "b1w24")))
+                .andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE listing_id = ?", Long.class, listingId))
+                .isEqualTo(1L);
+    }
+
+    /** BE3-05: lead counts for the owner's listings; a repeat enquiry is kept; budget only for new leads. */
+    @Test
+    void countsMatchTheInboxAndARepeatEnquiryIsKeptWithoutUsingBudget() throws Exception {
+        UUID ownerId = UUID.randomUUID();
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        UUID someoneElses = UUID.randomUUID();
+        publish(snapshot(first, ownerId, 1, PropertyStatus.ACTIVE, "2BHK in Baner"));
+        publish(snapshot(second, ownerId, 1, PropertyStatus.ACTIVE, "3BHK in Aundh"));
+        publish(snapshot(someoneElses, UUID.randomUUID(), 1, PropertyStatus.ACTIVE, "Villa"));
+        awaitReplicated(first);
+        awaitReplicated(second);
+        awaitReplicated(someoneElses);
+
+        UUID seeker = UUID.randomUUID();
+        String seekerToken = bearer(seeker);
+        String enquiry = """
+                {"name":"Ravi","email":"ravi@example.test","phone":"+919812345005","message":"%s"}""";
+        String leadId = com.jayway.jsonpath.JsonPath.read(mvc.perform(post("/api/v1/properties/{id}/leads", first)
+                        .header("Authorization", seekerToken).header("Idempotency-Key", "k-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(enquiry.formatted("Is it available?")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.deduplicated").doesNotExist())
+                .andReturn().getResponse().getContentAsString(), "$.id");
+        // The same request again (same Idempotency-Key) is a replay: same lead, no budget used.
+        for (int i = 0; i < 6; i++) {
+            mvc.perform(post("/api/v1/properties/{id}/leads", first)
+                            .header("Authorization", seekerToken).header("Idempotency-Key", "k-1")
+                            .contentType(MediaType.APPLICATION_JSON).content(enquiry.formatted("Is it available?")))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.id").value(leadId));
+        }
+        // The seller marks it contacted; the buyer asks again: 200, kept, back to NEW.
+        String ownerToken = TestTokens.bearer(TestTokens.user(ownerId, Role.OWNER));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/api/v1/leads/{id}",
+                        leadId).header("Authorization", ownerToken).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CONTACTED\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/v1/properties/{id}/leads", first)
+                        .header("Authorization", seekerToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(enquiry.formatted("Can I visit on Sunday?")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(leadId))
+                .andExpect(jsonPath("$.deduplicated").value(true))
+                .andExpect(jsonPath("$.status").value("NEW"));
+        mvc.perform(get("/api/v1/leads/{id}/notes", leadId).header("Authorization", ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].body").value("Can I visit on Sunday?"))
+                .andExpect(jsonPath("$[0].fromEnquirer").value(true));
+        mvc.perform(get("/api/v1/leads").header("Authorization", ownerToken))
+                .andExpect(jsonPath("$.content[0].message").value("Is it available?"));
+        // Unknown listings answer 404 however often: no budget is taken for them.
+        UUID unknown = UUID.randomUUID();
+        UNKNOWN_LISTINGS.add(unknown);
+        for (int i = 0; i < 6; i++) {
+            mvc.perform(post("/api/v1/properties/{id}/leads", unknown)
+                            .header("Authorization", seekerToken)
+                            .contentType(MediaType.APPLICATION_JSON).content(enquiry.formatted("Hello")))
+                    .andExpect(status().isNotFound());
+        }
+        // New leads do take budget: 5 an hour.
+        mvc.perform(post("/api/v1/properties/{id}/leads", second)
+                        .header("Authorization", seekerToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(enquiry.formatted("And this one?")))
+                .andExpect(status().isCreated());
+
+        mvc.perform(get("/api/v1/leads/counts").param("propertyIds", first + "," + second + "," + someoneElses)
+                        .header("Authorization", ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(jsonPath("$['" + first + "'].total").value(1))
+                .andExpect(jsonPath("$['" + first + "'].new").value(1))
+                .andExpect(jsonPath("$['" + second + "'].total").value(1))
+                .andExpect(jsonPath("$['" + someoneElses + "']").doesNotExist());
+        mvc.perform(get("/api/v1/properties/{id}/leads", first).header("Authorization", ownerToken))
+                .andExpect(jsonPath("$.totalElements").value(1));
+        String tooMany = java.util.stream.IntStream.range(0, 51).mapToObj(i -> UUID.randomUUID().toString())
+                .collect(java.util.stream.Collectors.joining(","));
+        mvc.perform(get("/api/v1/leads/counts").param("propertyIds", tooMany).header("Authorization", ownerToken))
+                .andExpect(status().isBadRequest());
+    }
+
+    /** BE3-14 (F-16, §3.6): enquiries and reveals, newest first, with listing links; a closed listing is not live. */
+    @Test
+    void myEnquiriesListEnquiriesAndRevealsWithListingLinks() throws Exception {
+        UUID sellerId = UUID.randomUUID();
+        UUID buyerId = UUID.randomUUID();
+        UUID enquired = UUID.randomUUID();
+        UUID revealed = UUID.randomUUID();
+        publishUser(new UserChanged(sellerId, "s14@example.test", "Anita Rao", "+919876500014", true,
+                Role.OWNER, true, true, null, null, null), 1);
+        publishUser(new UserChanged(buyerId, null, "Dev", "+919812300014", true, Role.SEEKER, true, false,
+                null, null, null), 1);
+        publish(roundTwoSnapshot(enquired, sellerId, 1, PropertyStatus.ACTIVE, "nvenq014", "2-bhk-in-hsr"));
+        publish(roundTwoSnapshot(revealed, sellerId, 1, PropertyStatus.ACTIVE, "nvrev014", "3-bhk-in-btm"));
+        awaitReplicated(enquired, sellerId, buyerId);
+        awaitReplicated(revealed);
+
+        mvc.perform(post("/api/v1/properties/{id}/leads", enquired).header("Authorization", bearer(buyerId))
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"name":"Dev","email":"dev@example.test","phone":"+919812300014","message":"Pets ok?"}"""))
+                .andExpect(status().isCreated());
+        mvc.perform(post(REVEAL, revealed).header("Authorization", bearer(buyerId))).andExpect(status().isOk());
+        // The enquired listing is rented out afterwards.
+        publish(roundTwoSnapshot(enquired, sellerId, 2, PropertyStatus.RENTED, "nvenq014", "2-bhk-in-hsr"));
+        await().atMost(Duration.ofSeconds(60)).until(() -> "RENTED".equals(jdbc.queryForObject(
+                "SELECT status FROM listing_ref WHERE id = ?", String.class, enquired)));
+
+        mvc.perform(get("/api/v1/me/enquiries").header("Authorization", bearer(buyerId)))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("no-store"),
+                        org.hamcrest.Matchers.containsString("private"))))
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].type").value("CONTACT_REVEAL"))
+                .andExpect(jsonPath("$[0].message").doesNotExist())
+                .andExpect(jsonPath("$[0].revealedPhone").value("+919876500014"))
+                .andExpect(jsonPath("$[0].listing.ref").value("nvrev014"))
+                .andExpect(jsonPath("$[0].listing.slug").value("3-bhk-in-btm"))
+                .andExpect(jsonPath("$[0].listing.live").value(true))
+                .andExpect(jsonPath("$[0].listing.localityName").value("Koramangala"))
+                .andExpect(jsonPath("$[0].listing.price").value(40000))
+                .andExpect(jsonPath("$[1].type").value("ENQUIRY"))
+                .andExpect(jsonPath("$[1].message").value("Pets ok?"))
+                .andExpect(jsonPath("$[1].revealedPhone").doesNotExist())
+                .andExpect(jsonPath("$[1].listing.ref").value("nvenq014"))
+                .andExpect(jsonPath("$[1].listing.live").value(false));
+        // The seller sees none of the buyer's list, and nobody else does either.
+        mvc.perform(get("/api/v1/me/enquiries").header("Authorization", bearer(sellerId)))
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    private static ListingSnapshot roundTwoSnapshot(UUID id, UUID owner, long version, PropertyStatus status,
+            String ref, String slug) {
+        Instant now = Instant.now();
+        return new ListingSnapshot(id, version, owner, status, "Bright home " + ref, "Sunny and quiet.",
+                com.nivas.contracts.listing.ListingType.RENT, com.nivas.contracts.listing.PropertyType.APARTMENT,
+                com.nivas.contracts.listing.PossessionStatus.READY_TO_MOVE, null, null,
+                com.nivas.contracts.listing.Furnishing.SEMI_FURNISHED, List.of(), (short) 2, (short) 2, (short) 1,
+                (short) 3, (short) 10, (short) 5, 900, 1100, new BigDecimal("40000"), null, null, null, null, true,
+                null, "bengaluru-koramangala", "Koramangala", "Bengaluru", "Karnataka", "560034", null, 12.93, 77.62,
+                null, false, 0L, 1, "https://img.example/1.jpg", 70, null, now, now.plus(Duration.ofDays(60)), now,
+                now, ref, slug, "bengaluru", "koramangala", com.nivas.contracts.listing.SellerType.OWNER,
+                com.nivas.contracts.listing.AddressVisibility.PUBLIC,
+                com.nivas.contracts.listing.ContactPreference.PHONE_AND_ENQUIRY, false);
+    }
+
     /** BE3-15 (F-27): a private address comes with the reveal; a failed lookup fails closed and counts nothing. */
     @Test
     void aPrivateAddressComesWithTheRevealAndAFailedLookupFailsClosed() throws Exception {
@@ -496,6 +699,44 @@ class LeadFlowIT {
                 .as("no lead without the lookup").isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE listing_id = ?", Long.class, hidden))
                 .isEqualTo(1L);
+    }
+
+    /**
+     * BE3-21 (F-46, UAT-240): a seller who takes enquiries only is never revealed, not even on a repeat after the
+     * switch, and nothing is counted; enquiries still arrive. Other listings are unchanged.
+     */
+    @Test
+    void anEnquiriesOnlySellerIsNotRevealedButTakesEnquiries() throws Exception {
+        UUID sellerId = UUID.randomUUID();
+        UUID buyerId = UUID.randomUUID();
+        UUID quiet = UUID.randomUUID();
+        UUID open = UUID.randomUUID();
+        publishUser(new UserChanged(sellerId, "s21@example.test", "Lata Nair", "+919876500021", true,
+                Role.OWNER, true, true, null, null, null), 1);
+        publishUser(new UserChanged(buyerId, null, "Om", "+919812300021", true, Role.SEEKER, true, false,
+                null, null, null), 1);
+        publish(snapshot(quiet, sellerId, 1, PropertyStatus.ACTIVE, "2BHK in Wakad"));
+        publish(snapshot(open, sellerId, 1, PropertyStatus.ACTIVE, "3BHK in Wakad"));
+        awaitReplicated(quiet, sellerId, buyerId);
+        awaitReplicated(open, sellerId, buyerId);
+
+        mvc.perform(post(REVEAL, quiet).header("Authorization", bearer(buyerId))).andExpect(status().isOk());
+        ENQUIRIES_ONLY.add(quiet);
+        mvc.perform(post(REVEAL, quiet).header("Authorization", bearer(buyerId)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("seller_enquiries_only"))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("9876500021"))));
+        mvc.perform(post(REVEAL, open).header("Authorization", bearer(buyerId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.phone").value("+919876500021"));
+
+        mvc.perform(post("/api/v1/properties/{id}/leads", quiet).header("Authorization", bearer(buyerId))
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"name":"Om","email":"om.21@example.test","phone":"+919812300021","message":"Visit?"}"""))
+                .andExpect(status().isCreated());
+        assertThat(jdbc.queryForList("SELECT source FROM leads WHERE listing_id = ? ORDER BY created_at",
+                String.class, quiet)).containsExactly("CONTACT_REVEAL", "ENQUIRY");
     }
 
     /** BE3-09 (F-08): an enquiry's promotion token is stored and forwarded; the CRM shows each lead's kind. */

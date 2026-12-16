@@ -27,6 +27,7 @@ public class LeadServiceConfig {
      */
     @Bean
     AuthorizationRules leadAuthorizationRules() {
-        return r -> r.requestMatchers(HttpMethod.POST, "/api/v1/properties/*/leads").permitAll();
+        return r -> r.requestMatchers(HttpMethod.POST, "/api/v1/properties/*/leads",
+                "/api/v1/properties/*/leads/otp").permitAll();
     }
 }

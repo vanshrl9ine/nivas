@@ -22,6 +22,8 @@ import com.nivas.notification.NotificationChannel;
 import com.nivas.notification.delivery.DeliveryDispatcher;
 import com.nivas.notification.delivery.DeliveryLog;
 import com.nivas.notification.delivery.RecipientContacts;
+import com.nivas.notification.preferences.NotificationPreferences;
+import com.nivas.notification.template.TemplateRegistry;
 
 /**
  * Turns {@code notification.requested} commands into deliveries.
@@ -51,9 +53,11 @@ public class NotificationListeners {
     private final DeliveryLog deliveries;
     private final DeliveryDispatcher dispatcher;
     private final RecipientContacts contacts;
+    private final NotificationPreferences preferences;
 
     public NotificationListeners(EventCodec codec, InboxGuard inbox, DeliveryLog deliveries,
-            DeliveryDispatcher dispatcher, RecipientContacts contacts) {
+            DeliveryDispatcher dispatcher, RecipientContacts contacts, NotificationPreferences preferences) {
+        this.preferences = preferences;
         this.codec = codec;
         this.inbox = inbox;
         this.deliveries = deliveries;
@@ -89,6 +93,12 @@ public class NotificationListeners {
                 : "event:" + event.eventId();
         String template = request.template() == null ? "unknown" : request.template();
 
+        // BE3-17: the recipient's preferences for this template's category and channel.
+        if (!preferences.allows(request.recipientId(), TemplateRegistry.category(template), channel)) {
+            deliveries.enqueueSkipped(dedupeKey, template, channel, request.recipientId(), event.eventId());
+            log.debug("Notification {} ({}) turned off by the recipient", dedupeKey, template);
+            return;
+        }
         Optional<UUID> created = deliveries.enqueue(dedupeKey, template, channel, request.recipientId(),
                 request.address(), request.params(), event.eventId());
         if (created.isEmpty()) {

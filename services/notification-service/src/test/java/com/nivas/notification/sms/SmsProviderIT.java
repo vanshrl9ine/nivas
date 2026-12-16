@@ -116,6 +116,12 @@ class SmsProviderIT {
     @Autowired
     private EventCodec codec;
 
+    @Autowired
+    private org.springframework.data.redis.core.StringRedisTemplate redis;
+
+    @Autowired
+    private SmsProperties smsProperties;
+
     private String phone;
 
     @BeforeEach
@@ -237,6 +243,28 @@ class SmsProviderIT {
         // Other numbers are not affected.
         String other = "+9197" + String.format("%08d", ThreadLocalRandom.current().nextInt(100_000_000));
         sendCode("SIGN_IN", other, "100010", "otp:LOGIN:" + UUID.randomUUID()).andExpect(status().isAccepted());
+    }
+
+    /** Review B3-W1-9: past 80% of the platform cap only sign-in codes still go out. */
+    @Test
+    void theLastFifthOfThePlatformCapIsKeptForSignInCodes() throws Exception {
+        String platform = "nivas:sms:cap:platform";
+        String before = redis.opsForValue().get(platform);
+        try {
+            redis.opsForValue().set(platform, Integer.toString((int) (smsProperties.dailyCap() * 0.8)),
+                    java.time.Duration.ofMinutes(5));
+            sendCode("VERIFY_PHONE", phone, "200001", "otp:VERIFY_PHONE:" + UUID.randomUUID())
+                    .andExpect(status().isServiceUnavailable());
+            sendCode("SIGN_IN", phone, "200002", "otp:LOGIN:" + UUID.randomUUID())
+                    .andExpect(status().isAccepted());
+            assertThat(sent()).hasSize(1);
+        } finally {
+            if (before == null) {
+                redis.delete(platform);
+            } else {
+                redis.opsForValue().set(platform, before, java.time.Duration.ofDays(1));
+            }
+        }
     }
 
     @Test

@@ -151,6 +151,11 @@ python3 scripts/uat/vendors.py --service-jar services/monetization-service/targe
 - Accounts `e2e+qa1uat-<run>-<role>@nivas.test` with fake phones `+91 90000 001xx`; listings `UAT qa1-<run> …`
   archived by the teardown row; leftovers go to the manifest. `--artifacts` keeps the Mailpit messages read and
   the stubs' request logs. Waiting rows are in `uat/vendors-pending.json`.
+- UAT-235 needs monetization with `NIVAS_GA_MP_ENABLED=true`, `NIVAS_GA_MEASUREMENT_ID`, `NIVAS_GA_API_SECRET` and
+  `NIVAS_GA_MP_BASE_URL` at the GA stub (DEC-89). Every UAT checkout sends `analytics.gaClientId`; the row waits up
+  to 30 s for the 10 s poller and expects one `purchase` for the paid order carrying that client id.
+- Billing notices go out on IN_APP and EMAIL (`<key>:email`): count per channel when checking one notice per
+  receipt or refund. Admin placement cancels send `{"reason": …}` (B2-W2-6).
 
 ## SSR load and rate-limit check (`ssr-load.mjs`, QA1-F)
 

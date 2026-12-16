@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,6 +13,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.nivas.billing.details.BillingDetails;
+import com.nivas.billing.details.BillingDetailsRepository;
 import com.nivas.billing.domain.PaymentOrder;
 import com.nivas.config.BillingProperties;
 
@@ -34,10 +37,13 @@ public class InvoiceService {
     private final InvoiceRepository invoices;
     private final JdbcClient jdbc;
     private final BillingProperties settings;
+    private final BillingDetailsRepository billingDetails;
     private final Clock clock;
 
-    public InvoiceService(InvoiceRepository invoices, JdbcClient jdbc, BillingProperties settings, Clock clock) {
+    public InvoiceService(InvoiceRepository invoices, JdbcClient jdbc, BillingProperties settings,
+            BillingDetailsRepository billingDetails, Clock clock) {
         this.invoices = invoices;
+        this.billingDetails = billingDetails;
         this.jdbc = jdbc;
         this.settings = settings;
         this.clock = clock;
@@ -54,19 +60,25 @@ public class InvoiceService {
         String financialYear = InvoiceNumbering.financialYear(LocalDate.ofInstant(issuedAt, INDIA));
         long sequence = nextSequence(financialYear);
 
-        String sellerState = settings.homeState();
-        String placeOfSupply = order.getBuyerState() == null || order.getBuyerState().isBlank()
-                ? sellerState
-                : order.getBuyerState().trim();
+        // Both parties as they are now (BE2-21): the invoice keeps these copies,
+        // so a later edit of either only affects the next one.
+        Optional<BillingDetails> buyer = billingDetails.find(order.getUserId());
+        String sellerStateCode = settings.gstStateCode();
+        String placeOfSupplyCode = placeOfSupply(buyer.orElse(null), order.getBuyerState(), sellerStateCode);
         GstBreakdown gst = GstBreakdown.inclusive(order.getAmountPaise(), settings.gstRatePercent(),
-                sameState(sellerState, placeOfSupply));
+                sellerStateCode.equals(placeOfSupplyCode));
+        Invoice.Parties parties = new Invoice.Parties(sellerStateCode, placeOfSupplyCode, settings.gstin(),
+                settings.legalName(), settings.registeredAddress(),
+                buyer.map(BillingDetails::legalName).orElse(null),
+                buyer.map(BillingDetails::gstin).orElse(null),
+                buyer.map(BillingDetails::addressOneLine).orElse(null));
 
         Invoice invoice = invoices.save(new Invoice(order.getId(), order.getUserId(),
                 InvoiceNumbering.format(settings.invoicePrefix(), financialYear, sequence),
                 financialYear, sequence, issuedAt,
                 order.getSalesPackage().getCode(), order.getSalesPackage().getName(), order.getCurrency(),
                 order.getListPricePaise(), order.getDiscountPaise(), order.getCouponCode(),
-                gst, sellerState, placeOfSupply));
+                gst, parties));
 
         log.info("Issued invoice {} for order {}", invoice.getInvoiceNumber(), order.getId());
         return invoice;
@@ -99,11 +111,15 @@ public class InvoiceService {
         return next;
     }
 
-    static boolean sameState(String sellerState, String buyerState) {
-        return normalise(sellerState).equals(normalise(buyerState));
-    }
-
-    private static String normalise(String state) {
-        return state == null ? "" : state.trim().replaceAll("\\s+", " ").toLowerCase();
+    /**
+     * The buyer's GST state: from their saved billing details (a GSTIN's
+     * state, or the state they chose), else the state given at checkout, else
+     * the seller's own.
+     */
+    static String placeOfSupply(BillingDetails buyer, String checkoutState, String sellerStateCode) {
+        if (buyer != null) {
+            return buyer.stateCode();
+        }
+        return GstStates.codeOf(checkoutState).orElse(sellerStateCode);
     }
 }

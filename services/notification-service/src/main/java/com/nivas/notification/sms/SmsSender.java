@@ -107,7 +107,7 @@ public class SmsSender {
         }
         String to = normaliseIndianMobile(address);
 
-        SmsCaps.Decision decision = caps.take(to);
+        SmsCaps.Decision decision = caps.take(to, canonical);
         switch (decision.outcome()) {
             case DESTINATION_LIMITED -> throw new SmsRefused(Reason.DESTINATION_LIMITED,
                     "Too many messages to this number", decision.retryAfter());

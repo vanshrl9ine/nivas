@@ -69,6 +69,9 @@ class NotificationFlowIT {
     @Autowired
     private RecipientContacts contacts;
 
+    @Autowired
+    private com.nivas.common.SignedTokens signedTokens;
+
     @Test
     void aDuplicatedRequestIsDeliveredOnceAndLandsInTheRecipientsInbox() throws Exception {
         UUID seller = UUID.randomUUID();
@@ -158,6 +161,81 @@ class NotificationFlowIT {
                 .andReturn().getResponse().getContentAsString();
         assertThat(body).contains("New enquiry for 2 BHK in Baner", "A buyer viewed your number for 2 BHK in Baner",
                 "Meera Iyer is interested", "Meera Iyer, a signed-in buyer", "/dashboard/leads");
+    }
+
+    /** BE3-17 (§3.16, UAT-228): category and channel choices decide what is sent; locked ones always are. */
+    @Test
+    void preferencesTurnOffACategoryButNeverReceiptsOrSecurity() throws Exception {
+        UUID user = UUID.randomUUID();
+        contacts.apply(new UserChanged(user, "prefs." + user + "@example.test", "Asha Rao", "+919845000222",
+                true, Role.OWNER, true, true, null, null, null), 1);
+        String token = TestTokens.bearer(TestTokens.user(user, Role.OWNER));
+
+        mvc.perform(get("/api/v1/notifications/preferences").header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.categories[0].key").value("ALERTS"))
+                .andExpect(jsonPath("$.categories[0].email").value(true))
+                .andExpect(jsonPath("$.categories[0].sms").doesNotExist())
+                .andExpect(jsonPath("$.categories[1].key").value("LISTING_UPDATES"))
+                .andExpect(jsonPath("$.categories[2].key").value("TIPS_AND_OFFERS"))
+                .andExpect(jsonPath("$.categories[2].email").value(false))
+                .andExpect(jsonPath("$.categories[2].whatsapp").value(false))
+                .andExpect(jsonPath("$.categories[3].key").value("TRANSACTIONAL"))
+                .andExpect(jsonPath("$.categories[3].locked").value(true))
+                .andExpect(jsonPath("$.categories[4].key").value("SECURITY"));
+
+        // Listing updates by email off; an attempt to turn off a locked category is ignored.
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .put("/api/v1/notifications/preferences").header("Authorization", token)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("""
+                                {"categories":[{"key":"LISTING_UPDATES","email":false},
+                                 {"key":"TRANSACTIONAL","email":false,"inApp":false},
+                                 {"key":"TIPS_AND_OFFERS","whatsapp":true}]}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.categories[1].email").value(false))
+                .andExpect(jsonPath("$.categories[1].inApp").value(true))
+                .andExpect(jsonPath("$.categories[2].whatsapp").value(true))
+                .andExpect(jsonPath("$.categories[3].email").value(true));
+        assertThat(jdbc.sql("""
+                SELECT whatsapp_opted_in_at IS NOT NULL FROM notification_preferences
+                WHERE user_id = :id AND category = 'TIPS_AND_OFFERS'""").param("id", user).query(Boolean.class)
+                .single()).isTrue();
+
+        String expiring = "expiring:" + UUID.randomUUID();
+        String expiringInApp = expiring + ":inapp";
+        String receipt = "receipt:" + UUID.randomUUID();
+        String security = "security:" + UUID.randomUUID();
+        Map<String, String> listing = Map.of("listingTitle", "2 BHK in Baner", "city", "Pune", "ref", "nvabc123");
+        publish(user, new NotificationRequested(expiring, "listing.expiring", user, null, "EMAIL", listing));
+        publish(user, new NotificationRequested(expiringInApp, "listing.expiring", user, null, "IN_APP", listing));
+        publish(user, new NotificationRequested(receipt, "billing.receipt", user, null, "EMAIL",
+                Map.of("packageName", "Boost", "amount", "499", "currency", "INR", "orderId", "o-1")));
+        publish(user, new NotificationRequested(security, "auth.password_changed", user, null, "EMAIL", Map.of()));
+
+        await().atMost(WAIT).untilAsserted(() -> {
+            assertThat(statusOf(expiring)).isEqualTo("SKIPPED");
+            assertThat(statusOf(expiringInApp)).isNotNull().isNotEqualTo("SKIPPED");
+            assertThat(statusOf(receipt)).isNotNull().isNotEqualTo("SKIPPED");
+            assertThat(statusOf(security)).isNotNull().isNotEqualTo("SKIPPED");
+        });
+
+        // One-click category unsubscribe (the token the listing-update email carries) turns only that category off.
+        String unsubscribe = signedTokens.sign(com.nivas.common.SignedTokens.UNSUBSCRIBE,
+                Map.of("c", "ALERTS", "r", user.toString()), com.nivas.common.SignedTokens.UNSUBSCRIBE_TTL);
+        mvc.perform(post("/api/v1/notifications/preferences/unsubscribe").param("t", unsubscribe)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_FORM_URLENCODED)
+                        .content("List-Unsubscribe=One-Click"))
+                .andExpect(status().isNoContent());
+        mvc.perform(post("/api/v1/notifications/preferences/unsubscribe")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"token\":\"v1.forged.sig\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("invalid_token"));
+        mvc.perform(get("/api/v1/notifications/preferences").header("Authorization", token))
+                .andExpect(jsonPath("$.categories[0].email").value(false))
+                .andExpect(jsonPath("$.categories[0].inApp").value(true))
+                .andExpect(jsonPath("$.categories[1].email").value(false));
+        mvc.perform(get("/api/v1/notifications/preferences")).andExpect(status().isUnauthorized());
     }
 
     private String statusOf(String dedupeKey) {

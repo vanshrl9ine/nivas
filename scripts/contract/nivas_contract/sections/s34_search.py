@@ -244,6 +244,12 @@ def c_search_neg_bed(ctx, a):
     a.problem(ctx.get("/search", {"bedrooms": -1}), 400, "invalid_parameter")
 
 
+def _one_of_trending_or_recent(a, r):
+    """DEC-86 (BE2-25): a home page shows exactly one of the sections trending and recent."""
+    ids = [x.get("id") for x in dig(r.json, "sections", default=[]) or [] if isinstance(x, dict)]
+    a.that(("trending" in ids) != ("recent" in ids), f"expected exactly one of trending and recent in {ids}")
+
+
 def c_home_city(ctx, a):
     r = ctx.get("/home/bengaluru")
     a.status(r, 200)
@@ -252,6 +258,7 @@ def c_home_city(ctx, a):
     a.no_exponent(r)
     a.cache(r, "public, max-age=60, s-maxage=300")
     a.that(dig(r.json, "city", "slug") == "bengaluru", "city.slug must be bengaluru")
+    _one_of_trending_or_recent(a, r)
 
 
 def c_home_alias(ctx, a):
@@ -270,6 +277,7 @@ def c_home_national(ctx, a):
     a.status(r, 200)
     a.shape(r, HOME)
     a.cache(r, "public, max-age=60, s-maxage=300")
+    _one_of_trending_or_recent(a, r)
 
 
 def c_trending(ctx, a):

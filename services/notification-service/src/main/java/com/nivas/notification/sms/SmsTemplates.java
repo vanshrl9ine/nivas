@@ -18,6 +18,9 @@ import com.nivas.notification.template.OtpMasking;
  */
 public final class SmsTemplates {
 
+    /** The sign-in code: the one SMS that may use the whole platform cap (review B3-W1-9). */
+    public static final String SIGN_IN = "otp.sign_in";
+
     /** DLT's limit on one variable's length. */
     static final int MAX_VAR_LENGTH = 30;
     static final String VAR = "{#var#}";

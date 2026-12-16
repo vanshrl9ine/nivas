@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -111,6 +112,9 @@ class AlertEmailIT {
 
     @Autowired
     private SignedTokens tokens;
+
+    @Autowired
+    private AlertLease lease;
 
     @Test
     void aMatchingListingGoingLiveRequestsOneInstantEmailAndInAppAlert() throws Exception {
@@ -400,13 +404,143 @@ class AlertEmailIT {
         assertThat(PROMOTED_REQUESTS.get(city.toLowerCase(Locale.ROOT))).as("search was asked").isNotEmpty();
     }
 
+    /**
+     * Review B3-W2-2: a seller who types a phone and an email into the title does not reach subscribers. Every home,
+     * the sponsored one included, is named by the generated headline, in the email and the in-app alert.
+     */
+    @Test
+    void aSellersTitleWithContactDetailsNeverReachesTheAlert() throws Exception {
+        UUID user = UUID.randomUUID();
+        String city = city();
+        save(user, "Homes in " + city, "DAILY", null, "{\"city\":\"%s\"}".formatted(city));
+        String title = "2BHK call 98765 43210 or ravi (at) mail (dot) com";
+        UUID match = UUID.randomUUID();
+        UUID sponsored = UUID.randomUUID();
+        golive(match, city, "NVTTL001", 30000, title);
+        golive(sponsored, city, "NVTTL002", 44000, title);
+        SEARCH_RESULTS.put(city.toLowerCase(Locale.ROOT), List.of(Map.of("id", match.toString(), "title", title,
+                "listingType", "RENT", "propertyType", "APARTMENT", "price", 30000, "bedrooms", 2,
+                "localityName", "Koramangala", "city", city, "publishedAt", Instant.now().toString(),
+                "priceDropPercent", 0)));
+        promote(city, sponsored, title);
+
+        runAlerts("DAILY");
+        List<JsonNode> alerts = awaitAlerts(user, 2);
+        assertThat(alerts).extracting(a -> a.get("channel").asString()).containsExactlyInAnyOrder("IN_APP", "EMAIL");
+        String headline = "2 BHK Apartment for rent in Koramangala, " + city;
+        for (JsonNode alert : alerts) {
+            JsonNode params = alert.get("params");
+            assertThat(params.get("headline").asString()).isEqualTo(headline);
+            assertThat(params.get("homes.0.title").asString()).isEqualTo(headline);
+            assertThat(params.get("promotion.title").asString()).isEqualTo(headline);
+            assertThat(params.toString()).doesNotContain("98765").doesNotContain("43210").doesNotContain("ravi")
+                    .doesNotContain("(at)");
+            assertNothingPersonal(params, user);
+        }
+    }
+
+    /**
+     * Review B3-W2-4: while another instance holds a search, this instance's digest run skips it and moves nothing;
+     * once released, the next run sends. An instance whose copy of the watermark is stale gets no lease.
+     */
+    @Test
+    void aSearchAnotherInstanceIsAlertingIsLeftToIt() throws Exception {
+        UUID user = UUID.randomUUID();
+        String city = city();
+        UUID searchId = UUID.fromString(save(user, "Homes in " + city, "DAILY", null,
+                "{\"city\":\"%s\"}".formatted(city)));
+        UUID home = UUID.randomUUID();
+        golive(home, city, "NVLSE001", 30000);
+        searchFinds(city, home);
+
+        assertThat(lease.take(searchId, null)).as("the other instance").isTrue();
+        assertThat(lease.take(searchId, null)).as("one holder at a time").isFalse();
+        runAlerts("DAILY");
+        assertThat(alertsFor(user)).isEmpty();
+        assertThat(alerted(searchId)).isFalse();
+
+        lease.release(searchId);
+        runAlerts("DAILY");
+        assertThat(awaitAlerts(user, 2)).allSatisfy(
+                a -> assertThat(a.get("params").get("homes.0.ref").asString()).isEqualTo("NVLSE001"));
+        assertThat(alerted(searchId)).isTrue();
+        assertThat(lease.take(searchId, null)).as("a stale watermark").isFalse();
+    }
+
+    /**
+     * BE3-19 (F-39, UAT-244 per DEC-65): a shortlisted home 2 % cheaper alerts each person who saved it, in the app
+     * and by email, named by its headline; 0.5 % or a rise alerts nobody; a fourth drop in a day is held back.
+     */
+    @Test
+    void shortlistedHomesThatGetCheaperAlertTheirWatchersUpToThreeADay() throws Exception {
+        UUID watcher = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        String city = city();
+        List<UUID> homes = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            UUID home = UUID.randomUUID();
+            golive(home, city, "NVPDR00" + i, 40000, "Call 98765 43210 now");
+            mvc.perform(put("/api/v1/shortlist/{id}", home).header("Authorization", bearer(watcher)))
+                    .andExpect(status().isNoContent());
+            homes.add(home);
+        }
+        mvc.perform(put("/api/v1/shortlist/{id}", homes.get(0)).header("Authorization", bearer(other)))
+                .andExpect(status().isNoContent());
+
+        reprice(homes.get(0), "NVPDR000", 2, 39200);
+        List<JsonNode> first = awaitAlerts(other, 2);
+        assertThat(first).extracting(a -> a.get("channel").asString()).containsExactlyInAnyOrder("IN_APP", "EMAIL");
+        for (JsonNode alert : first) {
+            JsonNode params = alert.get("params");
+            assertThat(alert.get("template").asString()).isEqualTo("shortlist.price_drop");
+            assertThat(params.get("listingTitle").asString()).isEqualTo("2 BHK Apartment for rent");
+            assertThat(params.get("price").asString()).isEqualTo("₹39,200/month");
+            assertThat(params.get("url").asString()).isEqualTo("/properties/NVPDR000");
+            assertThat(params.toString()).doesNotContain("98765");
+        }
+        awaitAlerts(watcher, 2);
+
+        reprice(homes.get(1), "NVPDR001", 2, 39800); // 0.5 %
+        reprice(homes.get(2), "NVPDR002", 2, 41000); // a rise
+        reprice(homes.get(3), "NVPDR003", 2, 36000); // the second today
+        reprice(homes.get(4), "NVPDR004", 2, 30000); // the third
+        reprice(homes.get(1), "NVPDR001", 3, 38000); // the fourth: held back
+        await().atMost(WAIT).until(() -> jdbc.sql("SELECT version FROM listing_ref WHERE id = :id")
+                .param("id", homes.get(1)).query(Long.class).single() == 3);
+        List<JsonNode> all = alertsFor(watcher);
+        assertThat(all).hasSize(6);
+        assertThat(all).extracting(a -> a.get("params").get("listingId").asString())
+                .doesNotContain(homes.get(2).toString())
+                .contains(homes.get(0).toString(), homes.get(3).toString(), homes.get(4).toString());
+        assertThat(alertsFor(other)).hasSize(2);
+    }
+
     // ---- helpers -----------------------------------------------------------------------------
+
+    /** A newer snapshot of a listing that {@link #golive} published, at another price. */
+    private void reprice(UUID id, String ref, int version, int price) {
+        Map<String, Object> fields = TestListings.with(TestListings.listing(id), "version", version, "price", price,
+                "ref", ref);
+        var snapshot = TestListings.snapshot(fields);
+        kafka.send(Topics.LISTING, id.toString(), codec.write(
+                codec.envelope(EventTypes.LISTING_CHANGED, id.toString(), snapshot.version(), snapshot)));
+    }
+
+    private boolean alerted(UUID searchId) {
+        return jdbc.sql("SELECT last_alerted_at IS NOT NULL FROM saved_searches WHERE id = :id")
+                .param("id", searchId).query(Boolean.class).single();
+    }
 
     /** Makes the promoted stub offer {@code listing} for {@code city}; returns its placement id. */
     private static UUID promote(String city, UUID listing) {
+        return promote(city, listing, "Sponsored 2 BHK in " + city);
+    }
+
+    private static UUID promote(String city, UUID listing, String title) {
         UUID placement = UUID.randomUUID();
-        Map<String, Object> summary = Map.of("id", listing.toString(), "title", "Sponsored 2 BHK in " + city,
-                "listingType", "RENT", "price", 44000, "bedrooms", 2, "localityName", "Koramangala", "city", city,
+        Map<String, Object> summary = Map.of("id", listing.toString(), "title", title,
+                "listingType", "RENT", "propertyType", "APARTMENT", "price", 44000, "bedrooms", 2,
+                "localityName", "Koramangala", "city", city,
                 "coverImageUrl", "https://media.nivas.test/l/" + listing + "/cover.jpg");
         PROMOTED.put(city.toLowerCase(Locale.ROOT), Map.of("surface", "ALERT_EMAIL", "position", 1,
                 "creativeSlot", "alert_email_1", "placementId", placement.toString(),
@@ -432,8 +566,12 @@ class AlertEmailIT {
     }
 
     private void golive(UUID id, String city, String ref, int price) {
+        golive(id, city, ref, price, "2 BHK in " + city);
+    }
+
+    private void golive(UUID id, String city, String ref, int price, String title) {
         Map<String, Object> fields = TestListings.with(TestListings.listing(id), "city", city, "ref", ref,
-                "price", price, "title", "2 BHK in " + city, "coverImageUrl",
+                "price", price, "title", title, "coverImageUrl",
                 "https://media.nivas.test/l/" + id + "/cover.jpg", "localitySlug", city.toLowerCase(Locale.ROOT));
         var snapshot = TestListings.snapshot(fields);
         kafka.send(Topics.LISTING, id.toString(), codec.write(

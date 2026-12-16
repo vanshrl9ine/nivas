@@ -610,7 +610,8 @@ def _(ctx, a):
     cancelled = 0
     for pid in placements:
         try:
-            r = ctx.request("POST", f"/admin/placements/{pid}/cancel", auth="admin")
+            r = ctx.request("POST", f"/admin/placements/{pid}/cancel", auth="admin",
+                            body={"reason": f"UAT qa1-{ctx.run_id} UAT-238 teardown"})
         except NotRun as e:
             a.fail(f"cannot cancel {len(placements)} placements: {e}")
             break

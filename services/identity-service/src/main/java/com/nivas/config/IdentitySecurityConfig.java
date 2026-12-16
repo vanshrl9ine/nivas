@@ -32,7 +32,9 @@ public class IdentitySecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/register", "/api/v1/auth/login",
                         "/api/v1/auth/refresh", "/api/v1/auth/logout",
                         "/api/v1/auth/otp/request", "/api/v1/auth/otp/verify",
-                        "/api/v1/auth/password/forgot", "/api/v1/auth/password/reset")
+                        "/api/v1/auth/password/forgot", "/api/v1/auth/password/reset",
+                        // BE3-16: the link token is the credential (the web page POSTs it after a click).
+                        "/api/v1/auth/email/verify")
                 .permitAll()
                 // Authenticates with client credentials in the body, not a bearer token.
                 .requestMatchers(HttpMethod.POST, "/oauth2/token").permitAll()

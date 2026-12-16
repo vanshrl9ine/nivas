@@ -15,7 +15,8 @@ import com.nivas.placement.PlacementService;
 
 /**
  * Retires what has run out: lapsed subscriptions and finished placements;
- * and asks again for refunds still owed. Unpaid orders are
+ * asks again for refunds still owed; and sends the billing notices that are
+ * due ({@link BillingNoticeJob}, BE2-22). Unpaid orders are
  * {@link OrderExpiryJob}'s.
  *
  * <p>Subscriptions are expired one per transaction through
@@ -40,11 +41,14 @@ public class BillingExpiryJob {
     private final BillingService billing;
     private final OrderService orders;
     private final PlacementService placements;
+    private final BillingNoticeJob notices;
 
-    public BillingExpiryJob(BillingService billing, OrderService orders, PlacementService placements) {
+    public BillingExpiryJob(BillingService billing, OrderService orders, PlacementService placements,
+            BillingNoticeJob notices) {
         this.billing = billing;
         this.orders = orders;
         this.placements = placements;
+        this.notices = notices;
     }
 
     @Scheduled(fixedDelayString = "${nivas.billing.subscription-expiry-interval:PT5M}", initialDelayString = "PT30S")
@@ -57,6 +61,8 @@ public class BillingExpiryJob {
         } catch (RuntimeException e) {
             log.warn("Placement/order sweep failed; will retry next tick: {}", e.toString());
         }
+        // After the sweep, so a boost that just expired is announced on this tick (BE2-22).
+        notices.run();
     }
 
     /** @return how many subscriptions this call expired; visible for tests */

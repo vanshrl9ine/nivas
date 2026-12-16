@@ -47,6 +47,7 @@ public final class SearchRequestBuilder {
     private Double topLeftLon;
     private Double bottomRightLat;
     private Double bottomRightLon;
+    private String polygon;
     private SortOption sort;
 
     private Short minBathrooms;
@@ -196,6 +197,12 @@ public final class SearchRequestBuilder {
         return this;
     }
 
+    /** A drawn area, "lat,lon;lat,lon;…" (BE2-27). */
+    public SearchRequestBuilder polygon(String value) {
+        this.polygon = value;
+        return this;
+    }
+
     public SearchRequest build() {
         return new SearchRequest(q, city, localitySlugs, listingType, propertyTypes,
                 minPrice, maxPrice, bedrooms, minAreaSqft, maxAreaSqft,
@@ -207,7 +214,7 @@ public final class SearchRequestBuilder {
                 reraApprovedOnly, priceReducedOnly,
                 furnishing, amenities,
                 verifiedOnly, sellerType, publishedAfter, lat, lon, radiusKm,
-                topLeftLat, topLeftLon, bottomRightLat, bottomRightLon,
+                topLeftLat, topLeftLon, bottomRightLat, bottomRightLon, polygon,
                 sort, page, size);
     }
 
@@ -263,6 +270,7 @@ public final class SearchRequestBuilder {
         b.topLeftLon = existing.topLeftLon();
         b.bottomRightLat = existing.bottomRightLat();
         b.bottomRightLon = existing.bottomRightLon();
+        b.polygon = existing.polygon();
         b.sort = existing.sort();
         b.page = existing.page();
         b.size = existing.size();

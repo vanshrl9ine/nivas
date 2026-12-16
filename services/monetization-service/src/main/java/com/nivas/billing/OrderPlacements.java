@@ -42,10 +42,11 @@ public class OrderPlacements {
                 : listings.findById(order.getPropertyId());
         return booked.stream()
                 .sorted(Comparator.comparing((Placement p) -> p.getSurface().name())
-                        .thenComparing(Placement::getSlotIndex))
-                .map(p -> new OrderPlacement(p.getId(), p.getSurface().name(), p.getScopeKey(),
+                        .thenComparing(Placement::getSlotIndex).thenComparing(Placement::getStartsOn))
+                .map(p -> new OrderPlacement(p.getId(), p.getPropertyId(), p.getSurface().name(), p.getScopeKey(),
                         scopeName(p, listing), p.getStartsOn(), p.getEndsOn(), status(p, today), p.getReleasedOn(),
-                        p.getReleaseReason() == null ? null : p.getReleaseReason().name()))
+                        p.getReleaseReason() == null ? null : p.getReleaseReason().name(), p.getMovedOn(),
+                        p.getMovedFrom()))
                 .toList();
     }
 
@@ -77,6 +78,9 @@ public class OrderPlacements {
     }
 
     public static String status(Placement placement, LocalDate today) {
+        if (placement.getStatus() == PlacementStatus.MOVED) {
+            return "MOVED";
+        }
         if (placement.getStatus() == PlacementStatus.RELEASED || placement.getStatus() == PlacementStatus.CANCELLED) {
             return "RELEASED";
         }

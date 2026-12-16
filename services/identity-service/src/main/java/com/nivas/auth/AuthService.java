@@ -44,9 +44,12 @@ public class AuthService {
     private final AdminBootstrap adminBootstrap;
     private final RecentOtp recentOtp;
 
+    private final AccountNotices notices;
+
     public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtService jwtService,
             RefreshTokenStore refreshTokenStore, OtpClient otpClient, UserEvents userEvents,
-            AdminBootstrap adminBootstrap, RecentOtp recentOtp) {
+            AdminBootstrap adminBootstrap, RecentOtp recentOtp, AccountNotices notices) {
+        this.notices = notices;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
@@ -80,6 +83,7 @@ public class AuthService {
 
         User saved = userRepository.saveAndFlush(user);
         publish(saved, EventTypes.USER_REGISTERED);
+        notices.welcome(saved);
         log.info("Registered user {} with role {}", saved.getId(), saved.getRole());
         return issueTokens(saved);
     }
@@ -138,6 +142,7 @@ public class AuthService {
                     ? "Nivas user" : request.fullName().trim();
             user = userRepository.saveAndFlush(User.fromVerifiedPhone(phone, name, selfAssignable(request.role())));
             publish(user, EventTypes.USER_REGISTERED);
+            notices.welcome(user);
             log.info("Created user {} by phone sign-in", user.getId());
         }
         if (!user.isEnabled()) {
@@ -199,7 +204,7 @@ public class AuthService {
      * password given) a code verified in the last 10 minutes. A wrong password
      * is the same refusal, not a fall-back to the code.
      */
-    void requireReauth(User user, String currentPassword) {
+    public void requireReauth(User user, String currentPassword) {
         if (currentPassword != null && !currentPassword.isEmpty()) {
             String hash = user.getPasswordHash() != null ? user.getPasswordHash() : PLACEHOLDER_HASH;
             boolean matches = currentPassword.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
@@ -289,6 +294,7 @@ public class AuthService {
             recentOtp.record(userId);
             return UserResponse.from(user);
         }
+        boolean replacing = user.isPhoneVerified();
         user.markPhoneVerified(phone);
         User saved;
         try {
@@ -299,6 +305,10 @@ public class AuthService {
             throw new AuthErrors.PhoneInUse();
         }
         publish(saved, EventTypes.USER_UPDATED);
+        if (replacing) {
+            // F-32 security notice: the account's verified number was replaced.
+            notices.contactChanged(saved, "mobile number", null);
+        }
         log.info("User {} verified a phone number", saved.getId());
         return UserResponse.from(saved);
     }
@@ -318,7 +328,7 @@ public class AuthService {
      * BCrypt reads 72 bytes at most; bean validation counts characters. Bytes,
      * not characters: 25 "€" are 75 bytes.
      */
-    static void checkPasswordBytes(String password, String field) {
+    public static void checkPasswordBytes(String password, String field) {
         if (password != null && password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
             throw new ValidationException("Some fields need attention", java.util.List.of(new FieldError(field,
                     "Password is too long; use at most 72 characters (fewer if it has non-Latin characters)")));

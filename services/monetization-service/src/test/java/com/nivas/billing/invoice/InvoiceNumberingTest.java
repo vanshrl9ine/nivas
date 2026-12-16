@@ -4,10 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.LocalDate;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+
+import com.nivas.billing.details.BillingDetails;
 
 class InvoiceNumberingTest {
 
@@ -45,9 +48,21 @@ class InvoiceNumberingTest {
     }
 
     @Test
-    void stateComparisonIgnoresCaseAndSpacing() {
-        assertThat(InvoiceService.sameState("Karnataka", "  karnataka ")).isTrue();
-        assertThat(InvoiceService.sameState("Tamil Nadu", "tamil  nadu")).isTrue();
-        assertThat(InvoiceService.sameState("Karnataka", "Maharashtra")).isFalse();
+    void stateNamesIgnoreCaseAndSpacing() {
+        assertThat(InvoiceService.placeOfSupply(null, "  karnataka ", "29")).isEqualTo("29");
+        assertThat(InvoiceService.placeOfSupply(null, "tamil  nadu", "29")).isEqualTo("33");
+        assertThat(InvoiceService.placeOfSupply(null, "Maharashtra", "29")).isEqualTo("27");
+        assertThat(InvoiceService.placeOfSupply(null, "27", "29")).isEqualTo("27");
+        assertThat(InvoiceService.placeOfSupply(null, "Jammu & Kashmir", "29")).isEqualTo("01");
+    }
+
+    @Test
+    void savedBillingDetailsDecideThePlaceOfSupplyAndTheSellerStateIsTheFallback() {
+        BillingDetails pune = new BillingDetails(UUID.randomUUID(), "Kavya Rao Properties", "27ABCDE1234F1Z0",
+                "12 FC Road", null, "Pune", "27", "411001");
+        assertThat(InvoiceService.placeOfSupply(pune, "Karnataka", "29")).isEqualTo("27");
+        assertThat(InvoiceService.placeOfSupply(null, null, "29")).isEqualTo("29");
+        assertThat(InvoiceService.placeOfSupply(null, " ", "29")).isEqualTo("29");
+        assertThat(pune.addressOneLine()).isEqualTo("12 FC Road, Pune, Maharashtra 411001");
     }
 }

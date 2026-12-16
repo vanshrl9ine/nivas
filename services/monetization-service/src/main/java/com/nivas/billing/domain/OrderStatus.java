@@ -16,13 +16,19 @@ public enum OrderStatus {
      * The last attempt was declined, or the capture did not match the order.
      * Not final: a buyer who retries a declined card on the same provider
      * order produces a capture afterwards, and money taken must be honoured.
+     * It keeps its coupon use until it expires (at the order's TTL, like a
+     * PENDING one) or the buyer retries it, which cancels it (B2-W2-1/3).
      */
     FAILED,
 
     /** Not paid within {@code NIVAS_ORDER_PENDING_TTL}. A capture after this is refunded. */
     EXPIRED,
 
-    /** The buyer gave up before paying. A capture after this is refunded. */
+    /**
+     * The buyer gave up before paying, or retried a FAILED order with a new
+     * one ({@code failureReason} {@code retried}). A capture after this is
+     * refunded.
+     */
     CANCELLED,
 
     /**
@@ -47,12 +53,12 @@ public enum OrderStatus {
     /**
      * Only an unpaid order (PENDING, or FAILED by an earlier declined attempt)
      * may be paid, and PAID is never re-entered, which is what makes replay
-     * safe. An EXPIRED or CANCELLED order can only come to owe a refund.
+     * safe. A FAILED order is closed by expiry or by a retry. An EXPIRED or CANCELLED order can only come to owe a refund.
      */
     public boolean canTransitionTo(OrderStatus target) {
         return switch (this) {
             case PENDING -> target != PENDING;
-            case FAILED -> target == PAID;
+            case FAILED -> target == PAID || target == EXPIRED || target == CANCELLED;
             case EXPIRED, CANCELLED -> target == REFUND_DUE;
             case PAID -> target == REFUND_DUE || target == REFUNDED;
             case REFUND_DUE -> target == REFUNDED;

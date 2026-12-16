@@ -10,8 +10,11 @@ import java.util.UUID;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -32,6 +35,8 @@ import com.nivas.billing.dto.BillingDtos.EntitlementsResponse;
 import com.nivas.billing.dto.BillingDtos.InvoiceResponse;
 import com.nivas.billing.dto.BillingDtos.OrderResponse;
 import com.nivas.billing.dto.BillingDtos.PackageResponse;
+import com.nivas.billing.invoice.Invoice;
+import com.nivas.billing.invoice.InvoicePdf;
 import com.nivas.common.PageResponse;
 import com.nivas.placement.PlacementService;
 import com.nivas.billing.dto.BillingDtos.ConfirmRequest;
@@ -55,11 +60,16 @@ public class BillingController {
     private final OrderService orderService;
     private final PlacementService placementService;
     private final SaleGate saleGate;
+    private final PackagePreviews packagePreviews;
+    private final InvoicePdf invoicePdf;
 
     private final Clock clock;
 
     public BillingController(BillingService billingService, OrderService orderService,
-            PlacementService placementService, SaleGate saleGate, Clock clock) {
+            PlacementService placementService, SaleGate saleGate, PackagePreviews packagePreviews,
+            InvoicePdf invoicePdf, Clock clock) {
+        this.packagePreviews = packagePreviews;
+        this.invoicePdf = invoicePdf;
         this.billingService = billingService;
         this.orderService = orderService;
         this.placementService = placementService;
@@ -88,11 +98,25 @@ public class BillingController {
              * callers should send `scope`.
              */
             @RequestParam(required = false) String scope,
-            @Deprecated @RequestParam(required = false) String city) {
+            @Deprecated @RequestParam(required = false) String city,
+            /*
+             * One of the caller's listings (BE2-20): each placement package then
+             * says whether it can promote it, and previews where it would appear,
+             * in the listing's own scope. Needs a signed-in caller.
+             */
+            @RequestParam(required = false) UUID listingId,
+            @CurrentUser AppUserPrincipal principal) {
 
         String effectiveScope = scope != null && !scope.isBlank() ? scope : city;
         LocalDate from = LocalDate.ofInstant(clock.instant(), ZoneId.of("Asia/Kolkata"));
 
+        if (listingId != null) {
+            if (principal == null) {
+                throw new SignInRequiredException("Sign in to see packages for a listing");
+            }
+            return packagePreviews.forListing(saleGate.onSale(billingService.catalogue()), listingId,
+                    principal.getId(), from);
+        }
         return saleGate.onSale(billingService.catalogue()).stream()
                 .map(salesPackage -> PackageResponse.from(salesPackage,
                         freeSlots(salesPackage, effectiveScope, from)))
@@ -151,6 +175,22 @@ public class BillingController {
     @Operation(summary = "The tax invoice for a paid order, with its GST breakdown")
     public InvoiceResponse invoice(@PathVariable UUID orderId, @CurrentUser AppUserPrincipal principal) {
         return orderService.invoice(orderId, principal.getId());
+    }
+
+    /**
+     * The invoice as a PDF (BE2-21), for the buyer or an admin; 404 for anyone
+     * else and before payment. Printed from what the invoice was issued with.
+     */
+    @GetMapping(value = "/orders/{orderId}/invoice.pdf", produces = MediaType.APPLICATION_PDF_VALUE)
+    @Operation(summary = "The tax invoice as a PDF; the buyer's or, for an admin, any")
+    public ResponseEntity<byte[]> invoicePdf(@PathVariable UUID orderId, @CurrentUser AppUserPrincipal principal) {
+        Invoice invoice = orderService.issuedInvoice(orderId, principal.getId(), principal.getRole() == Role.ADMIN);
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .cacheControl(CacheControl.noStore().cachePrivate())
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                        .filename(InvoicePdf.fileName(invoice)).build().toString())
+                .body(invoicePdf.render(invoice));
     }
 
     @PostMapping("/orders/{orderId}/confirm")

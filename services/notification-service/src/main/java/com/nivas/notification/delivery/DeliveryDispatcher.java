@@ -91,6 +91,16 @@ public class DeliveryDispatcher {
             return;
         }
         boolean sensitive = TemplateRegistry.isSensitive(delivery.template());
+        if (sensitive && delivery.expired(Instant.now())) {
+            // Review B3-W1-8: a code or reset link that waited out its lifetime in
+            // the retry queue is dropped, never sent late; its parameters go with it.
+            deliveries.markFailed(delivery.id(), "Expired before it could be sent", null, true);
+            meters.counter("nivas.notification.delivery", "channel", delivery.channel().name(),
+                    "outcome", "expired").increment();
+            log.info("Delivery {} ({}) expired before it could be sent; dropped", delivery.id(),
+                    delivery.template());
+            return;
+        }
         try {
             NotificationProvider provider = providers.get(delivery.channel());
             if (provider == null) {

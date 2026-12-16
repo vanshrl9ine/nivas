@@ -73,6 +73,14 @@ public class PaymentOrder extends AuditableEntity {
     @Column(name = "buyer_state", length = 80)
     private String buyerState;
 
+    /**
+     * GA's client id from the buyer's browser, sent at checkout only with
+     * analytics consent (BE2-26); used for the server-side purchase and
+     * nothing else.
+     */
+    @Column(name = "ga_client_id", length = 64)
+    private String gaClientId;
+
     @Column(name = "currency", nullable = false, length = 3)
     private String currency = "INR";
 
@@ -153,9 +161,13 @@ public class PaymentOrder extends AuditableEntity {
         this.retryOf = earlierOrderId;
     }
 
-    /** Unpaid past its time. Only a PENDING order expires. */
+    public void useGaClientId(String clientId) {
+        this.gaClientId = clientId;
+    }
+
+    /** Unpaid past its time. A PENDING or FAILED order expires. */
     public boolean expire() {
-        if (status != OrderStatus.PENDING) {
+        if (status != OrderStatus.PENDING && status != OrderStatus.FAILED) {
             return false;
         }
         this.status = OrderStatus.EXPIRED;
@@ -170,6 +182,23 @@ public class PaymentOrder extends AuditableEntity {
         }
         this.status = OrderStatus.CANCELLED;
         this.failureReason = "cancelled";
+        return true;
+    }
+
+    /**
+     * The buyer started again from this order with {@code /retry} (B2-W2-1).
+     * A FAILED order is still payable on its provider order, so it is closed
+     * here: any capture after this is a late capture and is refunded. EXPIRED
+     * and CANCELLED are closed already.
+     *
+     * @return whether this changed the order
+     */
+    public boolean supersede() {
+        if (status != OrderStatus.FAILED) {
+            return false;
+        }
+        this.status = OrderStatus.CANCELLED;
+        this.failureReason = "retried";
         return true;
     }
 
@@ -288,6 +317,10 @@ public class PaymentOrder extends AuditableEntity {
 
     public String getBuyerState() {
         return buyerState;
+    }
+
+    public String getGaClientId() {
+        return gaClientId;
     }
 
     public SalesPackage getSalesPackage() {

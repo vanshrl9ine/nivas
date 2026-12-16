@@ -16,6 +16,8 @@ class NotificationSecurityConfig {
 
     @Bean
     AuthorizationRules notificationRules() {
-        return registry -> registry.requestMatchers(HttpMethod.POST, SmsStatusController.PATH).permitAll();
+        return registry -> registry.requestMatchers(HttpMethod.POST, SmsStatusController.PATH,
+                // BE3-17: the signed category unsubscribe token is the credential.
+                com.nivas.notification.preferences.PreferencesController.UNSUBSCRIBE_PATH).permitAll();
     }
 }

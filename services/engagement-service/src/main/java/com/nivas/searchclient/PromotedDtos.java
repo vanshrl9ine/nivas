@@ -20,7 +20,8 @@ public final class PromotedDtos {
 
     /** The listing as search returns it: the public summary, with ref and slug and no seller contact. */
     public record PromotedListing(String id, String ref, String slug, String title, String listingType,
-            BigDecimal price, Short bedrooms, String localityName, String city, String coverImageUrl) {
+            BigDecimal price, Short bedrooms, String localityName, String city, String coverImageUrl,
+            String propertyType) {
     }
 
     public record PromotedItem(String surface, Integer position, String creativeSlot, String placementId,

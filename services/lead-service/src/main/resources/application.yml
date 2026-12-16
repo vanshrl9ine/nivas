@@ -78,7 +78,15 @@ nivas:
     token-uri: ${NIVAS_TOKEN_URI:http://localhost:8081/oauth2/token}
   services:
     listing: ${NIVAS_LISTING_URL:http://localhost:8082}
+    # F-28 verified enquiries (BE3-13): LEAD_CONTACT codes.
+    otp: ${NIVAS_OTP_URL:http://localhost:8089}
   lead:
+    # F-28 (BE3-13): on only with NIVAS_LEAD_OTP_REQUIRED=true and SMS counting as
+    # enabled (T-10: a real provider, or logging on local/ci/test).
+    verify:
+      required: ${NIVAS_LEAD_OTP_REQUIRED:false}
+      sms-provider: ${NIVAS_SMS_PROVIDER:logging}
+      environment: ${nivas.env:${NIVAS_ENV:}}
     # Same allowance as the monolith: an enquiry is a revenue event for the
     # owner, so a flood of them is abuse, not enthusiasm.
     rate-limit:

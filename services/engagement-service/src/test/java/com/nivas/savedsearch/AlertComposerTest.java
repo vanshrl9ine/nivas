@@ -36,7 +36,7 @@ class AlertComposerTest {
         for (int i = 0; i < 8; i++) {
             matches.add(new AlertMatch(UUID.randomUUID(), "Home " + i, BigDecimal.valueOf(42_000), "Indiranagar",
                     "Bengaluru", (short) 2, "RENT", "https://media.nivas.test/l/" + i + "/cover.jpg",
-                    i == 1 ? BigDecimal.valueOf(5) : BigDecimal.ZERO, "NV" + i + "AAAAAA"));
+                    i == 1 ? BigDecimal.valueOf(5) : BigDecimal.ZERO, "NV" + i + "AAAAAA", null));
         }
 
         Map<String, String> params = composer.compose(saved, TestListings.criteria(Map.of("city", "Bengaluru",
@@ -45,7 +45,7 @@ class AlertComposerTest {
         assertThat(params).containsEntry("matchCount", "8").containsEntry("totalCount", "23")
                 .containsEntry("savedSearchName", "2 BHK rent Bengaluru").containsEntry("manageUrl", "/saved-searches")
                 .containsEntry("searchUrl", "/search?city=Bengaluru&listingType=RENT&bedrooms=2&maxPrice=45000")
-                .containsEntry("homes.0.ref", "NV0AAAAAA").containsEntry("homes.0.title", "Home 0")
+                .containsEntry("homes.0.ref", "NV0AAAAAA").containsEntry("homes.0.title", "2 BHK Home for rent in Indiranagar, Bengaluru")
                 .containsEntry("homes.0.price", "₹42,000/month").containsEntry("homes.0.bedrooms", "2 BHK")
                 .containsEntry("homes.0.locality", "Indiranagar, Bengaluru").containsEntry("homes.0.badge", "New")
                 .containsEntry("homes.1.badge", "Price reduced").containsKey("homes.5.ref")
@@ -54,6 +54,24 @@ class AlertComposerTest {
         assertThat(params.values()).noneMatch(v -> v.contains(user.toString()));
         assertThat(tokens.verify(SignedTokens.UNSUBSCRIBE, params.get("unsubscribeToken")).orElseThrow())
                 .containsEntry("s", saved.getId().toString()).doesNotContainKey("r");
+    }
+
+    /** Review B3-W2-2: the seller's title is not shown; place names lose any contact details too. */
+    @Test
+    void homesAreNamedByTheGeneratedHeadlineNeverTheSellersTitle() {
+        AlertMatch home = new AlertMatch(UUID.randomUUID(), "Call 98765 43210 now", BigDecimal.valueOf(9_500_000),
+                "Whitefield", "Bengaluru", (short) 3, "SALE", null, null, "NVH1AAAAA", "INDEPENDENT_HOUSE");
+        AlertMatch plot = new AlertMatch(UUID.randomUUID(), "ravi@mail.com", BigDecimal.valueOf(5_000_000),
+                "Sarjapur ९८७६५४३२१०", "Bengaluru", (short) 2, "SALE", null, null, "NVH2AAAAA", "PLOT");
+
+        Map<String, String> params = composer.compose(saved, null, List.of(home, plot), null);
+
+        assertThat(params).containsEntry("headline", "3 BHK Independent House for sale in Whitefield, Bengaluru")
+                .containsEntry("homes.0.title", "3 BHK Independent House for sale in Whitefield, Bengaluru")
+                .containsEntry("homes.1.title", "Plot for sale in Bengaluru")
+                .containsEntry("homes.1.locality", "Sarjapur [contact hidden], Bengaluru");
+        assertThat(String.join(" ", params.values())).doesNotContain("98765").doesNotContain("ravi")
+                .doesNotContain("९८७६");
     }
 
     @Test
@@ -97,10 +115,11 @@ class AlertComposerTest {
     @Test
     void aMalformedPromotedItemIsNoSponsor() {
         var listing = new com.nivas.searchclient.PromotedDtos.PromotedListing(UUID.randomUUID().toString(), null,
-                null, "P1", "RENT", BigDecimal.TEN, (short) 1, "A", "B", null);
+                null, "Call 98765 43210", "RENT", BigDecimal.TEN, (short) 1, "A", "B", null, "VILLA");
         var good = new com.nivas.searchclient.PromotedDtos.PromotedItem("ALERT_EMAIL", 1, "alert_email_1",
                 UUID.randomUUID().toString(), "v1.e", "v1.i", listing);
-        assertThat(AlertSponsor.toSponsor(good)).isPresent();
+        assertThat(AlertSponsor.toSponsor(good)).hasValueSatisfying(
+                sponsor -> assertThat(sponsor.title()).isEqualTo("1 BHK Villa for rent in A, B"));
         assertThat(AlertSponsor.toSponsor(
                 new com.nivas.searchclient.PromotedDtos.PromotedItem("ALERT_EMAIL", 1, "s", "not-a-uuid", "v1.e",
                         "v1.i", listing))).isEmpty();

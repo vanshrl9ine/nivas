@@ -81,12 +81,22 @@ public class Placement extends AuditableEntity {
     @Column(name = "release_reason", length = 24)
     private ReleaseReason releaseReason;
 
+    /** The first day it no longer ran, when {@link PlacementStatus#MOVED} to another listing (BE2-20). */
+    @Column(name = "moved_on")
+    private LocalDate movedOn;
+
+    /** The placement this one continues, when it was moved here from another listing (BE2-20). */
+    @Column(name = "moved_from")
+    private UUID movedFrom;
+
     /** Why a placement was released early. */
     public enum ReleaseReason {
         /** Its listing stopped being ACTIVE. */
         LISTING_CLOSED,
         /** An admin cancelled it (support, test teardown). */
-        ADMIN_CANCELLED
+        ADMIN_CANCELLED,
+        /** Its buyer ended it early (BE2-20). */
+        OWNER_ENDED
     }
 
     protected Placement() {
@@ -113,6 +123,34 @@ public class Placement extends AuditableEntity {
         this.releasedOn = day;
         this.releaseReason = reason;
         return true;
+    }
+
+    /**
+     * Stops running from {@code day}, because the slot continues on another
+     * listing (BE2-20). The booked dates stay as sold.
+     *
+     * @return whether it was still holding its slot
+     */
+    public boolean moveAway(LocalDate day) {
+        if (status != PlacementStatus.ACTIVE) {
+            return false;
+        }
+        this.status = PlacementStatus.MOVED;
+        this.movedOn = day;
+        return true;
+    }
+
+    /** The first day not run, when it was released or moved before its end; null otherwise. */
+    public LocalDate endedEarlyOn() {
+        return releasedOn != null ? releasedOn : movedOn;
+    }
+
+    public LocalDate getMovedOn() {
+        return movedOn;
+    }
+
+    public UUID getMovedFrom() {
+        return movedFrom;
     }
 
     /** Booked days from {@code day} to the end, none if it ended before. */
