@@ -1,6 +1,9 @@
 package com.nivas.billing.gateway;
 
+import java.util.List;
 import java.util.Optional;
+
+import org.springframework.http.HttpHeaders;
 
 /**
  * The payment provider, as the rest of the application sees it.
@@ -37,12 +40,39 @@ public interface PaymentGateway {
      */
     boolean verifyWebhookSignature(String rawBody, String signatureHeader);
 
+    /** The request header the provider puts its webhook signature in. */
+    String signatureHeader();
+
     /**
      * Extracts what we need from a webhook body.
      *
      * @return empty when the event is one we do not act on, which most of them are
      */
     Optional<WebhookEvent> parseWebhook(String rawBody);
+
+    /**
+     * Extracts what we need from a webhook, headers included: a provider that
+     * puts the event id in a header (Razorpay's {@code X-Razorpay-Event-Id})
+     * reads it here.
+     */
+    default Optional<WebhookEvent> parseWebhook(String rawBody, HttpHeaders headers) {
+        return parseWebhook(rawBody);
+    }
+
+    /**
+     * The payments the provider holds for one of its orders, for
+     * reconciliation when a webhook was lost (tech-design §A5.3).
+     *
+     * @throws RuntimeException when the provider could not be reached
+     */
+    List<GatewayPayment> fetchOrderPayments(String gatewayOrderId);
+
+    /**
+     * Whether the signature the client brought back from the provider's
+     * checkout is genuine. It only starts a reconciliation: fulfilment never
+     * relies on what the client says.
+     */
+    boolean verifyCheckoutSignature(String gatewayOrderId, String gatewayPaymentId, String signature);
 
     /**
      * Returns a captured payment in full.
@@ -62,6 +92,14 @@ public interface PaymentGateway {
 
     /** The public key the checkout widget is opened with (never a secret). */
     String publicKey();
+
+    /** One payment the provider holds for an order. */
+    record GatewayPayment(String id, String status, long amountPaise, String currency, String errorReason) {
+
+        public boolean captured() {
+            return "captured".equals(status);
+        }
+    }
 
     /** What the client needs to open the provider's checkout. */
     record GatewayOrder(String gatewayOrderId, String publicKey, long amountPaise, String currency) {

@@ -380,7 +380,9 @@ class BillingFlowIT {
         assertThat(jdbc.queryForObject("SELECT gateway_refund_id FROM orders WHERE id = ?", String.class, orderId))
                 .startsWith("rfnd_");
         JsonNode notice = singleOutboxPayload(EventTypes.NOTIFICATION_REQUESTED, late);
-        assertThat(notice.path("template").asString()).isEqualTo("billing.refund");
+        // The catalogue's id (§3.17.4), sent once the refund is confirmed.
+        assertThat(notice.path("template").asString()).isEqualTo("billing.refund_issued");
+        assertThat(notice.path("params").path("reasonCode").asString()).isEqualTo("slot_unavailable");
         assertThat(notice.path("params").path("amount").asString()).isNotBlank();
 
         // Nothing delivered — not even the hero slot, which was free: all or nothing.
@@ -520,8 +522,10 @@ class BillingFlowIT {
         String body = capturedBody(event, checkout.path("gatewayOrderId").asString());
 
         var forged = rawWebhook(body, "0".repeat(64));
+        assertThat(forged.getStatusCode().value()).isEqualTo(401);
         assertThat(forged.getBody().path("fulfilled").asBoolean()).isFalse();
         var unsigned = rawWebhook(body, null);
+        assertThat(unsigned.getStatusCode().value()).isEqualTo(401);
         assertThat(unsigned.getBody().path("fulfilled").asBoolean()).isFalse();
 
         var genuine = rawWebhook(body, gateway.signForTesting(body));
@@ -586,10 +590,10 @@ class BillingFlowIT {
      * client sends is ignored, so the order is for the listing's own city slug
      * however the client spells another city or its own.
      *
-     * <p>DEC-42, a contract deviation awaiting the tech director's ruling: this
-     * is the only test that sends a scope other than the listing's own, so a
-     * contrary ruling (400 again) changes only this test and
-     * {@code OrderService.onClientScope}.
+     * <p>DEC-61 (ruling on DEC-42): a client city is ignored, never refused, and
+     * the responses show the booked scope. DEC-62: {@code listingId} is
+     * canonical, {@code propertyId} a deprecated alias, and the two naming
+     * different listings is 400 {@code invalid_parameter}.
      */
     @Test
     void aCityPlacementMustBeForTheListingsOwnCity() {
@@ -605,6 +609,27 @@ class BillingFlowIT {
                 "propertyId", listing.toString(), "city", "Nowhere-" + UUID.randomUUID()));
         assertThat(elsewhere.getStatusCode().value()).as("%s", elsewhere.getBody()).isEqualTo(201);
         assertThat(orderScope(elsewhere.getBody())).isEqualTo(citySlug);
+        assertThat(elsewhere.getBody().path("scopeKey").asString()).isEqualTo(citySlug);
+        assertThat(elsewhere.getBody().path("scopeName").asString()).isEqualTo(city);
+        assertThat(elsewhere.getBody().path("listingId").asString()).isEqualTo(listing.toString());
+        JsonNode order = get("/api/v1/orders/" + elsewhere.getBody().path("orderId").asString(), seller).getBody();
+        assertThat(order.path("scopeKey").asString()).isEqualTo(citySlug);
+        assertThat(order.path("scopeName").asString()).isEqualTo(city);
+        assertThat(order.path("listingId").asString()).isEqualTo(listing.toString());
+
+        // listingId is the contract's name; the old name still works, and both
+        // naming different listings is refused rather than guessed at.
+        var canonical = post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "BOOST_CITY_HOME",
+                "listingId", listing.toString()));
+        assertThat(canonical.getStatusCode().value()).as("%s", canonical.getBody()).isEqualTo(201);
+        assertThat(orderScope(canonical.getBody())).isEqualTo(citySlug);
+        var same = post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "BOOST_CITY_HOME",
+                "listingId", listing.toString(), "propertyId", listing.toString()));
+        assertThat(same.getStatusCode().value()).isEqualTo(201);
+        var differ = post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "BOOST_CITY_HOME",
+                "listingId", listing.toString(), "propertyId", UUID.randomUUID().toString()));
+        assertThat(differ.getStatusCode().value()).isEqualTo(400);
+        assertThat(differ.getBody().path("code").asString()).isEqualTo("invalid_parameter");
 
         var own = post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "BOOST_CITY_HOME",
                 "propertyId", listing.toString(), "city", " " + city.toUpperCase() + " "));

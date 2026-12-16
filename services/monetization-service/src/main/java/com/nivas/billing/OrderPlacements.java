@@ -49,6 +49,33 @@ public class OrderPlacements {
                 .toList();
     }
 
+    /** The scope an order booked, for the buyer to see what they pay for (DEC-61). */
+    public record BookedScope(String key, String name) {
+    }
+
+    /**
+     * {@code scopeKey} is what the order booked (null for a listing pack);
+     * {@code scopeName} reads it in words, "All India" for a national
+     * surface, from the listing the order promoted.
+     */
+    public BookedScope scopeOf(PaymentOrder order) {
+        var surfaces = order.getSalesPackage().getSlotsPerSurface().keySet();
+        if (surfaces.isEmpty()) {
+            return new BookedScope(null, null);
+        }
+        String key = order.getCity();
+        if (key == null) {
+            return new BookedScope(null, "All India");
+        }
+        Optional<ListingRef> listing = order.getPropertyId() == null ? Optional.empty()
+                : listings.findById(order.getPropertyId());
+        String name = listing.map(ref -> key.equals(ref.getLocalitySlug()) && ref.getLocalityName() != null
+                ? (ref.getCity() == null ? ref.getLocalityName() : ref.getLocalityName() + ", " + ref.getCity())
+                : key.equals(ref.getCitySlug()) && ref.getCity() != null ? ref.getCity() : key)
+                .orElse(key);
+        return new BookedScope(key, name);
+    }
+
     public static String status(Placement placement, LocalDate today) {
         if (placement.getStatus() == PlacementStatus.RELEASED || placement.getStatus() == PlacementStatus.CANCELLED) {
             return "RELEASED";

@@ -74,7 +74,22 @@ nivas:
     # same one production uses.
     gateway: ${NIVAS_PAYMENT_GATEWAY:mock}
     webhook-secret: ${NIVAS_WEBHOOK_SECRET:dev-only-webhook-secret-change-me}
-    order-ttl: 30m
+    # BE2-19 (T-11): an unpaid order expires after this; UAT sets PT2M.
+    order-ttl: ${NIVAS_ORDER_PENDING_TTL:PT30M}
+    # A PENDING order older than this is checked with the provider every
+    # reconcile-interval, so a lost webhook still fulfils.
+    reconcile-after: ${NIVAS_ORDER_RECONCILE_AFTER:PT2M}
+    reconcile-interval: ${NIVAS_ORDER_RECONCILE_INTERVAL:PT5M}
+    order-expiry-interval: ${NIVAS_ORDER_EXPIRY_INTERVAL:PT1M}
+    # Used only with gateway=razorpay (tech-design §A5.3). The dev values are
+    # placeholders the production guard refuses; the key id is a test-mode one.
+    razorpay:
+      key-id: ${NIVAS_RAZORPAY_KEY_ID:rzp_test_devonlystub01}
+      key-secret: ${NIVAS_RAZORPAY_KEY_SECRET:dev-only-razorpay-key-secret-change-me}
+      webhook-secret: ${NIVAS_RAZORPAY_WEBHOOK_SECRET:dev-only-razorpay-webhook-secret-change-me}
+      base-url: ${NIVAS_RAZORPAY_BASE_URL:https://api.razorpay.com}
+      connect-timeout: ${NIVAS_RAZORPAY_CONNECT_TIMEOUT:PT2S}
+      read-timeout: ${NIVAS_RAZORPAY_READ_TIMEOUT:PT10S}
     # DEC-04: paid plans stay off until a real gateway has passed UAT. While
     # off, checkout of a priced package is 409 paid_plans_disabled; the free
     # plan is unaffected. Local compose, the demo stack and the ITs set it true.

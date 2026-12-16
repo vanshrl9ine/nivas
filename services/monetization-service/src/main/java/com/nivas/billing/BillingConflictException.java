@@ -18,6 +18,10 @@ public class BillingConflictException extends ApiException {
     public static final String SOLD_OUT = "sold_out";
     /** The same Idempotency-Key was sent for a different checkout (BE2-08). */
     public static final String IDEMPOTENCY_KEY_REUSED = "idempotency_key_reused";
+    /** Cancel of an order that is no longer PENDING (§3.14, BE2-19). */
+    public static final String ORDER_NOT_PENDING = "order_not_pending";
+    /** Retry of an order that is not FAILED, EXPIRED or CANCELLED (§3.14, BE2-19). */
+    public static final String ORDER_NOT_RETRYABLE = "order_not_retryable";
 
     public BillingConflictException(String code, String message) {
         super(HttpStatus.CONFLICT, code, message);

@@ -111,7 +111,7 @@ class WebhookHardeningIT {
         assertThat(chunked.statusCode()).isEqualTo(413);
 
         assertThat(paymentEvents()).isEqualTo(eventsBefore);
-        assertThat(orderStatus(checkout)).isEqualTo("CREATED");
+        assertThat(orderStatus(checkout)).isEqualTo("PENDING");
         assertThat(outbox(EventTypes.ORDER_PAID, seller)).isZero();
     }
 
@@ -129,8 +129,9 @@ class WebhookHardeningIT {
                 .formatted(event, checkout.path("gatewayOrderId").asString());
 
         var forged = webhook(body, "0".repeat(64), "198.51.100." + (1 + (int) (Math.random() * 200)));
-        assertThat(forged.getStatusCode().value()).isEqualTo(200);
-        assertThat(forged.getBody().path("fulfilled").asBoolean()).isFalse();
+        // 401, so the provider retries a delivery made while a secret was rotated (BE2-19).
+        assertThat(forged.getStatusCode().value()).isEqualTo(401);
+        assertThat(forged.getBody().path("code").asString()).isEqualTo("invalid_signature");
 
         String hash = sha256(body);
         List<String> rows = jdbc.queryForList(
@@ -145,7 +146,7 @@ class WebhookHardeningIT {
                 SELECT count(*) FROM payment_events
                 WHERE payload::text LIKE '%forger@example.com%' OR event_id = ?
                 """, Long.class, event)).isZero();
-        assertThat(orderStatus(checkout)).isEqualTo("CREATED");
+        assertThat(orderStatus(checkout)).isEqualTo("PENDING");
     }
 
     @Test
@@ -157,7 +158,7 @@ class WebhookHardeningIT {
 
         for (int i = 0; i < 30; i++) {
             assertThat(webhook(body, "0".repeat(64), ip).getStatusCode().value()).as("delivery %d", i)
-                    .isEqualTo(200);
+                    .isEqualTo(401);
         }
         var refused = webhook(body, "0".repeat(64), ip);
         assertThat(refused.getStatusCode().value()).isEqualTo(429);

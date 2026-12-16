@@ -1,6 +1,7 @@
 package com.nivas.billing.gateway;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -66,6 +67,39 @@ public class MockPaymentGateway implements PaymentGateway {
         return "mock_key_local";
     }
 
+    public static final String SIGNATURE_HEADER = "X-Nivas-Signature";
+
+    @Override
+    public String signatureHeader() {
+        return SIGNATURE_HEADER;
+    }
+
+    /**
+     * The mock keeps no record of payments: nothing is ever paid except by a
+     * signed webhook, so there is nothing to reconcile against.
+     */
+    @Override
+    public List<GatewayPayment> fetchOrderPayments(String gatewayOrderId) {
+        return List.of();
+    }
+
+    /** Razorpay's scheme, {@code HMAC(order_id|payment_id)}, keyed with the mock's secret. */
+    @Override
+    public boolean verifyCheckoutSignature(String gatewayOrderId, String gatewayPaymentId, String signature) {
+        if (gatewayOrderId == null || gatewayPaymentId == null || signature == null) {
+            return false;
+        }
+        return java.security.MessageDigest.isEqual(
+                sign(gatewayOrderId + "|" + gatewayPaymentId, properties.webhookSecret())
+                        .getBytes(StandardCharsets.UTF_8),
+                signature.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** A checkout signature as the provider's widget would return it, for tests and the demo. */
+    public String signCheckoutForTesting(String gatewayOrderId, String gatewayPaymentId) {
+        return sign(gatewayOrderId + "|" + gatewayPaymentId, properties.webhookSecret());
+    }
+
     @Override
     public String refund(String gatewayPaymentId, long amountPaise, String reference) {
         // Derived from the reference, so a retried refund answers with the same
@@ -106,7 +140,8 @@ public class MockPaymentGateway implements PaymentGateway {
                     nullable(payment, "order_id"),
                     nullable(payment, "id"),
                     eventType.equals("payment.captured"),
-                    nullable(payment, "error_description"),
+                    // A code only, never the provider's free text (§A5.3).
+                    eventType.equals("payment.failed") ? failureCode(payment) : null,
                     payment.path("amount").isNumber() ? payment.path("amount").asLong() : null,
                     nullable(payment, "currency")));
 
@@ -114,6 +149,11 @@ public class MockPaymentGateway implements PaymentGateway {
             log.warn("Could not parse a mock webhook body", ex);
             return Optional.empty();
         }
+    }
+
+    static String failureCode(JsonNode payment) {
+        String code = nullable(payment, "error_reason");
+        return code != null && code.matches("[a-z0-9_]{1,60}") ? code : "payment_failed";
     }
 
     /** Jackson 3 returns "null" rather than null for a missing text node. */

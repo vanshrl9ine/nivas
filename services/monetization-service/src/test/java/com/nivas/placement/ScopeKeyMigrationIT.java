@@ -201,7 +201,7 @@ class ScopeKeyMigrationIT {
         assertThat(freeSlots("bengaluru-koramangala")).isEqualTo(2);
 
         // Two Koramangala sellers: one restates its scope, one sends none. What
-        // a client sending another scope gets is DEC-42's, tested only in
+        // a client sending another scope gets (ignored, DEC-61) is tested in
         // BillingFlowIT.aCityPlacementMustBeForTheListingsOwnCity.
         UUID first = koramangalaListing();
         ResponseEntity<JsonNode> one = checkout(first, "Bengaluru-Koramangala");
