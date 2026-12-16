@@ -233,8 +233,11 @@ class ReportFlowIT {
         assertThat(notice.get("recipientId").asString()).isEqualTo(listing.owner().id().toString());
         assertThat(notice.get("channel").asString()).isEqualTo("IN_APP");
         assertThat(notice.get("params").get("url").asString()).isEqualTo("/dashboard/listings/" + listing.id());
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE aggregate_id = ? AND event_type = ?",
-                Long.class, listing.id().toString(), EventTypes.NOTIFICATION_REQUESTED)).isEqualTo(1);
+        // (Besides listing.live from the first publish, BE1-19.)
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM outbox_events
+                WHERE aggregate_id = ? AND event_type = ? AND payload -> 'payload' ->> 'template' <> 'listing.live'
+                """, Long.class, listing.id().toString(), EventTypes.NOTIFICATION_REQUESTED)).isEqualTo(1);
 
         // Further reports are 404, and the seller cannot simply publish it again.
         assertThat(report(listing.id(), user(Role.SEEKER, true), ip(), Map.of("reason", "OTHER")).getStatusCode())

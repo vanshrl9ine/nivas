@@ -399,7 +399,15 @@ public class PropertyService {
         // A listing saved before the state needed a project RERA id does not go live without one.
         projectRera.require(property.getListingType(), property.getPossessionStatus(), property.getState(),
                 property.getReraId());
+        boolean firstPublish = property.getPublishedAt() == null;
         property.publish(settings.activePeriod());
+        if (firstPublish && property.getId() != null) {
+            // BE1-19: the seller hears that it is live, once per listing.
+            assignRef(property);
+            ListingSlugs.Identity identity = ListingSlugs.identity(property, places);
+            expiryNotices.live(property, identity.ref() == null ? null
+                    : "/properties/" + identity.slug() + "-" + identity.ref());
+        }
         // No plan grants the verified badge any more (DEC-05); only an admin's verify sets it.
         if (firstFromSeller && property.getId() != null) {
             flags.newSeller(property.getId(), clock.instant());
