@@ -240,6 +240,35 @@ class GatewayRoutingTest {
         assertThat(echoed[6]).as("trusted marker").isEqualTo("true");
     }
 
+    /**
+     * B1-W1-2: only reads are trusted. A write through the website's server
+     * (or with a leaked key) reaches the service unmarked, so the service keeps
+     * its per-IP limit on it; the key is still stripped.
+     */
+    @Test
+    void writesAreNeverTrusted() throws Exception {
+        for (String method : new String[] { "POST", "PUT", "PATCH", "DELETE" }) {
+            String[] echoed = send(method, "/api/v1/properties/11111111-1111-1111-1111-111111111111/leads",
+                    Map.of("X-Nivas-Edge-Key", EDGE_KEY)).body().split("\\|", -1);
+            assertThat(echoed[0]).isEqualTo("lead");
+            assertThat(echoed[5]).as("%s edge key forwarded", method).isEmpty();
+            assertThat(echoed[6]).as("%s trusted marker", method).isEmpty();
+        }
+        String[] head = send("GET", "/api/v1/search", Map.of("X-Nivas-Edge-Key", EDGE_KEY)).body()
+                .split("\\|", -1);
+        assertThat(head[6]).isEqualTo("true");
+    }
+
+    /** B1-W1-8: doubled slashes, dot segments and path parameters do not get past the block list. */
+    @ParameterizedTest
+    @CsvSource({ "//internal/places", "/api/../internal/places", "/internal;x=1/places", "/actuator/./prometheus",
+            "/api/v1/..//actuator/env" })
+    void obfuscatedInternalPathsAreStillBlocked(String path) throws Exception {
+        HttpResponse<String> response = send("GET", path, Map.of());
+        assertThat(response.statusCode()).isEqualTo(404);
+        assertThat(response.body()).doesNotContain("listing|");
+    }
+
     @Test
     void wrongKeyIsUntrustedAndStillStripped() throws Exception {
         HttpResponse<String> response = send("GET", "/api/v1/search", Map.of("X-Nivas-Edge-Key", "not-the-key"));

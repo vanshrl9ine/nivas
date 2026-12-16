@@ -18,11 +18,15 @@ import org.springframework.core.env.ConfigurableEnvironment;
  * services' security chain to the edge), so the rules that concern the
  * gateway's own settings live here. With {@code NIVAS_ENV=production} it
  * refuses a development value ({@code dev-only}, {@code change-me}) as the
- * trusted edge key, and {@code localhost} in the allowed browser origins.
+ * trusted edge key or one shorter than 32 characters, {@code localhost} in
+ * the allowed browser origins, and any spelling of {@code production} other
+ * than the exact lower-case one the Spring profile matches.
  * {@code NIVAS_LB_CIDR_REGEX} is required by the production profile itself.
  * Messages name the variable, never the value.
  */
 public class GatewayProductionGuard implements EnvironmentPostProcessor, Ordered {
+
+    static final int MIN_KEY_LENGTH = 32;
 
     private static final Pattern LOCALHOST = Pattern.compile("(?i)(localhost|127\\.0\\.0\\.1|\\[::1])");
 
@@ -42,15 +46,24 @@ public class GatewayProductionGuard implements EnvironmentPostProcessor, Ordered
 
     static List<String> check(ConfigurableEnvironment environment) {
         List<String> refusals = new ArrayList<>();
-        String nivasEnv = environment.getProperty("NIVAS_ENV", "");
-        if (!"production".equals(nivasEnv.trim().toLowerCase(Locale.ROOT))) {
+        String nivasEnv = environment.getProperty("NIVAS_ENV", "").trim();
+        if (!"production".equals(nivasEnv.toLowerCase(Locale.ROOT))) {
             return refusals;
         }
+        if (!"production".equals(nivasEnv)) {
+            // Spring activates the production profile (load-balancer trust, LB CIDR)
+            // only for the exact lower-case value; any other spelling would run
+            // production without it.
+            refusals.add("NIVAS_ENV must be exactly 'production' (lower case)");
+        }
         String key = safeGet(environment, "nivas.edge.trusted-key");
-        if (key != null) {
+        // A blank key turns the trusted lane off, which is allowed.
+        if (key != null && !key.isBlank()) {
             String k = key.toLowerCase(Locale.ROOT);
             if (k.contains("dev-only") || k.contains("change-me")) {
                 refusals.add("NIVAS_EDGE_TRUSTED_KEY still has a development default");
+            } else if (key.trim().length() < MIN_KEY_LENGTH) {
+                refusals.add("NIVAS_EDGE_TRUSTED_KEY must be at least " + MIN_KEY_LENGTH + " characters");
             }
         }
         String origins = safeGet(environment, "nivas.edge.allowed-origins");
