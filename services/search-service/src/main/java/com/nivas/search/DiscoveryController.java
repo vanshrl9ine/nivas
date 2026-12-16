@@ -3,15 +3,20 @@ package com.nivas.search;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.nivas.common.Slugs;
 import com.nivas.common.ratelimit.RateLimitSubject;
 import com.nivas.common.ratelimit.RateLimiter;
 import com.nivas.config.NivasProperties;
+import com.nivas.home.HomeController;
+import com.nivas.places.PlacesClient;
 import com.nivas.search.dto.SearchDtos.PropertySummary;
 import com.nivas.search.dto.SearchDtos.SuggestionResponse;
 import com.nivas.security.AppUserPrincipal;
@@ -35,12 +40,16 @@ public class DiscoveryController {
     private final PropertyDiscoveryService discoveryService;
     private final RateLimiter rateLimiter;
     private final NivasProperties properties;
+    private final PlacesClient places;
+
+    static final String SIMILAR_CACHE = "public, max-age=300";
 
     public DiscoveryController(PropertyDiscoveryService discoveryService, RateLimiter rateLimiter,
-            NivasProperties properties) {
+            NivasProperties properties, PlacesClient places) {
         this.discoveryService = discoveryService;
         this.rateLimiter = rateLimiter;
         this.properties = properties;
+        this.places = places;
     }
 
     /**
@@ -74,14 +83,27 @@ public class DiscoveryController {
      */
     @GetMapping("/search/trending")
     @Operation(summary = "Most-viewed listings today")
-    public List<PropertySummary> trending(
-            @RequestParam(defaultValue = "6") @Min(1) @Max(MAX_TRENDING) int limit) {
-        return discoveryService.trending(limit);
+    public ResponseEntity<List<PropertySummary>> trending(
+            @RequestParam(defaultValue = "6") @Min(1) @Max(MAX_TRENDING) int limit,
+            @RequestParam(required = false) @Size(max = 80) String city) {
+        List<PropertySummary> listings = city == null || city.isBlank()
+                ? discoveryService.trending(limit)
+                : discoveryService.trendingIn(places.knownCity(city).map(PlacesClient.City::slug)
+                        .orElse(Slugs.slugify(city)), limit);
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, HomeController.HOME_CACHE).body(listings);
     }
 
+    /**
+     * Live listings like this one, in the same city and of the same listing type
+     * (F-05). {@code size} above 12 is capped rather than refused (DEC-45); below
+     * 1 it is {@code invalid_parameter}. An unknown or no longer live listing
+     * answers {@code []}.
+     */
     @GetMapping("/properties/{propertyId}/similar")
-    @Operation(summary = "Listings comparable to this one, by text, distance and price")
-    public List<PropertySummary> similar(@PathVariable UUID propertyId) {
-        return discoveryService.similarTo(propertyId);
+    @Operation(summary = "Live listings comparable to this one in the same city, by text, distance and price")
+    public ResponseEntity<List<PropertySummary>> similar(@PathVariable UUID propertyId,
+            @RequestParam(defaultValue = "" + PropertyDiscoveryService.DEFAULT_SIMILAR) @Min(1) int size) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, SIMILAR_CACHE)
+                .body(discoveryService.similarTo(propertyId, size));
     }
 }

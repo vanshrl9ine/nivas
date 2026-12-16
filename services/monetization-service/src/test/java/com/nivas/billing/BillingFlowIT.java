@@ -465,24 +465,41 @@ class BillingFlowIT {
         }
     }
 
-    /** API-8: a city slot promotes a listing on its own city's page, nowhere else. */
+    /**
+     * API-8: a city slot promotes a listing on its own city's page, nowhere else.
+     * Since BE2-14 the scope is taken from the listing replica and whatever the
+     * client sends is ignored, so the order is for the listing's own city slug
+     * however the client spells another city or its own.
+     */
     @Test
     void aCityPlacementMustBeForTheListingsOwnCity() {
         UUID seller = UUID.randomUUID();
         UUID listing = UUID.randomUUID();
-        String city = "Scopepur-" + UUID.randomUUID().toString().substring(0, 8);
+        String token = UUID.randomUUID().toString().substring(0, 8);
+        String city = "Scope Pur " + token;
+        String citySlug = "scope-pur-" + token;
         publishListing(listing, seller, 1, PropertyStatus.ACTIVE, city);
         await().atMost(Duration.ofSeconds(30)).until(() -> listingStatus(listing) != null);
 
         var elsewhere = post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "BOOST_CITY_HOME",
                 "propertyId", listing.toString(), "city", "Nowhere-" + UUID.randomUUID()));
-        assertThat(elsewhere.getStatusCode().value()).isEqualTo(400);
-        assertThat(elsewhere.getBody().path("detail").asString()).contains(city);
+        assertThat(elsewhere.getStatusCode().value()).as("%s", elsewhere.getBody()).isEqualTo(201);
+        assertThat(orderScope(elsewhere.getBody())).isEqualTo(citySlug);
 
-        // The listing's own city, however it is cased, is fine.
         var own = post("/api/v1/checkout", seller, Role.OWNER, Map.of("packageCode", "BOOST_CITY_HOME",
                 "propertyId", listing.toString(), "city", " " + city.toUpperCase() + " "));
         assertThat(own.getStatusCode().value()).as("%s", own.getBody()).isEqualTo(201);
+        assertThat(orderScope(own.getBody())).isEqualTo(citySlug);
+
+        // Paid, the slot is booked in the listing's own city and nowhere else.
+        pay(elsewhere.getBody().path("gatewayOrderId").asString(), "evt_" + UUID.randomUUID());
+        assertThat(jdbc.queryForList("SELECT DISTINCT scope_key FROM placements WHERE property_id = ?",
+                String.class, listing)).containsExactly(citySlug);
+    }
+
+    private String orderScope(JsonNode checkout) {
+        return jdbc.queryForObject("SELECT city FROM orders WHERE id = ?", String.class,
+                UUID.fromString(checkout.path("orderId").asString()));
     }
 
     /** API-9 / PM-8: a smaller pack that would strand live listings is refused before payment. */

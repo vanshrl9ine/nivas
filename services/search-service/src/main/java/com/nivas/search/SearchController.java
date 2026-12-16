@@ -1,5 +1,7 @@
 package com.nivas.search;
 
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -24,6 +26,9 @@ public class SearchController {
 
     private static final String RATE_LIMIT_BUCKET = "search";
 
+    static final String PUBLIC_RESULTS = "public, max-age=30";
+    static final String PRIVATE_RESULTS = "private, no-store";
+
     private final PropertySearchService searchService;
     private final RateLimiter rateLimiter;
     private final NivasProperties properties;
@@ -42,7 +47,7 @@ public class SearchController {
      */
     @GetMapping
     @Operation(summary = "Search listings with filters, facets and geo constraints")
-    public SearchResponse search(@Valid SearchRequest request,
+    public ResponseEntity<SearchResponse> search(@Valid SearchRequest request,
             @CurrentUser AppUserPrincipal principal,
             HttpServletRequest httpRequest) {
 
@@ -51,6 +56,14 @@ public class SearchController {
                 rule.permits(), rule.window());
 
         request.requireCompleteGeo();
-        return searchService.search(request);
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, cacheFor(principal)).body(searchService.search(request));
+    }
+
+    /**
+     * Anonymous results are shared by everyone and may be cached briefly; a
+     * signed-in caller's response must never sit in a shared cache (backlog §3.4).
+     */
+    static String cacheFor(AppUserPrincipal principal) {
+        return principal == null ? PUBLIC_RESULTS : PRIVATE_RESULTS;
     }
 }

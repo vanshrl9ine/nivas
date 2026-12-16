@@ -1,5 +1,7 @@
 package com.nivas.home;
 
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -22,10 +24,16 @@ public class HomeController {
         this.homeService = homeService;
     }
 
+    /** Public and shared by everyone, so a CDN may hold it (backlog §3.4). */
+    public static final String HOME_CACHE = "public, max-age=60, s-maxage=300";
+
+    /** When the city could not be checked against the places directory. */
+    static final String UNCHECKED_CACHE = "public, max-age=10";
+
     @GetMapping
     @Operation(summary = "The all-India home page")
-    public HomePage national() {
-        return homeService.national();
+    public ResponseEntity<HomePage> national() {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, HOME_CACHE).body(homeService.national());
     }
 
     /**
@@ -36,8 +44,11 @@ public class HomeController {
      * and search engines treat a path far more kindly than a query string.
      */
     @GetMapping("/{city}")
-    @Operation(summary = "A city home page, which may be under an exclusive takeover")
-    public HomePage city(@PathVariable @Size(min = 2, max = 80) String city) {
-        return homeService.forCity(city);
+    @Operation(summary = "A city home page, which may be under an exclusive takeover; 404 city_not_found "
+            + "unless the slug, name or alias is an active city")
+    public ResponseEntity<HomePage> city(@PathVariable @Size(min = 2, max = 80) String city) {
+        HomePage page = homeService.forCity(city);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, page.unchecked() ? UNCHECKED_CACHE : HOME_CACHE).body(page);
     }
 }
