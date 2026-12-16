@@ -401,6 +401,22 @@ public class Property extends AuditableEntity {
     }
 
     /**
+     * The seller's account was deactivated or deleted (B1-W2-3, BE1-19): the
+     * listing is archived for good with a closed time, so a published one
+     * answers 410 and search, enquiries and placements let it go. The seller
+     * cannot bring it back.
+     */
+    public void archiveForDisabledSeller(Instant at) {
+        this.status = PropertyStatus.ARCHIVED;
+        this.closedReason = "SELLER_DISABLED";
+        if (this.closedAt == null) {
+            this.closedAt = at;
+        }
+        this.heldForReviewAt = null;
+        this.searchRelevantVersion = true;
+    }
+
+    /**
      * A moderator puts the listing back live (BE1-15), whatever state it was
      * left in: held by reports or taken down. A listing whose period ran out
      * meanwhile gets a fresh one, as a repost would.

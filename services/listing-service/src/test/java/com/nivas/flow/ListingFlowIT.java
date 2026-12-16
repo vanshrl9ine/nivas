@@ -456,6 +456,38 @@ class ListingFlowIT {
         }
     }
 
+    /**
+     * Review B1-W2-3 (BE1-19, UAT-052): when a seller's account is deactivated
+     * or deleted, every open listing of theirs is archived: search gets an
+     * ARCHIVED snapshot, the SEO detail answers 410, drafts go too.
+     */
+    @Test
+    void aDisabledSellersListingsAreArchived() {
+        UUID live = create();
+        assertThat(goLive(live).getStatusCode()).isEqualTo(HttpStatus.OK);
+        UUID draft = create();
+        String ref = jdbc.queryForObject("SELECT public_ref FROM properties WHERE id = ?", String.class, live);
+
+        replicate(Topics.USER, EventTypes.USER_UPDATED, owner, 5,
+                new UserChanged(owner, null, "Deleted user", null, false, Role.OWNER, false, false, null, null,
+                        null));
+        await().atMost(TIMEOUT).until(() -> jdbc.queryForObject(
+                "SELECT count(*) FROM properties WHERE owner_id = ? AND status = 'ARCHIVED' "
+                        + "AND closed_at IS NOT NULL", Long.class, owner) == 2);
+
+        assertThat(latestSnapshot(live).get("status").asString()).isEqualTo("ARCHIVED");
+        assertThat(http.get().uri("/api/v1/seo/listings/{ref}", ref).retrieve().toBodilessEntity().getStatusCode())
+                .isEqualTo(HttpStatus.GONE);
+        assertThat(http.get().uri("/api/v1/properties/{id}", live).retrieve().toBodilessEntity().getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(jdbc.queryForObject("SELECT status FROM properties WHERE id = ?", String.class, draft))
+                .isEqualTo("ARCHIVED");
+        // A later update of the same disabled account archives nothing twice and fails nothing.
+        replicate(Topics.USER, EventTypes.USER_UPDATED, owner, 6,
+                new UserChanged(owner, null, "Deleted user", null, false, Role.OWNER, false, false, null, null,
+                        null));
+    }
+
     /** API-2: concurrent publishes must not take a seller past their plan's limit. */
     @Test
     void concurrentPublishesRespectTheQuota() throws Exception {

@@ -76,12 +76,13 @@ public class PropertyService {
     private final PlaceDirectory places;
     private final com.nivas.media.MediaAttachments attachments;
     private final com.nivas.moderation.ListingFlags flags;
+    private final org.springframework.cache.CacheManager cacheManager;
 
     public PropertyService(PropertyRepository propertyRepository, PropertyPriceChangeRepository priceChanges,
             LocalityRepository localityRepository, SellerProfileRepository sellers, ListingQuota quota,
             ListingSnapshots snapshots, ListingProperties settings, ListingExpiryNotices expiryNotices,
             Clock clock, PlaceDirectory places, com.nivas.media.MediaAttachments attachments,
-            com.nivas.moderation.ListingFlags flags) {
+            com.nivas.moderation.ListingFlags flags, org.springframework.cache.CacheManager cacheManager) {
         this.propertyRepository = propertyRepository;
         this.priceChanges = priceChanges;
         this.localityRepository = localityRepository;
@@ -94,6 +95,7 @@ public class PropertyService {
         this.places = places;
         this.attachments = attachments;
         this.flags = flags;
+        this.cacheManager = cacheManager;
     }
 
     // -- reads ---------------------------------------------------------------
@@ -316,6 +318,33 @@ public class PropertyService {
     public void holdForReview(Property property) {
         property.holdForReview(clock.instant());
         saveAndPublish(property);
+    }
+
+    /** Listing states a deactivated seller's listings are archived from: live, held, drafts. */
+    static final java.util.Set<PropertyStatus> OPEN_STATES = java.util.EnumSet.of(PropertyStatus.ACTIVE,
+            PropertyStatus.PENDING_REVIEW, PropertyStatus.DRAFT);
+
+    /**
+     * A seller's account was deactivated or deleted (B1-W2-3, BE1-19): every
+     * open listing of theirs is archived in the caller's transaction, each with
+     * its snapshot, so search drops it, lead-service refuses enquiries and
+     * monetization releases its placements; SEO detail answers 410.
+     *
+     * @return how many listings were archived
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public int archiveAllOf(UUID ownerId) {
+        List<Property> open = propertyRepository.lockByOwnerIdAndStatusIn(ownerId, OPEN_STATES);
+        java.time.Instant now = clock.instant();
+        org.springframework.cache.Cache details = cacheManager.getCache(CacheNames.PROPERTY_DETAIL);
+        for (Property property : open) {
+            property.archiveForDisabledSeller(now);
+            saveAndPublish(property);
+            if (details != null) {
+                details.evict(property.getId());
+            }
+        }
+        return open.size();
     }
 
     /**
