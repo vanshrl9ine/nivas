@@ -38,6 +38,30 @@ class TemplateRegistryTest {
         assertThat(expired.link()).isEqualTo("/dashboard/listings/abc");
     }
 
+    /** API-20: "1 new homes" read wrong; the noun follows the count. */
+    @Test
+    void savedSearchAlertAgreesWithItsCount() {
+        RenderedMessage one = registry.render("saved-search.alert",
+                Map.of("matchCount", "1", "savedSearchName", "Koramangala 2BHK"), NotificationChannel.IN_APP);
+        assertThat(one.title()).isEqualTo("1 new home for \"Koramangala 2BHK\"");
+        assertThat(one.body()).startsWith("1 new listing matches your saved search");
+
+        RenderedMessage three = registry.render("saved-search.alert",
+                Map.of("matchCount", "3", "savedSearchName", "Koramangala 2BHK"), NotificationChannel.IN_APP);
+        assertThat(three.title()).isEqualTo("3 new homes for \"Koramangala 2BHK\"");
+        assertThat(three.body()).startsWith("3 new listings match your saved search");
+    }
+
+    @Test
+    void pluralFormsFollowTheNamedCount() {
+        assertThat(TemplateRegistry.substitute("{{n}} {{n|home|homes}}", Map.of("n", "1"), false))
+                .isEqualTo("1 home");
+        assertThat(TemplateRegistry.substitute("{{n}} {{n|home|homes}}", Map.of("n", "0"), false))
+                .isEqualTo("0 homes");
+        // No count, or not a number: the plural, which reads least wrong.
+        assertThat(TemplateRegistry.substitute("{{n|home|homes}}", Map.of(), false)).isEqualTo("homes");
+    }
+
     @Test
     void substitutesParameters() {
         RenderedMessage sms = registry.render("otp.login", Map.of("code", "482913", "expiresInMinutes", "10"),
