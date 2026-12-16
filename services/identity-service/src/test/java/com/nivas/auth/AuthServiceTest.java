@@ -397,6 +397,26 @@ class AuthServiceTest {
     }
 
     @Test
+    void askingToVerifyATakenNumberLooksLikeAnyOtherRequestButSendsNoCode() {
+        User other = stored(User.fromVerifiedPhone("+919812300001", "Ravi", Role.SEEKER));
+        User me = stored(new User("a@example.test", "h", "A", null, Role.SEEKER));
+        when(users.findByPhoneAndPhoneVerifiedTrue(anyString())).thenReturn(Optional.empty());
+        when(users.findByPhoneAndPhoneVerifiedTrue("+919812300001")).thenReturn(Optional.of(other));
+
+        service.requestPhoneVerification(me.getId(), "9812300001");
+        verify(otp, org.mockito.Mockito.never()).send(anyString(), anyString());
+
+        service.requestPhoneVerification(me.getId(), "9812300002");
+        verify(otp).send("+919812300002", OtpClient.PURPOSE_VERIFY_PHONE);
+        // The step where the handset is proved still says so.
+        when(otp.verify(anyString(), anyString(), anyString())).thenReturn(true);
+        when(users.findById(me.getId())).thenReturn(Optional.of(me));
+        assertThatThrownBy(() -> service.verifyPhone(me.getId(),
+                new com.nivas.auth.dto.AuthDtos.PhoneVerifyRequest("9812300001", "424242")))
+                .isInstanceOf(AuthErrors.PhoneInUse.class);
+    }
+
+    @Test
     void theDeleteRequestNeedsTheTypedConfirmation() {
         assertThat(VALIDATOR.validate(new com.nivas.auth.dto.AuthDtos.DeleteAccountRequest("DELETE", null))).isEmpty();
         assertThat(VALIDATOR.validate(new com.nivas.auth.dto.AuthDtos.DeleteAccountRequest("delete", PASSWORD)))

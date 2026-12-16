@@ -257,7 +257,14 @@ public class AuthService {
      */
     public void requestPhoneVerification(UUID userId, String rawPhone) {
         String phone = normalisePhone(rawPhone);
-        refuseIfAnotherAccountHas(phone, userId);
+        // B3-W1-3: the answer is the same whether or not another account has
+        // this number, so the request step cannot be used to look people up.
+        // No code is spent on a taken number; verifyPhone, where the caller has
+        // proved they hold the handset, is where "in use" is said.
+        if (takenByAnother(phone, userId)) {
+            log.info("User {} asked to verify a number another account has; no code sent", userId);
+            return;
+        }
         otpClient.send(phone, OtpClient.PURPOSE_VERIFY_PHONE);
     }
 
@@ -297,10 +304,14 @@ public class AuthService {
     }
 
     private void refuseIfAnotherAccountHas(String phone, UUID userId) {
-        if (userRepository.findByPhoneAndPhoneVerifiedTrue(phone).filter(other -> !other.getId().equals(userId))
-                .isPresent()) {
+        if (takenByAnother(phone, userId)) {
             throw new AuthErrors.PhoneInUse();
         }
+    }
+
+    private boolean takenByAnother(String phone, UUID userId) {
+        return userRepository.findByPhoneAndPhoneVerifiedTrue(phone).filter(other -> !other.getId().equals(userId))
+                .isPresent();
     }
 
     /**
