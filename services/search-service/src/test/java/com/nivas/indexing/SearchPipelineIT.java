@@ -382,7 +382,12 @@ class SearchPipelineIT {
         publish(forSale);
         publish(snapshot(archived, 1, PropertyStatus.ACTIVE, city));
         publish(snapshot(archived, 2, PropertyStatus.ARCHIVED, city));
-        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(city)).hasSize(15));
+        // Wait for the settled index, not a count: the city ends with 16 live listings (the viewed one, the 14
+        // alike and the sale), and a bare count of 15 could match mid-indexing or never at all.
+        List<String> live = new java.util.ArrayList<>(alike);
+        live.add(viewed.toString());
+        live.add(String.valueOf(forSale.id()));
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(city)).containsExactlyInAnyOrderElementsOf(live));
         await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(elsewhere)).hasSize(1));
 
         var capped = http.get().uri("/api/v1/properties/{id}/similar?size=50", viewed)
