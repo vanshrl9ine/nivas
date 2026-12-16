@@ -15,6 +15,7 @@ import com.nivas.notification.delivery.DeliveryLog;
 import com.nivas.notification.internal.InternalOtpController.OtpSendRequest;
 import com.nivas.notification.internal.InternalOtpController.Purpose;
 import com.nivas.notification.sms.SmsSender;
+import com.nivas.notification.whatsapp.WhatsAppSender;
 
 /** T-10: where SMS counts as disabled, a phone code is refused before anything is recorded or attempted. */
 class InternalOtpControllerTest {
@@ -22,8 +23,9 @@ class InternalOtpControllerTest {
     private final DeliveryLog deliveries = mock(DeliveryLog.class);
     private final DeliveryDispatcher dispatcher = mock(DeliveryDispatcher.class);
     private final SmsSender sms = mock(SmsSender.class);
+    private final WhatsAppSender whatsApp = mock(WhatsAppSender.class);
     private final InternalOtpController controller = new InternalOtpController(deliveries, dispatcher, sms,
-            mock(TransactionTemplate.class));
+            mock(TransactionTemplate.class), whatsApp);
 
     @Test
     void aPhoneCodeWhereSmsIsDisabledIsSmsUnavailableAndNothingIsRecorded() {
@@ -34,6 +36,19 @@ class InternalOtpControllerTest {
 
         assertThat(answer.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
         assertThat(answer.getBody()).asString().contains("sms_unavailable").doesNotContain("482913");
+        verifyNoInteractions(deliveries, dispatcher);
+    }
+
+    /** BE3-20: WhatsApp off (the default), or without an approved template, is channel_unavailable. */
+    @Test
+    void aWhatsAppCodeWhileWhatsAppIsOffIsChannelUnavailableAndNothingIsRecorded() {
+        when(whatsApp.canSend("otp.sign_in")).thenReturn(false);
+
+        ResponseEntity<?> answer = controller.send(new OtpSendRequest(Purpose.SIGN_IN, "whatsapp", "+919876543210",
+                "482913", "otp:LOGIN:2", 10));
+
+        assertThat(answer.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(answer.getBody()).asString().contains("channel_unavailable").doesNotContain("482913");
         verifyNoInteractions(deliveries, dispatcher);
     }
 

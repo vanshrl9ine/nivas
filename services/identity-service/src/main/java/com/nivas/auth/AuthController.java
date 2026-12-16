@@ -107,7 +107,7 @@ public class AuthController {
         // Per-IP on top of otp-service's per-number limits: stops one client
         // spraying codes at many numbers, which per-number limits cannot see.
         rateLimiter.consume("otp-request", RateLimitSubject.clientIp(http), 10, Duration.ofHours(1));
-        return authService.requestOtp(request.phone());
+        return authService.requestOtp(request.phone(), request.channel());
     }
 
     @PostMapping("/otp/verify")

@@ -952,6 +952,28 @@ class AuthFlowIT {
         assertThat(signIn.getBody().get("code").asString()).isEqualTo("sms_unavailable");
     }
 
+    /** BE3-20: a code on WhatsApp is asked for by name, and refused as channel_unavailable while it is off. */
+    @Test
+    void aWhatsAppCodeIsPassedOnAndRefusedAsChannelUnavailableWhileWhatsAppIsOff() {
+        String digits = randomMobile();
+        ResponseEntity<JsonNode> sent = http.post().uri("/api/v1/auth/otp/request").header("X-Forwarded-For", randomIp())
+                .body(Map.of("phone", digits, "channel", "whatsapp")).retrieve().toEntity(JsonNode.class);
+        assertThat(sent.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(OTP_CALLS.getLast().body().get("channel").asString()).isEqualTo("WHATSAPP");
+
+        otpSendStatus = 400;
+        ResponseEntity<JsonNode> refused = http.post().uri("/api/v1/auth/otp/request").header("X-Forwarded-For", randomIp())
+                .body(Map.of("phone", randomMobile(), "channel", "WHATSAPP")).retrieve().toEntity(JsonNode.class);
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(refused.getBody().get("code").asString()).isEqualTo("channel_unavailable");
+
+        int calls = OTP_CALLS.size();
+        ResponseEntity<JsonNode> unknown = http.post().uri("/api/v1/auth/otp/request").header("X-Forwarded-For", randomIp())
+                .body(Map.of("phone", randomMobile(), "channel", "FAX")).retrieve().toEntity(JsonNode.class);
+        assertThat(unknown.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(OTP_CALLS).hasSize(calls);
+    }
+
     // ---- deleting and deactivating accounts (BE3-04) ------------------------------------------
 
     @Test
@@ -1415,6 +1437,7 @@ class AuthFlowIT {
                     yield "{\"title\":\"Too Many Requests\"}";
                 }
                 case 503 -> "{\"code\":\"sms_unavailable\"}";
+                case 400 -> "{\"code\":\"channel_unavailable\"}";
                 default -> "{\"title\":\"boom\"}";
             };
         } else {

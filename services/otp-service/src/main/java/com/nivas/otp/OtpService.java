@@ -110,7 +110,10 @@ public class OtpService {
         } catch (NotificationClient.Refused refused) {
             redis.execute(unissueScript, keys, digest);
             meters.counter("nivas.otp.refused", "reason", refused.destinationLimited() ? "destination_limited"
-                    : "sms_unavailable").increment();
+                    : refused.channelUnavailable() ? "channel_unavailable" : "sms_unavailable").increment();
+            if (refused.channelUnavailable()) {
+                throw new ChannelUnavailableException();
+            }
             if (refused.destinationLimited()) {
                 throw new RateLimitExceededException(
                         "Too many messages to this number. Try again in %d seconds.".formatted(
@@ -143,8 +146,9 @@ public class OtpService {
     }
 
     /**
-     * SMS (the default) goes synchronously through notification-service, which
-     * answers only once the provider has the message. EMAIL keeps the
+     * SMS (the default) and WhatsApp (BE3-20) go synchronously through
+     * notification-service, which answers only once the provider has the
+     * message, or 400 channel_unavailable while WhatsApp is off. EMAIL keeps the
      * asynchronous Kafka path: an email provider's answer says nothing about
      * arrival anyway.
      */
@@ -152,7 +156,7 @@ public class OtpService {
         String resolved = channel == null || channel.isBlank() ? "SMS" : channel.trim().toUpperCase(Locale.ROOT);
         // No address in the key: the delivery log has the address already.
         String dedupeKey = "otp:" + purpose + ":" + UUID.randomUUID();
-        if ("SMS".equals(resolved)) {
+        if ("SMS".equals(resolved) || "WHATSAPP".equals(resolved)) {
             notifications.sendOtp(purpose, resolved, address, code, dedupeKey, properties.codeTtl().toMinutes());
             return;
         }

@@ -21,6 +21,14 @@ public final class AuthErrors {
         }
     }
 
+    /** Codes cannot be sent on the channel asked for (WhatsApp while it is switched off, BE3-20). */
+    public static class ChannelUnavailable extends ApiException {
+        public ChannelUnavailable() {
+            super(HttpStatus.BAD_REQUEST, "channel_unavailable",
+                    "We can't send codes on WhatsApp right now. Get the code by SMS instead.");
+        }
+    }
+
     /** A reset link or code that is unknown, used, replaced or expired. Never says which. */
     public static class InvalidToken extends ApiException {
         public InvalidToken(String message) {

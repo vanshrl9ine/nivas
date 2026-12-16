@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import com.nivas.common.SignedTokens;
+import com.nivas.notification.caps.IndianMobile;
 import com.nivas.notification.sms.SmsGateway.Kind;
 import com.nivas.notification.sms.SmsGateway.SmsGatewayException;
 import com.nivas.notification.sms.SmsGateway.SmsRequest;
@@ -190,16 +191,8 @@ public class SmsSender {
      * sent by an Indian DLT route at all.
      */
     static String normaliseIndianMobile(String raw) {
-        String trimmed = raw == null ? "" : raw.strip();
-        String digits = trimmed.replaceAll("[^0-9]", "").replaceFirst("^0+", "");
-        // With a '+' the country code is written out; only without one may ten digits be local.
-        if (digits.length() == 10 && !trimmed.startsWith("+")) {
-            digits = "91" + digits;
-        }
-        if (!digits.matches("91[6-9][0-9]{9}")) {
-            throw new SmsRefused(Reason.INVALID_NUMBER, "Not an Indian mobile number", null);
-        }
-        return "+" + digits;
+        return IndianMobile.toE164(raw)
+                .orElseThrow(() -> new SmsRefused(Reason.INVALID_NUMBER, "Not an Indian mobile number", null));
     }
 
     private static void sleep(Duration duration) {

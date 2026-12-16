@@ -25,12 +25,27 @@ public class NotificationClient {
     public static final class Refused extends RuntimeException {
 
         private final boolean destinationLimited;
+        private final boolean channelUnavailable;
         private final Duration retryAfter;
 
         Refused(boolean destinationLimited, Duration retryAfter, String message) {
+            this(destinationLimited, false, retryAfter, message);
+        }
+
+        private Refused(boolean destinationLimited, boolean channelUnavailable, Duration retryAfter, String message) {
             super(message);
             this.destinationLimited = destinationLimited;
+            this.channelUnavailable = channelUnavailable;
             this.retryAfter = retryAfter;
+        }
+
+        /** 400 channel_unavailable: codes cannot go on this channel here (WhatsApp while it is off, BE3-20). */
+        static Refused onUnavailableChannel() {
+            return new Refused(false, true, null, "channel_unavailable");
+        }
+
+        public boolean channelUnavailable() {
+            return channelUnavailable;
         }
 
         /** 429 destination_limited: too many messages to this number; anything else is "unavailable". */
@@ -68,6 +83,10 @@ public class NotificationClient {
         } catch (HttpStatusCodeException ex) {
             if (ex.getStatusCode().isSameCodeAs(HttpStatus.TOO_MANY_REQUESTS)) {
                 throw new Refused(true, retryAfter(ex), "destination_limited");
+            }
+            if (ex.getStatusCode().isSameCodeAs(HttpStatus.BAD_REQUEST)
+                    && ex.getResponseBodyAsString().contains("\"channel_unavailable\"")) {
+                throw Refused.onUnavailableChannel();
             }
             throw new Refused(false, null, "notification-service answered " + ex.getStatusCode().value());
         } catch (RuntimeException ex) {

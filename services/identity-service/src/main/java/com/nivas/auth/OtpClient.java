@@ -41,10 +41,20 @@ public class OtpClient {
      * and the caller is told {@code sms_unavailable} rather than "code sent".
      */
     public Sent send(String phone, String purpose) {
+        return send(phone, purpose, null);
+    }
+
+    /**
+     * {@code channel} SMS (default, also when null) or WHATSAPP (BE3-20). While
+     * WhatsApp is off otp-service answers 400 channel_unavailable, passed on as
+     * {@link AuthErrors.ChannelUnavailable} so the web can offer SMS.
+     */
+    public Sent send(String phone, String purpose, String channel) {
+        String wire = channel == null || channel.isBlank() ? "SMS" : channel.strip().toUpperCase(java.util.Locale.ROOT);
         try {
             JsonNode body = clients.call("otp", () -> clients.forService("otp").post()
                     .uri("/internal/otp/send")
-                    .body(Map.of("purpose", purpose, "address", phone, "channel", "SMS"))
+                    .body(Map.of("purpose", purpose, "address", phone, "channel", wire))
                     .retrieve()
                     .body(JsonNode.class));
             return new Sent(body.path("resendAfterSeconds").asLong(30), body.path("expiresInSeconds").asLong(600));
@@ -54,6 +64,10 @@ public class OtpClient {
                     "Too many codes requested for this number. Try again in %d seconds.".formatted(retryAfter),
                     java.time.Duration.ofSeconds(retryAfter));
         } catch (HttpClientErrorException ex) {
+            if (ex.getStatusCode().isSameCodeAs(HttpStatusCode.valueOf(400))
+                    && ex.getResponseBodyAsString().contains("\"channel_unavailable\"")) {
+                throw new AuthErrors.ChannelUnavailable();
+            }
             throw ex;
         } catch (RuntimeException ex) {
             // otp-service's own 503 sms_unavailable, its timeout, or it being

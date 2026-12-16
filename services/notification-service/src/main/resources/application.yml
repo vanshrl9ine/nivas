@@ -69,8 +69,8 @@ management:
         enabled: true
       group:
         readiness:
-          # "sms|email: enabled|disabled" only; never a host, key or number.
-          include: readinessState,sms,email
+          # "sms|email|whatsapp: enabled|disabled" only; never a host, key or number.
+          include: readinessState,sms,email,whatsapp
           show-details: always
   health:
     # Boot's own mail check would connect to the SMTP host on every probe; the
@@ -140,6 +140,21 @@ nivas:
     # Public base of the API, for the delivery-status callback URL. Empty: no
     # callback is requested.
     callback-base-url: ${NIVAS_PUBLIC_API_URL:}
+  # WhatsApp (BE3-20, tech-design §A5.5). Off by default (DEC-04): nothing is
+  # sent, and a code asked for on WhatsApp answers 400 channel_unavailable.
+  # Other messages go only to people with a stored WhatsApp opt-in.
+  whatsapp:
+    enabled: ${NIVAS_WHATSAPP_ENABLED:false}
+    api-base: ${NIVAS_WHATSAPP_API_BASE:https://graph.facebook.com/v21.0}
+    phone-number-id: ${NIVAS_WHATSAPP_PHONE_NUMBER_ID:}
+    token: ${NIVAS_WHATSAPP_TOKEN:}
+    app-secret: ${NIVAS_WHATSAPP_APP_SECRET:}
+    verify-token: ${NIVAS_WHATSAPP_VERIFY_TOKEN:}
+    # ourTemplate=approvedName[:language],... e.g. otp.sign_in=nivas_sign_in_code,lead.new=nivas_new_enquiry
+    templates: ${NIVAS_WHATSAPP_TEMPLATES:}
+    daily-cap: ${NIVAS_WHATSAPP_DAILY_CAP:2000}
+    per-destination-hourly: 5
+    per-destination-daily: 10
 
 springdoc:
   swagger-ui:

@@ -43,16 +43,17 @@ class LeadEventsTest {
                 .doesNotContain("9812300001", "Meera");
 
         ArgumentCaptor<Object> requests = ArgumentCaptor.forClass(Object.class);
-        verify(outbox, times(3)).record(eq(Topics.NOTIFICATION), anyString(), eq(lead.getId().toString()),
+        verify(outbox, times(4)).record(eq(Topics.NOTIFICATION), anyString(), eq(lead.getId().toString()),
                 anyLong(), requests.capture());
         assertThat(requests.getAllValues()).map(NotificationRequested.class::cast).satisfiesExactly(
                 inApp -> assertThat(inApp.channel()).isEqualTo("IN_APP"),
                 email -> assertThat(email.channel()).isEqualTo("EMAIL"),
-                sms -> assertThat(sms.channel()).isEqualTo("SMS"));
+                sms -> assertThat(sms.channel()).isEqualTo("SMS"),
+                whatsApp -> assertThat(whatsApp.channel()).isEqualTo("WHATSAPP"));
         assertThat(requests.getAllValues()).map(NotificationRequested.class::cast)
                 .extracting(NotificationRequested::dedupeKey)
                 .containsExactly("lead:" + lead.getId() + ":owner", "lead:" + lead.getId() + ":owner:email",
-                        "lead:" + lead.getId() + ":owner:sms");
+                        "lead:" + lead.getId() + ":owner:sms", "lead:" + lead.getId() + ":owner:whatsapp");
         assertThat(requests.getAllValues()).map(NotificationRequested.class::cast).allSatisfy(request -> {
             assertThat(request.template()).isEqualTo("lead.new");
             assertThat(request.recipientId()).isEqualTo(owner);
@@ -73,7 +74,7 @@ class LeadEventsTest {
         events.revealed(lead);
 
         ArgumentCaptor<Object> requests = ArgumentCaptor.forClass(Object.class);
-        verify(outbox, times(3)).record(eq(Topics.NOTIFICATION), anyString(), anyString(), anyLong(),
+        verify(outbox, times(4)).record(eq(Topics.NOTIFICATION), anyString(), anyString(), anyLong(),
                 requests.capture());
         assertThat(requests.getAllValues()).map(NotificationRequested.class::cast)
                 .extracting(NotificationRequested::template, NotificationRequested::dedupeKey)
@@ -82,7 +83,9 @@ class LeadEventsTest {
                         org.assertj.core.groups.Tuple.tuple("lead.contact_revealed",
                                 "lead:" + lead.getId() + ":revealed:email"),
                         org.assertj.core.groups.Tuple.tuple("lead.contact_revealed",
-                                "lead:" + lead.getId() + ":revealed:sms"));
+                                "lead:" + lead.getId() + ":revealed:sms"),
+                        org.assertj.core.groups.Tuple.tuple("lead.contact_revealed",
+                                "lead:" + lead.getId() + ":revealed:whatsapp"));
     }
 
     /** BE3-17: the signed-in seeker's receipt names the place, never the seller or the seller's title. */

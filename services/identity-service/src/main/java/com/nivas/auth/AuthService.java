@@ -119,8 +119,13 @@ public class AuthService {
      * has an account, so this endpoint cannot be used to enumerate users.
      */
     public OtpRequestedResponse requestOtp(String rawPhone) {
+        return requestOtp(rawPhone, null);
+    }
+
+    /** {@code channel} SMS (default, also when null) or WHATSAPP (BE3-20). */
+    public OtpRequestedResponse requestOtp(String rawPhone, String channel) {
         String phone = normalisePhone(rawPhone);
-        OtpClient.Sent sent = otpClient.send(phone);
+        OtpClient.Sent sent = otpClient.send(phone, OtpClient.PURPOSE_LOGIN, channel);
         return new OtpRequestedResponse(mask(phone), sent.resendAfterSeconds(), sent.expiresInSeconds());
     }
 
