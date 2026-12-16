@@ -69,6 +69,7 @@ class AuthServiceTest {
     private final RefreshTokenStore refreshTokens = mock(RefreshTokenStore.class);
     private final OtpClient otp = mock(OtpClient.class);
     private final OutboxRecorder outbox = mock(OutboxRecorder.class);
+    private final RecentOtp recentOtp = mock(RecentOtp.class);
     private AuthService service;
 
     @BeforeEach
@@ -77,7 +78,8 @@ class AuthServiceTest {
         // (it has its own tests in AdminBootstrapTest).
         AdminBootstrap noAdmins = new AdminBootstrap(new AdminBootstrapProperties(List.of(), true), "local",
                 mock(AdminAudit.class), new UserEvents(outbox), mock(EntityManager.class));
-        service = new AuthService(users, encoder, JWT, refreshTokens, otp, new UserEvents(outbox), noAdmins);
+        service = new AuthService(users, encoder, JWT, refreshTokens, otp, new UserEvents(outbox), noAdmins,
+                recentOtp);
         when(users.saveAndFlush(any(User.class))).thenAnswer(call -> withId(call.getArgument(0)));
     }
 
@@ -286,6 +288,141 @@ class AuthServiceTest {
     void maskShowsOnlyTheLastFourDigits() {
         assertThat(AuthService.mask("+919876543210")).isEqualTo("*********3210");
         assertThat(AuthService.mask("1234")).isEqualTo("1234");
+    }
+
+    // ---- re-authentication and deletion (BE3-04) ----------------------------------------------
+
+    @Test
+    void reauthAcceptsTheCurrentPasswordOrARecentCodeAndNothingElse() {
+        User withPassword = stored(new User("a@example.test", encoder.encode(PASSWORD), "Asha", null, Role.OWNER));
+        service.requireReauth(withPassword, PASSWORD);
+
+        assertThatThrownBy(() -> service.requireReauth(withPassword, "not the password at all"))
+                .isInstanceOf(AuthErrors.ReauthRequired.class)
+                .satisfies(ex -> assertThat(((AuthErrors.ReauthRequired) ex).getCode()).isEqualTo("reauth_required"));
+        // A wrong password does not fall back to a recent code.
+        when(recentOtp.within(withPassword.getId())).thenReturn(true);
+        assertThatThrownBy(() -> service.requireReauth(withPassword, "x".repeat(80)))
+                .isInstanceOf(AuthErrors.ReauthRequired.class);
+        service.requireReauth(withPassword, null);
+
+        User phoneOnly = stored(User.fromVerifiedPhone("+919812300001", "Ravi", Role.SEEKER));
+        assertThatThrownBy(() -> service.requireReauth(phoneOnly, null)).isInstanceOf(AuthErrors.ReauthRequired.class);
+        assertThatThrownBy(() -> service.requireReauth(phoneOnly, "anything at all"))
+                .isInstanceOf(AuthErrors.ReauthRequired.class);
+        when(recentOtp.within(phoneOnly.getId())).thenReturn(true);
+        service.requireReauth(phoneOnly, "");
+    }
+
+    @Test
+    void deletingAnonymisesRevokesAndPublishesWithoutContactDetails() {
+        User user = stored(new User("asha@example.test", encoder.encode(PASSWORD), "Asha Rao", "+919812300001",
+                Role.OWNER));
+        user.markPhoneVerified("+919812300001");
+        when(users.findById(user.getId())).thenReturn(Optional.of(user));
+        java.time.Instant now = java.time.Instant.parse("2026-12-16T10:00:00Z");
+
+        User deleted = service.deleteAccount(user.getId(), PASSWORD, now);
+
+        assertThat(deleted.isEnabled()).isFalse();
+        assertThat(deleted.getDeletedAt()).isEqualTo(now);
+        assertThat(deleted.getEmail()).isNull();
+        assertThat(deleted.getPhone()).isNull();
+        assertThat(deleted.getPasswordHash()).isNull();
+        assertThat(deleted.getFullName()).isEqualTo(User.DELETED_NAME);
+        verify(refreshTokens).revokeAll(user.getId());
+        verify(recentOtp).forget(user.getId());
+        ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
+        verify(outbox).record(eq(Topics.USER), eq(EventTypes.USER_UPDATED), eq(user.getId().toString()),
+                org.mockito.ArgumentMatchers.anyLong(), event.capture());
+        UserChanged changed = (UserChanged) event.getValue();
+        assertThat(changed.enabled()).isFalse();
+        assertThat(changed.email()).isNull();
+        assertThat(changed.phone()).isNull();
+        assertThat(changed.phoneVerified()).isFalse();
+        assertThat(changed.toString()).doesNotContain("asha@example.test", "9812300001", "Asha");
+
+        // Once deleted, there is nothing left to delete.
+        assertThatThrownBy(() -> service.deleteAccount(user.getId(), PASSWORD, now))
+                .isInstanceOf(BadCredentialsException.class);
+    }
+
+    @Test
+    void aWrongPasswordDeletesNothing() {
+        User user = stored(new User("asha@example.test", encoder.encode(PASSWORD), "Asha Rao", null, Role.OWNER));
+        when(users.findById(user.getId())).thenReturn(Optional.of(user));
+
+        assertThatThrownBy(() -> service.deleteAccount(user.getId(), "wrong password here", java.time.Instant.now()))
+                .isInstanceOf(AuthErrors.ReauthRequired.class);
+        assertThat(user.isEnabled()).isTrue();
+        assertThat(user.getEmail()).isEqualTo("asha@example.test");
+        verifyNoInteractions(outbox);
+        verify(refreshTokens, never()).revokeAll(any());
+    }
+
+    @Test
+    void aDeactivatedAccountsEventsCarryNoContactDetails() {
+        User user = stored(new User("asha@example.test", "hash", "Asha Rao", "+919812300001", Role.AGENT));
+        user.markPhoneVerified("+919812300001");
+        user.setEmailVerified(true);
+        user.setEnabled(false);
+
+        UserChanged changed = UserEvents.payload(user);
+
+        assertThat(changed.email()).isNull();
+        assertThat(changed.phone()).isNull();
+        assertThat(changed.phoneVerified()).isFalse();
+        assertThat(changed.emailVerified()).isFalse();
+        assertThat(changed.enabled()).isFalse();
+        assertThat(changed.role()).isEqualTo(Role.AGENT);
+    }
+
+    @Test
+    void codesThatProveTheAccountsPhoneCountAsReauthAndANewNumberDoesNot() {
+        User user = stored(User.fromVerifiedPhone("+919812300001", "Ravi", Role.SEEKER));
+        when(users.findById(user.getId())).thenReturn(Optional.of(user));
+        when(users.findByPhoneAndPhoneVerifiedTrue(anyString())).thenReturn(Optional.empty());
+        when(users.findByPhoneAndPhoneVerifiedTrue("+919812300001")).thenReturn(Optional.of(user));
+        when(otp.verify(anyString(), anyString())).thenReturn(true);
+        when(otp.verify(anyString(), anyString(), anyString())).thenReturn(true);
+
+        service.verifyOtp(new com.nivas.auth.dto.AuthDtos.OtpVerifyRequest("9812300001", "424242", null, null));
+        verify(recentOtp, org.mockito.Mockito.times(1)).record(user.getId());
+
+        service.verifyPhone(user.getId(), new com.nivas.auth.dto.AuthDtos.PhoneVerifyRequest("9812300002", "424242"));
+        verify(recentOtp, org.mockito.Mockito.times(1)).record(user.getId());
+
+        service.verifyPhone(user.getId(), new com.nivas.auth.dto.AuthDtos.PhoneVerifyRequest("9812300002", "424242"));
+        verify(recentOtp, org.mockito.Mockito.times(2)).record(user.getId());
+    }
+
+    @Test
+    void askingToVerifyATakenNumberLooksLikeAnyOtherRequestButSendsNoCode() {
+        User other = stored(User.fromVerifiedPhone("+919812300001", "Ravi", Role.SEEKER));
+        User me = stored(new User("a@example.test", "h", "A", null, Role.SEEKER));
+        when(users.findByPhoneAndPhoneVerifiedTrue(anyString())).thenReturn(Optional.empty());
+        when(users.findByPhoneAndPhoneVerifiedTrue("+919812300001")).thenReturn(Optional.of(other));
+
+        service.requestPhoneVerification(me.getId(), "9812300001");
+        verify(otp, org.mockito.Mockito.never()).send(anyString(), anyString());
+
+        service.requestPhoneVerification(me.getId(), "9812300002");
+        verify(otp).send("+919812300002", OtpClient.PURPOSE_VERIFY_PHONE);
+        // The step where the handset is proved still says so.
+        when(otp.verify(anyString(), anyString(), anyString())).thenReturn(true);
+        when(users.findById(me.getId())).thenReturn(Optional.of(me));
+        assertThatThrownBy(() -> service.verifyPhone(me.getId(),
+                new com.nivas.auth.dto.AuthDtos.PhoneVerifyRequest("9812300001", "424242")))
+                .isInstanceOf(AuthErrors.PhoneInUse.class);
+    }
+
+    @Test
+    void theDeleteRequestNeedsTheTypedConfirmation() {
+        assertThat(VALIDATOR.validate(new com.nivas.auth.dto.AuthDtos.DeleteAccountRequest("DELETE", null))).isEmpty();
+        assertThat(VALIDATOR.validate(new com.nivas.auth.dto.AuthDtos.DeleteAccountRequest("delete", PASSWORD)))
+                .extracting(v -> v.getPropertyPath().toString()).containsExactly("confirm");
+        assertThat(VALIDATOR.validate(new com.nivas.auth.dto.AuthDtos.DeleteAccountRequest(null, PASSWORD)))
+                .extracting(v -> v.getPropertyPath().toString()).containsExactly("confirm");
     }
 
     // ---- helpers -----------------------------------------------------------------------------

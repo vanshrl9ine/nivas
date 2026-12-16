@@ -704,9 +704,11 @@ class AuthFlowIT {
         String other = register(uniqueEmail(), PASSWORD, null).getBody().get("accessToken").asString();
         int callsBefore = OTP_CALLS.size();
         ResponseEntity<JsonNode> taken = phoneRequest(other, "+91 " + digits);
-        assertThat(taken.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
-        assertThat(taken.getBody().get("code").asString()).isEqualTo("phone_in_use");
-        assertThat(OTP_CALLS).as("no code is spent on a taken number").hasSize(callsBefore);
+        // B3-W1-3: the request step answers 202 whether or not the number is taken.
+        assertThat(taken.getStatusCode()).isEqualTo(phoneRequest(other, randomMobile()).getStatusCode())
+                .isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(OTP_CALLS).as("no code is spent on a taken number").hasSize(callsBefore + 1);
+        assertThat(OTP_CALLS.getLast().body().get("address").asString()).doesNotEndWith(digits);
         assertThat(phoneVerify(other, digits, VALID_CODE).getBody().get("code").asString())
                 .isEqualTo("phone_in_use");
 
@@ -732,7 +734,225 @@ class AuthFlowIT {
         assertThat(signIn.getBody().get("code").asString()).isEqualTo("sms_unavailable");
     }
 
+    // ---- deleting and deactivating accounts (BE3-04) ------------------------------------------
+
+    @Test
+    void deletingAnAccountNeedsReauthAndLeavesNothingToSignInWith() {
+        String email = uniqueEmail();
+        String digits = randomMobile();
+        JsonNode registered = register(email, PASSWORD, "OWNER").getBody();
+        String userId = registered.get("user").get("id").asString();
+        String access = registered.get("accessToken").asString();
+        String refreshToken = registered.get("refreshToken").asString();
+        phoneRequest(access, digits);
+        assertThat(phoneVerify(access, digits, VALID_CODE).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        ResponseEntity<JsonNode> noReauth = deleteMe(access, Map.of("confirm", "DELETE"));
+        assertThat(noReauth.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(noReauth.getBody().get("code").asString()).isEqualTo("reauth_required");
+        ResponseEntity<JsonNode> wrong = deleteMe(access, Map.of("confirm", "DELETE",
+                "currentPassword", "not my password at all"));
+        assertThat(wrong.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(wrong.getBody().get("code").asString()).isEqualTo("reauth_required");
+        ResponseEntity<JsonNode> unconfirmed = deleteMe(access, Map.of("confirm", "yes", "currentPassword", PASSWORD));
+        assertThat(unconfirmed.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(me(access).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        assertThat(deleteMe(access, Map.of("confirm", "DELETE", "currentPassword", PASSWORD)).getStatusCode())
+                .isEqualTo(HttpStatus.NO_CONTENT);
+
+        assertThat(login(email, PASSWORD).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(me(access).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(refresh(refreshToken).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        Map<String, Object> row = jdbc.queryForMap("""
+                SELECT email, phone, phone_verified, password_hash, full_name, enabled, deleted_at IS NOT NULL AS deleted
+                FROM users WHERE id = ?::uuid""", userId);
+        assertThat(row).containsEntry("email", null).containsEntry("phone", null)
+                .containsEntry("phone_verified", false).containsEntry("password_hash", null)
+                .containsEntry("full_name", "Deleted user").containsEntry("enabled", false)
+                .containsEntry("deleted", true);
+        assertThat(adminAudit(userId)).singleElement().satisfies(audit -> assertThat(audit)
+                .containsEntry("actor_type", "SYSTEM").containsEntry("action", "ACCOUNT_DELETED")
+                .containsEntry("new_value", "DELETED").containsEntry("reason", "OWNER_REQUEST"));
+
+        // Other services hear enabled=false, with nothing left to reach the person by.
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(jdbc.queryForList("""
+                SELECT payload::text FROM outbox_events WHERE aggregate_id = ? AND event_type = 'user.updated'
+                  AND status = 'PUBLISHED' AND (payload -> 'payload' ->> 'enabled')::boolean = false""",
+                String.class, userId)).singleElement().satisfies(payload -> assertThat(payload)
+                        .doesNotContainIgnoringCase(email).doesNotContain(digits)
+                        .contains("\"email\": null", "\"phone\": null")));
+
+        // The address and number are free again: a new account, not the old one.
+        JsonNode again = register(email, PASSWORD, null).getBody();
+        assertThat(again.get("user").get("id").asString()).isNotEqualTo(userId);
+        assertThat(verifyOtp(digits, VALID_CODE, null).getBody().get("user").get("id").asString())
+                .isNotEqualTo(userId);
+    }
+
+    @Test
+    void aPhoneOnlyAccountDeletesWithACodeVerifiedMinutesAgo() {
+        String digits = randomMobile();
+        JsonNode signedIn = verifyOtp(digits, VALID_CODE, "Ravi").getBody();
+        String userId = signedIn.get("user").get("id").asString();
+
+        assertThat(deleteMe(signedIn.get("accessToken").asString(), Map.of("confirm", "DELETE")).getStatusCode())
+                .isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(jdbc.queryForObject("SELECT enabled FROM users WHERE id = ?::uuid", Boolean.class, userId))
+                .isFalse();
+
+        // Signing in by phone again makes a fresh account: the old one kept no number.
+        assertThat(verifyOtp(digits, VALID_CODE, null).getBody().get("user").get("id").asString())
+                .isNotEqualTo(userId);
+    }
+
+    @Test
+    void republishingSendsEveryAccountAgainForTheReplicas() {
+        String adminEmail = uniqueEmail();
+        String adminId = register(adminEmail, PASSWORD, null).getBody().get("user").get("id").asString();
+        jdbc.update("UPDATE users SET role = 'ADMIN' WHERE id = ?::uuid", adminId);
+        String admin = login(adminEmail, PASSWORD).getBody().get("accessToken").asString();
+        JsonNode seller = register(uniqueEmail(), PASSWORD, "OWNER").getBody();
+        String sellerId = seller.get("user").get("id").asString();
+        long before = userEvents(sellerId);
+
+        String service = token("client_credentials", "lead-service", "dev-lead-secret", null).getBody()
+                .get("access_token").asString();
+        ResponseEntity<JsonNode> internal = http.post().uri("/internal/users/republish")
+                .header("Authorization", "Bearer " + service).retrieve().toEntity(JsonNode.class);
+        assertThat(internal.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(internal.getBody().get("published").asInt()).isGreaterThanOrEqualTo(2);
+        assertThat(userEvents(sellerId)).isEqualTo(before + 1);
+        assertThat(jdbc.queryForObject("""
+                SELECT payload -> 'payload' ->> 'email' FROM outbox_events
+                WHERE aggregate_id = ? AND event_type = 'user.updated' ORDER BY id DESC LIMIT 1""",
+                String.class, sellerId)).isNotNull();
+
+        ResponseEntity<JsonNode> byAdmin = http.post().uri("/api/v1/admin/users/republish")
+                .header("Authorization", "Bearer " + admin).retrieve().toEntity(JsonNode.class);
+        assertThat(byAdmin.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(userEvents(sellerId)).isEqualTo(before + 2);
+
+        // A person's token reaches neither the internal route nor, unless ADMIN, the admin one.
+        String sellerAccess = seller.get("accessToken").asString();
+        assertThat(http.post().uri("/internal/users/republish").header("Authorization", "Bearer " + sellerAccess)
+                .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(http.post().uri("/api/v1/admin/users/republish").header("Authorization", "Bearer " + sellerAccess)
+                .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(userEvents(sellerId)).isEqualTo(before + 2);
+    }
+
+    private long userEvents(String userId) {
+        return jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE aggregate_id = ? AND event_type = 'user.updated'",
+                Long.class, userId);
+    }
+
+    @Test
+    void anAdminDeactivatesAnAccountAndItIsAudited() {
+        String adminEmail = uniqueEmail();
+        String adminId = register(adminEmail, PASSWORD, null).getBody().get("user").get("id").asString();
+        jdbc.update("UPDATE users SET role = 'ADMIN' WHERE id = ?::uuid", adminId);
+        String admin = login(adminEmail, PASSWORD).getBody().get("accessToken").asString();
+
+        String email = uniqueEmail();
+        JsonNode seller = register(email, PASSWORD, "AGENT").getBody();
+        String sellerId = seller.get("user").get("id").asString();
+        String sellerAccess = seller.get("accessToken").asString();
+
+        // Not an admin: refused, and nothing changes.
+        assertThat(deactivate(sellerAccess, adminId).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(http.post().uri("/api/v1/admin/users/{id}/deactivate", sellerId).retrieve().toBodilessEntity()
+                .getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(adminAudit(adminId)).isEmpty();
+
+        assertThat(deactivate(admin, UUID.randomUUID().toString()).getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        ResponseEntity<JsonNode> self = deactivate(admin, adminId);
+        assertThat(self.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(self.getBody().get("code").asString()).isEqualTo("cannot_change_self");
+
+        assertThat(http.post().uri("/api/v1/admin/users/{id}/deactivate", sellerId)
+                .header("Authorization", "Bearer " + admin).body(Map.of("reason", "Fake listings"))
+                .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        // Again: already done, nothing more is audited.
+        assertThat(deactivate(admin, sellerId).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+
+        assertThat(adminAudit(sellerId)).singleElement().satisfies(row -> assertThat(row)
+                .containsEntry("actor_type", "ADMIN").containsEntry("actor_user_id", UUID.fromString(adminId))
+                .containsEntry("action", "ACCOUNT_DEACTIVATED").containsEntry("previous_value", "ENABLED")
+                .containsEntry("new_value", "DISABLED").containsEntry("reason", "Fake listings"));
+        assertThat(login(email, PASSWORD).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(me(sellerAccess).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(refresh(seller.get("refreshToken").asString()).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(jdbc.queryForList("""
+                SELECT payload::text FROM outbox_events WHERE aggregate_id = ? AND event_type = 'user.updated'
+                  AND status = 'PUBLISHED' AND (payload -> 'payload' ->> 'enabled')::boolean = false""",
+                String.class, sellerId)).singleElement().satisfies(payload -> assertThat(payload)
+                        .doesNotContainIgnoringCase(email).contains("\"role\": \"AGENT\"")));
+    }
+
+    @Test
+    void anAdminRelabelsASellerAsAnAgentAndOtherServicesHearOfIt() {
+        String adminEmail = uniqueEmail();
+        String adminId = register(adminEmail, PASSWORD, null).getBody().get("user").get("id").asString();
+        jdbc.update("UPDATE users SET role = 'ADMIN' WHERE id = ?::uuid", adminId);
+        String admin = login(adminEmail, PASSWORD).getBody().get("accessToken").asString();
+        String email = uniqueEmail();
+        JsonNode owner = register(email, PASSWORD, "OWNER").getBody();
+        String ownerId = owner.get("user").get("id").asString();
+        Map<String, String> toAgent = Map.of("sellerType", "AGENT", "reason", "Posts as owner; RERA agent");
+
+        assertThat(sellerType(owner.get("accessToken").asString(), ownerId, toAgent).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(sellerType(admin, ownerId, Map.of("sellerType", "AGENT")).getStatusCode())
+                .as("a reason is required").isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(sellerType(admin, ownerId, Map.of("sellerType", "BROKER", "reason", "x")).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        String seekerId = register(uniqueEmail(), PASSWORD, null).getBody().get("user").get("id").asString();
+        ResponseEntity<JsonNode> seeker = sellerType(admin, seekerId, toAgent);
+        assertThat(seeker.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(seeker.getBody().get("code").asString()).isEqualTo("not_a_seller");
+        assertThat(adminAudit(ownerId)).isEmpty();
+
+        ResponseEntity<JsonNode> relabelled = sellerType(admin, ownerId, toAgent);
+        assertThat(relabelled.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(relabelled.getBody().get("sellerType").asString()).isEqualTo("AGENT");
+        assertThat(relabelled.getBody().get("role").asString()).isEqualTo("AGENT");
+        assertThat(sellerType(admin, ownerId, toAgent).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        assertThat(adminAudit(ownerId)).singleElement().satisfies(row -> assertThat(row)
+                .containsEntry("actor_type", "ADMIN").containsEntry("actor_user_id", UUID.fromString(adminId))
+                .containsEntry("action", "SELLER_TYPE_CHANGED").containsEntry("previous_value", "OWNER")
+                .containsEntry("new_value", "AGENT").containsEntry("reason", "Posts as owner; RERA agent"));
+        // The seller's next sign-in carries the new role; listing-service relabels from the event.
+        assertThat(login(email, PASSWORD).getBody().get("user").get("role").asString()).isEqualTo("AGENT");
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(jdbc.queryForList("""
+                SELECT payload -> 'payload' ->> 'role' FROM outbox_events
+                WHERE aggregate_id = ? AND event_type = 'user.updated' AND status = 'PUBLISHED'""",
+                String.class, ownerId)).containsExactly("AGENT"));
+
+        // And back.
+        assertThat(sellerType(admin, ownerId, Map.of("sellerType", "OWNER", "reason", "Appeal upheld"))
+                .getBody().get("role").asString()).isEqualTo("OWNER");
+        assertThat(adminAudit(ownerId)).hasSize(2);
+    }
+
     // ---- helpers -----------------------------------------------------------------------------
+
+    private ResponseEntity<JsonNode> sellerType(String access, String userId, Map<String, String> body) {
+        return http.post().uri("/api/v1/admin/users/{id}/seller-type", userId)
+                .header("Authorization", "Bearer " + access).body(body).retrieve().toEntity(JsonNode.class);
+    }
+
+    private ResponseEntity<JsonNode> deleteMe(String access, Map<String, String> body) {
+        return http.method(org.springframework.http.HttpMethod.DELETE).uri("/api/v1/auth/me")
+                .header("Authorization", "Bearer " + access).body(body).retrieve().toEntity(JsonNode.class);
+    }
+
+    private ResponseEntity<JsonNode> deactivate(String access, String userId) {
+        return http.post().uri("/api/v1/admin/users/{id}/deactivate", userId)
+                .header("Authorization", "Bearer " + access).retrieve().toEntity(JsonNode.class);
+    }
 
     private ResponseEntity<JsonNode> forgot(Map<String, String> body, String ip) {
         return http.post().uri("/api/v1/auth/password/forgot").header("X-Forwarded-For", ip).body(body)

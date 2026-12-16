@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{subject}}</title>
+</head>
+<body style="margin:0;padding:0;background:#f5f5f4;font-family:Arial,Helvetica,sans-serif;color:#1c1917;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f5f5f4;">
+<tr><td align="center" style="padding:24px 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:8px;">
+<tr><td style="padding:20px 24px;border-bottom:1px solid #e7e5e4;">
+<a href="{{site.url}}"><img src="{{site.logoUrl}}" alt="Nivas" width="120" height="32" style="display:block;border:0;"></a>
+</td></tr>
+<tr><td style="padding:24px;font-size:15px;line-height:1.5;">
+{{{content}}}
+</td></tr>
+<tr><td style="padding:16px 24px;background:#fafaf9;font-size:12px;line-height:1.5;color:#57534e;border-top:1px solid #e7e5e4;">
+<p style="margin:0 0 8px;"><strong>Stay safe:</strong> never pay a token amount or share a code before you have seen the home and its papers. <a href="{{site.safetyUrl}}" style="color:#57534e;">Safety tips</a></p>
+{{#unsubscribeUrl}}<p style="margin:0 0 8px;"><a href="{{unsubscribeUrl}}" style="color:#57534e;">Unsubscribe from this alert</a></p>{{/unsubscribeUrl}}
+{{#preferencesUrl}}<p style="margin:0 0 8px;"><a href="{{preferencesUrl}}" style="color:#57534e;">Email preferences</a></p>{{/preferencesUrl}}
+<p style="margin:0 0 8px;">Questions or complaints: <a href="{{site.grievanceUrl}}" style="color:#57534e;">Grievance officer</a></p>
+<p style="margin:0;">Nivas{{#site.postalAddress}} · {{site.postalAddress}}{{/site.postalAddress}}</p>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>

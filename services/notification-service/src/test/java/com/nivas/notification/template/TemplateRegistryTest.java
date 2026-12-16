@@ -21,6 +21,35 @@ class TemplateRegistryTest {
         }
     }
 
+    /** BE3-08: every §3.17.4 id is registered, renders in both channels, and reads free of the T-12 words. */
+    @Test
+    void everyCatalogueTemplateRendersInBothChannels() {
+        java.util.regex.Pattern t12 = java.util.regex.Pattern.compile(
+                "\\b(webhook|mock|provider|sandbox|stub|payload)s?\\b", java.util.regex.Pattern.CASE_INSENSITIVE);
+        Map<String, String> params = new java.util.HashMap<>();
+        for (String key : new String[] { "listingTitle", "city", "code", "expiresInMinutes", "matchCount",
+                "savedSearchName", "packageName", "currency", "amount", "orderId", "expiresOn", "reason", "outcome",
+                "slaHours", "price", "surface", "endsOn", "views", "leads", "field", "url" }) {
+            params.put(key, "7");
+        }
+        for (String id : TemplateRegistry.CATALOGUE) {
+            assertThat(registry.knows(id)).as(id).isTrue();
+            for (NotificationChannel channel : new NotificationChannel[] { NotificationChannel.EMAIL,
+                    NotificationChannel.IN_APP }) {
+                RenderedMessage message = registry.render(id, params, channel);
+                assertThat(message.fallback()).as(id).isFalse();
+                assertThat(message.title() + " " + message.body()).as(id).doesNotContain("{{");
+                assertThat(t12.matcher(message.title() + " " + message.body()).find()).as(id).isFalse();
+            }
+        }
+        assertThat(TemplateRegistry.category("saved_search.alert")).isEqualTo(NotificationCategory.ALERTS);
+        assertThat(TemplateRegistry.category("saved-search.alert")).isEqualTo(NotificationCategory.ALERTS);
+        assertThat(TemplateRegistry.category("auth.password_changed")).isEqualTo(NotificationCategory.SECURITY);
+        assertThat(TemplateRegistry.category("listing.expiring")).isEqualTo(NotificationCategory.LISTING_UPDATES);
+        assertThat(TemplateRegistry.category("billing.receipt")).isEqualTo(NotificationCategory.TRANSACTIONAL);
+        assertThat(TemplateRegistry.category("brand.new-thing")).isEqualTo(NotificationCategory.TRANSACTIONAL);
+    }
+
     /** PM-11: the two listing-lifecycle messages render fully and link to the listing. */
     @Test
     void listingExpiryMessages() {
@@ -122,6 +151,29 @@ class TemplateRegistryTest {
                 NotificationChannel.IN_APP);
         assertThat(message.title()).isEqualTo("3 new homes for \"2 BHK Baner\"");
         assertThat(message.link()).isEqualTo("https://nivas.example/s/1");
+    }
+
+    @Test
+    void moderationNoticesSayWhatListingServiceAskedAndReportersNeverSeeTheReason() {
+        Map<String, String> takedown = Map.of("listingTitle", "2 BHK in Baner", "url", "/dashboard/listings/1",
+                "reasonCode", "MISLEADING", "reason", "the photos are of a different flat",
+                "policyUrl", "/listing-policy", "appealUrl", "/grievances");
+        RenderedMessage seller = registry.render("moderation.takedown", takedown, NotificationChannel.IN_APP);
+        assertThat(seller.body()).contains("We removed your listing \"2 BHK in Baner\" because the photos are of a "
+                + "different flat.", "listing policy", "appeal");
+        assertThat(seller.link()).isEqualTo("/dashboard/listings/1");
+
+        RenderedMessage reporter = registry.render("moderation.report_outcome", Map.of("listingTitle",
+                "2 BHK in Baner", "url", "/dashboard/listings/1", "outcome", "ACTION_TAKEN", "outcomeText",
+                "Action taken", "reason", "the photos are of a different flat"), NotificationChannel.IN_APP);
+        assertThat(reporter.body()).contains("Outcome: Action taken.").doesNotContain("photos")
+                .doesNotContain("ACTION_TAKEN");
+        assertThat(reporter.link()).as("the seller's dashboard is not the reporter's").isNull();
+
+        RenderedMessage hidden = registry.render("moderation.report_received", Map.of("listingTitle",
+                "2 BHK in Baner", "url", "/dashboard/listings/1"), NotificationChannel.IN_APP);
+        assertThat(hidden.title()).isEqualTo("\"2 BHK in Baner\" is hidden while we review it");
+        assertThat(hidden.link()).isEqualTo("/dashboard/listings/1");
     }
 
     @Test

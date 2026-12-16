@@ -1,0 +1,21 @@
+{{subject}}
+
+{{body}}
+{{#homes}}
+
+{{#badge}}[{{badge}}] {{/badge}}{{title}}
+{{price}}{{#bedrooms}} · {{bedrooms}}{{/bedrooms}}{{#locality}} · {{locality}}{{/locality}}{{#url}}
+{{url}}{{/url}}{{/homes}}{{#sponsored}}
+
+[{{label}}] {{title}}
+{{price}}{{#bedrooms}} · {{bedrooms}}{{/bedrooms}}{{#locality}} · {{locality}}{{/locality}}
+{{url}}{{/sponsored}}{{^homes}}{{#listing}}
+
+{{title}}: {{url}}{{/listing}}{{/homes}}{{#seeAll}}
+
+{{label}}: {{url}}{{/seeAll}}{{^seeAll}}{{#cta}}
+
+{{label}}: {{url}}{{/cta}}{{/seeAll}}
+
+You get this email because you saved this search on Nivas.{{#manageUrl}}
+Manage alerts: {{manageUrl}}{{/manageUrl}}
