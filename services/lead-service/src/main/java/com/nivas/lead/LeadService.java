@@ -58,7 +58,7 @@ public class LeadService {
      * Records an enquiry, or returns the one it duplicates.
      *
      * <p>Two kinds of duplicate are caught. A retry of the same request (same
-     * idempotency key) is enforced by a partial unique index, not by a
+     * idempotency key, same person, same listing) is enforced by a partial unique index, not by a
      * check-then-insert: two concurrent retries would both pass a pre-check and
      * both insert. A repeat enquiry from the same person about the same listing
      * within the dedupe window is caught under an advisory lock; see {@link LeadDedupe}.
@@ -69,16 +69,19 @@ public class LeadService {
     public Lead create(UUID listingId, CreateLeadRequest request, AppUserPrincipal principal,
             String idempotencyKey) {
 
+        // The key is scoped to (listing, person): the same key from someone
+        // else, or about another listing, is a different request (API-6).
+        UUID seekerId = principal == null ? null : principal.getId();
+        String naturalKey = LeadDedupe.naturalKey(seekerId, request.phone());
         if (idempotencyKey != null) {
-            Optional<Lead> existing = leadRepository.findByIdempotencyKey(idempotencyKey);
+            Optional<Lead> existing = leadRepository.findByListingIdAndDedupeKeyAndIdempotencyKey(listingId,
+                    naturalKey, idempotencyKey);
             if (existing.isPresent()) {
                 return existing.get();
             }
         }
 
         ListingRef listing = listingDirectory.requireEnquirable(listingId);
-        UUID seekerId = principal == null ? null : principal.getId();
-        String naturalKey = LeadDedupe.naturalKey(seekerId, request.phone());
 
         try {
             return transactions.execute(status -> insertUnlessDuplicate(listing, seekerId, naturalKey, request,
@@ -89,7 +92,8 @@ public class LeadService {
             // after the failed transaction has rolled back: inside it, Postgres
             // would refuse any further statement.
             if (idempotencyKey != null) {
-                return leadRepository.findByIdempotencyKey(idempotencyKey).orElseThrow(() -> ex);
+                return leadRepository.findByListingIdAndDedupeKeyAndIdempotencyKey(listingId, naturalKey,
+                        idempotencyKey).orElseThrow(() -> ex);
             }
             throw ex;
         }

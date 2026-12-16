@@ -18,8 +18,13 @@ import com.nivas.lead.domain.LeadStatus;
 
 public interface LeadRepository extends JpaRepository<Lead, UUID> {
 
+    /**
+     * A retry of the same request: same key, from the same person, about the
+     * same listing. Backed by {@code uq_leads_idempotency} (V2).
+     */
     @EntityGraph(attributePaths = { "listing" })
-    Optional<Lead> findByIdempotencyKey(String idempotencyKey);
+    Optional<Lead> findByListingIdAndDedupeKeyAndIdempotencyKey(UUID listingId, String dedupeKey,
+            String idempotencyKey);
 
     @EntityGraph(attributePaths = { "listing" })
     @Query("SELECT l FROM Lead l WHERE l.id = :id")
