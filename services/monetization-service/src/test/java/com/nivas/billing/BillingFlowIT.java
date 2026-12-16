@@ -84,6 +84,9 @@ class BillingFlowIT {
     @Autowired
     BillingExpiryJob expiryJob;
 
+    @Autowired
+    com.nivas.placement.PlacementService placementService;
+
     RestClient http;
 
     @BeforeEach
@@ -353,6 +356,197 @@ class BillingFlowIT {
                 UUID.fromString(placementId))).isEqualTo(1);
         assertThat(post("/api/v1/admin/placements/" + UUID.randomUUID() + "/cancel", admin, Role.ADMIN, Map.of())
                 .getStatusCode().value()).isEqualTo(404);
+    }
+
+    // -- review holds pause placements (DEC-96, amends DEC-55) --------------
+
+    /** A paid city boost on a live listing, as the tests below start from. */
+    private record Boosted(UUID seller, UUID listing, String city, String scope, String orderPath,
+            String placementId, int freeBefore) {
+    }
+
+    private Boosted boosted(String cityPrefix) {
+        UUID seller = UUID.randomUUID();
+        UUID listing = UUID.randomUUID();
+        String city = cityPrefix + "-" + UUID.randomUUID().toString().substring(0, 8);
+        String scope = com.nivas.common.Slugs.slugify(city);
+        publishListing(listing, seller, 1, PropertyStatus.ACTIVE, city);
+        await().atMost(Duration.ofSeconds(30)).until(() -> listingStatus(listing) != null);
+        int freeBefore = freeFeatured(scope);
+        JsonNode checkout = checkout(seller,
+                Map.of("packageCode", "BOOST_CITY_HOME", "propertyId", listing.toString()));
+        pay(checkout.path("gatewayOrderId").asString(), "evt_" + UUID.randomUUID());
+        String orderPath = "/api/v1/orders/" + checkout.path("orderId").asString();
+        String placementId = get(orderPath, seller).getBody().path("placements").get(0).path("placementId")
+                .asString();
+        return new Boosted(seller, listing, city, scope, orderPath, placementId, freeBefore);
+    }
+
+    /** Publishes a status and waits for the replica to apply it. */
+    private void listingBecomes(Boosted b, long version, PropertyStatus status) {
+        publishListing(b.listing(), b.seller(), version, status, b.city());
+        await().atMost(Duration.ofSeconds(30)).until(() -> status.name().equals(listingStatus(b.listing())));
+    }
+
+    /** Moves the booking and its hold {@code days} earlier, as if the hold began that long ago. */
+    private void backdate(Boosted b, int days) {
+        jdbc.update("""
+                UPDATE placements SET period = daterange(lower(period) - ?, upper(period) - ?, '[)'),
+                    paused_from = paused_from - ?
+                WHERE id = ?::uuid""", days, days, days, b.placementId());
+    }
+
+    private Map<String, Object> placementRow(Boosted b) {
+        return jdbc.queryForMap("SELECT status, paused_from, ends_on FROM placements WHERE id = ?::uuid",
+                b.placementId());
+    }
+
+    private static java.time.LocalDate istToday() {
+        return java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+    }
+
+    @Test
+    void aReviewHoldPausesThePlacementButKeepsItsSlot() {
+        Boosted b = boosted("Holdpur");
+        listingBecomes(b, 2, PropertyStatus.PENDING_REVIEW);
+
+        Map<String, Object> row = placementRow(b);
+        assertThat(row.get("status")).isEqualTo("ACTIVE");
+        assertThat(row.get("paused_from").toString()).isEqualTo(istToday().toString());
+        // Still holding its slot: another buyer cannot have it.
+        assertThat(freeFeatured(b.scope())).isEqualTo(b.freeBefore() - 1);
+        // Not delivered, nothing credited yet; the order read shows the pause.
+        assertThat(internalLive("CITY_HOME_FEATURED", b.scope()).path("listingIds").toString())
+                .doesNotContain(b.listing().toString());
+        JsonNode order = get(b.orderPath(), b.seller()).getBody();
+        assertThat(order.path("placements").get(0).path("status").asString()).isEqualTo("LIVE");
+        assertThat(order.path("placements").get(0).path("pausedFrom").asString())
+                .isEqualTo(istToday().toString());
+        assertThat(order.path("creditNotes")).isEmpty();
+    }
+
+    @Test
+    void aRestoreResumesTheSameBookingAndCreditsTheHeldDays() {
+        Boosted b = boosted("Restorepur");
+        listingBecomes(b, 2, PropertyStatus.PENDING_REVIEW);
+        backdate(b, 2);
+        Object endsOn = placementRow(b).get("ends_on");
+
+        listingBecomes(b, 3, PropertyStatus.ACTIVE);
+
+        Map<String, Object> row = placementRow(b);
+        assertThat(row.get("status")).isEqualTo("ACTIVE");
+        assertThat(row.get("paused_from")).isNull();
+        assertThat(row.get("ends_on")).isEqualTo(endsOn);
+        assertThat(internalLive("CITY_HOME_FEATURED", b.scope()).path("listingIds").toString())
+                .contains(b.listing().toString());
+        JsonNode order = get(b.orderPath(), b.seller()).getBody();
+        assertThat(order.path("placements").get(0).path("pausedFrom").isNull()).isTrue();
+        assertThat(order.path("creditNotes")).hasSize(1);
+        JsonNode note = order.path("creditNotes").get(0);
+        assertThat(note.path("reason").asString()).isEqualTo("REVIEW_HOLD");
+        assertThat(note.path("daysUnused").asInt()).isEqualTo(2);
+        assertThat(note.path("daysBooked").asInt()).isEqualTo(30);
+        assertThat(note.path("totalPaise").asLong()).isEqualTo(order.path("amountPaise").asLong() * 2 / 30);
+        assertThat(jdbc.queryForObject("SELECT held_from FROM credit_notes WHERE placement_id = ?::uuid",
+                java.time.LocalDate.class, b.placementId())).isEqualTo(istToday().minusDays(2));
+    }
+
+    @Test
+    void aSameDayRestoreCreditsNothing() {
+        Boosted b = boosted("Samedaypur");
+        listingBecomes(b, 2, PropertyStatus.PENDING_REVIEW);
+        listingBecomes(b, 3, PropertyStatus.ACTIVE);
+
+        assertThat(placementRow(b).get("status")).isEqualTo("ACTIVE");
+        assertThat(placementRow(b).get("paused_from")).isNull();
+        assertThat(get(b.orderPath(), b.seller()).getBody().path("creditNotes")).isEmpty();
+    }
+
+    @Test
+    void aTakedownDuringAHoldReleasesWithOneNoteFromTheHoldDay() {
+        Boosted b = boosted("Takedownpur");
+        listingBecomes(b, 2, PropertyStatus.PENDING_REVIEW);
+        backdate(b, 2);
+
+        listingBecomes(b, 3, PropertyStatus.ARCHIVED);
+
+        assertThat(freeFeatured(b.scope())).isEqualTo(b.freeBefore());
+        JsonNode order = get(b.orderPath(), b.seller()).getBody();
+        JsonNode placement = order.path("placements").get(0);
+        assertThat(placement.path("status").asString()).isEqualTo("RELEASED");
+        assertThat(placement.path("releasedOn").asString()).isEqualTo(istToday().toString());
+        assertThat(placement.path("pausedFrom").isNull()).isTrue();
+        assertThat(order.path("creditNotes")).hasSize(1);
+        JsonNode note = order.path("creditNotes").get(0);
+        assertThat(note.path("reason").asString()).isEqualTo("LISTING_CLOSED");
+        // Counted from the hold day: the two held days and the rest of the booking.
+        assertThat(note.path("daysUnused").asInt()).isEqualTo(30);
+        assertThat(note.path("totalPaise").asLong()).isEqualTo(order.path("amountPaise").asLong());
+    }
+
+    @Test
+    void eachHoldGetsItsOwnCreditNote() {
+        Boosted b = boosted("Twicepur");
+        // First hold: three days, then restored.
+        listingBecomes(b, 2, PropertyStatus.PENDING_REVIEW);
+        backdate(b, 3);
+        listingBecomes(b, 3, PropertyStatus.ACTIVE);
+        // Second hold: as if it began yesterday, then restored.
+        listingBecomes(b, 4, PropertyStatus.PENDING_REVIEW);
+        jdbc.update("UPDATE placements SET paused_from = ? WHERE id = ?::uuid", istToday().minusDays(1),
+                b.placementId());
+        listingBecomes(b, 5, PropertyStatus.ACTIVE);
+
+        List<Map<String, Object>> notes = jdbc.queryForList(
+                "SELECT reason, held_from, days_unused FROM credit_notes WHERE placement_id = ?::uuid ORDER BY held_from",
+                b.placementId());
+        assertThat(notes).hasSize(2);
+        assertThat(notes).allSatisfy(note -> assertThat(note.get("reason")).isEqualTo("REVIEW_HOLD"));
+        assertThat(notes.get(0).get("held_from").toString()).isEqualTo(istToday().minusDays(3).toString());
+        assertThat(notes.get(0).get("days_unused")).isEqualTo(3);
+        assertThat(notes.get(1).get("held_from").toString()).isEqualTo(istToday().minusDays(1).toString());
+        assertThat(notes.get(1).get("days_unused")).isEqualTo(1);
+        assertThat(placementRow(b).get("status")).isEqualTo("ACTIVE");
+        assertThat(placementRow(b).get("paused_from")).isNull();
+    }
+
+    @Test
+    void aBookingThatEndsDuringAHoldIsCreditedItsHeldDaysWhenTheHoldIsResolved() {
+        // Resolved by a restore ...
+        Boosted restored = boosted("Lapsepur");
+        listingBecomes(restored, 2, PropertyStatus.PENDING_REVIEW);
+        endedDuringTheHold(restored);
+        listingBecomes(restored, 3, PropertyStatus.ACTIVE);
+        assertHeldDaysCredited(restored);
+
+        // ... or by a close.
+        Boosted closed = boosted("Lapseclosepur");
+        listingBecomes(closed, 2, PropertyStatus.PENDING_REVIEW);
+        endedDuringTheHold(closed);
+        listingBecomes(closed, 3, PropertyStatus.SOLD);
+        assertHeldDaysCredited(closed);
+    }
+
+    /** Booked [today-5, today-1), held from today-3, and swept as finished. */
+    private void endedDuringTheHold(Boosted b) {
+        jdbc.update("UPDATE placements SET period = daterange(?, ?, '[)'), paused_from = ? WHERE id = ?::uuid",
+                istToday().minusDays(5), istToday().minusDays(1), istToday().minusDays(3), b.placementId());
+        placementService.expireFinished();
+        assertThat(placementRow(b).get("status")).isEqualTo("EXPIRED");
+    }
+
+    private void assertHeldDaysCredited(Boosted b) {
+        Map<String, Object> row = placementRow(b);
+        assertThat(row.get("status")).isEqualTo("EXPIRED");
+        assertThat(row.get("paused_from")).isNull();
+        assertThat(row.get("ends_on").toString()).isEqualTo(istToday().minusDays(1).toString());
+        JsonNode order = get(b.orderPath(), b.seller()).getBody();
+        assertThat(order.path("creditNotes")).hasSize(1);
+        JsonNode note = order.path("creditNotes").get(0);
+        assertThat(note.path("reason").asString()).isEqualTo("REVIEW_HOLD");
+        assertThat(note.path("daysUnused").asInt()).isEqualTo(2);
+        assertThat(note.path("daysBooked").asInt()).isEqualTo(4);
     }
 
     private int freeFeatured(String scope) {

@@ -44,7 +44,11 @@ public class PlacementReleaseService {
     }
 
     /**
-     * Releases every placement of a listing that is still to run.
+     * Releases every placement of a listing that is still to run, because the
+     * listing closed (sold, rented, archived or taken down, expired, back to
+     * draft). A placement paused by a review hold is credited from its first
+     * held day; one whose period ran out during the hold gets its held days
+     * (DEC-96 e, f).
      *
      * @return how many were released
      */
@@ -57,10 +61,73 @@ public class PlacementReleaseService {
                 released++;
             }
         }
+        creditHoldsThatOutlivedTheirPlacements(listingId, placementService.today());
         if (released > 0) {
             log.info("Released {} placement(s) of listing {}: it is no longer live", released, listingId);
         }
         return released;
+    }
+
+    /**
+     * The listing is held for review (DEC-96 a): its running placements stop
+     * being delivered from today but keep their slots, and nothing is credited
+     * yet.
+     *
+     * @return how many were paused
+     */
+    @Transactional
+    public int pauseForListing(UUID listingId) {
+        var today = placementService.today();
+        int paused = 0;
+        for (Placement placement : placements.findByPropertyIdAndStatus(listingId, PlacementStatus.ACTIVE)) {
+            if (placement.daysLeftFrom(today) > 0 && placement.pause(today)) {
+                placements.save(placement);
+                paused++;
+            }
+        }
+        if (paused > 0) {
+            log.info("Paused {} placement(s) of listing {}: it is held for review", paused, listingId);
+        }
+        return paused;
+    }
+
+    /**
+     * The hold is over and the listing is live again (DEC-96 d): each paused
+     * placement resumes, with its end date unchanged, and is credited for the
+     * held days up to today (none for a same-day restore). A placement whose
+     * period ended during the hold is credited up to its end.
+     *
+     * @return how many credit notes were issued
+     */
+    @Transactional
+    public int resumeForListing(UUID listingId) {
+        int credited = 0;
+        var today = placementService.today();
+        for (Placement placement : placements.findByPropertyIdAndPausedFromIsNotNull(listingId)) {
+            if (creditNotes.creditHold(placement, placement.getPausedFrom(), today).isPresent()) {
+                credited++;
+            }
+            placement.endPause();
+            placements.save(placement);
+        }
+        if (credited > 0) {
+            log.info("Listing {} is live again after a hold; {} placement(s) credited for the held days",
+                    listingId, credited);
+        }
+        return credited;
+    }
+
+    /**
+     * Paused placements the release left alone, because their period ran out
+     * during the hold (EXPIRED, or not yet swept): credit the held days up to
+     * the end of the period and end the pause.
+     */
+    private void creditHoldsThatOutlivedTheirPlacements(UUID listingId, java.time.LocalDate today) {
+        for (Placement placement : placements.findByPropertyIdAndPausedFromIsNotNull(listingId)) {
+            creditNotes.creditHold(placement, placement.getPausedFrom(), today);
+            placement.endPause();
+            placements.save(placement);
+        }
     }
 
     /** Recorded when an admin gives no reason (the §3.14 call has no body yet). */
@@ -108,13 +175,20 @@ public class PlacementReleaseService {
         return releaseCrediting(placement, reason).isPresent();
     }
 
-    /** @return empty when nothing was released; else the credit note, if one was owed */
+    /**
+     * @return empty when nothing was released; else the credit note, if one was
+     *         owed. A paused placement is credited from its first held day
+     *         (DEC-96 e); {@code released_on} is still today.
+     */
     private Optional<Optional<CreditNote>> releaseCrediting(Placement placement, ReleaseReason reason) {
         var today = placementService.today();
         if (placement.daysLeftFrom(today) == 0 || !placement.release(today, reason)) {
             return Optional.empty();
         }
+        var creditFrom = placement.getPausedFrom() != null && placement.getPausedFrom().isBefore(today)
+                ? placement.getPausedFrom() : today;
+        placement.endPause();
         placements.save(placement);
-        return Optional.of(creditNotes.creditRelease(placement, today, reason.name()));
+        return Optional.of(creditNotes.creditRelease(placement, creditFrom, reason.name()));
     }
 }
