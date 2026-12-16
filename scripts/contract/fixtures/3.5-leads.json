@@ -34,7 +34,7 @@
         }
       },
       "private": true,
-      "notes": "fake number from the reserved 90000 0000x test range"
+      "notes": "the seller's phone is OTP-verified (DEC-64); fake number from the reserved 90000 0000x test range"
     },
     "reveal.ok.public-address": {
       "shape": "ContactReveal",
@@ -61,7 +61,8 @@
           "revealedAt": "2026-12-16T15:00:00Z"
         }
       },
-      "private": true
+      "private": true,
+      "notes": "the seller's phone is OTP-verified (DEC-64)"
     },
     "reveal.ok.with-promotion": {
       "shape": "ContactReveal",
@@ -91,7 +92,8 @@
           "revealedAt": "2026-12-16T15:00:00Z"
         }
       },
-      "private": true
+      "private": true,
+      "notes": "the seller's phone is OTP-verified (DEC-64)"
     },
     "reveal.unauthenticated": {
       "shape": "problem:unauthenticated:401",
@@ -157,7 +159,8 @@
           "code": "seller_enquiries_only",
           "timestamp": "2026-12-16T15:00:00Z"
         }
-      }
+      },
+      "notes": "F-46: the listing is ENQUIRY_ONLY"
     },
     "reveal.listing_not_found": {
       "shape": "problem:listing_not_found:404",
@@ -226,6 +229,29 @@
         }
       },
       "scenario": "reveal.temporarily_unavailable"
+    },
+    "reveal.seller_enquiries_only.unverified-seller": {
+      "shape": "problem:seller_enquiries_only:403",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/5f1e0000-0000-4000-8000-000000000004/contact-reveal",
+        "auth": "U"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "This seller takes enquiries only",
+          "code": "seller_enquiries_only",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "notes": "DEC-64: the seller's phone is not verified (seller.phoneVerified false on its SEO detail)"
     },
     "reveal.rate_limited": {
       "shape": "problem:rate_limited+retry",

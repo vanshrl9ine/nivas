@@ -58,6 +58,11 @@ class Response:
         return self._json
 
     @property
+    def text(self) -> str:
+        """The body as text (the UAT scripts read it as ``r.text``)."""
+        return self.raw
+
+    @property
     def content_type(self) -> str:
         return (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
 

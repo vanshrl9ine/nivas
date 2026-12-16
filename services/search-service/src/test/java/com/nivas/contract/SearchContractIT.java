@@ -95,6 +95,7 @@ class SearchContractIT {
         long n = Math.abs(UUID.randomUUID().getLeastSignificantBits() % 1_000_000);
         citySlug = "qaville" + n;
         city = "Qaville" + n;
+        PromotedServeContractIT.MONETIZATION.city(citySlug, city);
     }
 
     /** UAT-011, §3.4: every card carries ref, slug and place slugs, and never contact data or a private address. */
@@ -158,13 +159,22 @@ class SearchContractIT {
         assertThat(signedIn.getHeaders().getCacheControl()).contains("private", "no-store");
     }
 
-    /** UAT-120: the city home page answers 404 for anything that is not an active city; home pages are cacheable. */
+    /**
+     * UAT-120: the city home page answers 404 for anything that is not an active city, by slug or name in any case;
+     * home pages are cacheable. Cities come from listing-service's directory (the stand-in, review Q1-W1-1).
+     */
     @Test
     void homePagesAndUnknownCities() {
         assertProblem(get("/api/v1/home/atlantis-under-the-sea", null), 404, "city_not_found");
         ResponseEntity<String> home = get("/api/v1/home", null);
         assertThat(home.getStatusCode().value()).isEqualTo(200);
         assertThat(home.getHeaders().getCacheControl()).contains("public", "max-age=60", "s-maxage=300");
+        for (String spelling : List.of(citySlug, city, citySlug.toUpperCase())) {
+            ResponseEntity<String> cityHome = get("/api/v1/home/" + spelling, null);
+            assertThat(cityHome.getStatusCode().value()).as("%s: %s", spelling, cityHome.getBody()).isEqualTo(200);
+            assertThat(JSON.readTree(cityHome.getBody()).get("city").get("slug").asString()).isEqualTo(citySlug);
+            assertThat(cityHome.getHeaders().getCacheControl()).contains("public", "max-age=60", "s-maxage=300");
+        }
     }
 
     /** UAT-111: sitemap buckets group live listings by facet, with counts and the cheapest price. */
@@ -342,12 +352,9 @@ class SearchContractIT {
                 throw new TestAbortedException("PENDING " + id + " waiting on " + ticket + ": "
                         + why.substring(0, Math.min(400, why.length())), e);
             }
-            String fixed = "FIXED " + id + " passes but is listed as waiting on " + ticket
-                    + ": delete its line in scripts/contract/it-pending.properties";
-            if (STRICT) {
-                throw new AssertionError(fixed);
-            }
-            System.out.println(fixed);
+            // DEC-75 (a): a listed test that passes fails the build, strict or not, until its line is deleted
+            throw new AssertionError("FIXED " + id + " passes but is listed as waiting on " + ticket
+                    + ": delete its line in scripts/contract/it-pending.properties");
         }
 
         static String waitingOn(String id) {

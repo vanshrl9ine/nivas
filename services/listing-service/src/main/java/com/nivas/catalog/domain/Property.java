@@ -208,6 +208,10 @@ public class Property extends AuditableEntity {
     @Column(name = "held_for_review_at")
     private Instant heldForReviewAt;
 
+    /** Why a moderator took the listing down (BE1-15); null otherwise. */
+    @Column(name = "takedown_reason", length = 32)
+    private String takedownReason;
+
     /**
      * The permanent public reference in the web URL ({@code /properties/{slug}-{ref}}).
      * Assigned once and never changed: the slug may change with the listing, the
@@ -374,6 +378,46 @@ public class Property extends AuditableEntity {
     /** A moderator's decision ends the hold (BE1-15). */
     public void releaseHold() {
         this.heldForReviewAt = null;
+    }
+
+    public String getTakedownReason() {
+        return takedownReason;
+    }
+
+    /**
+     * A moderator removes the listing (BE1-15). It is archived with a closed
+     * time, so its page answers 410 like any closed listing, and the seller
+     * cannot bring it back: ARCHIVED is final for them.
+     */
+    public void takeDown(String reasonCode, Instant at) {
+        this.status = PropertyStatus.ARCHIVED;
+        this.closedReason = "TAKEN_DOWN";
+        if (this.closedAt == null) {
+            this.closedAt = at;
+        }
+        this.takedownReason = reasonCode;
+        this.heldForReviewAt = null;
+        this.searchRelevantVersion = true;
+    }
+
+    /**
+     * A moderator puts the listing back live (BE1-15), whatever state it was
+     * left in: held by reports or taken down. A listing whose period ran out
+     * meanwhile gets a fresh one, as a repost would.
+     */
+    public void restore(java.time.Duration activePeriod, Instant at) {
+        this.status = PropertyStatus.ACTIVE;
+        this.closedAt = null;
+        this.closedReason = null;
+        this.takedownReason = null;
+        this.heldForReviewAt = null;
+        if (this.publishedAt == null) {
+            this.publishedAt = at;
+        }
+        if (this.expiresAt == null || !this.expiresAt.isAfter(at)) {
+            this.expiresAt = at.plus(activePeriod);
+        }
+        this.searchRelevantVersion = true;
     }
 
     public String getPublicRef() {

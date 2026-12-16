@@ -196,7 +196,12 @@ def choose(cands, *, query: dict, headers: dict, body, role: str | None, edge_ke
     sent_tokens = _tokens_in(query, body)
     if sent_tokens:
         expected = _purposes(pool)
-        if not all(_token_ok(t, expected) for t in sent_tokens):
+        # The shape of the request is checked before its tokens (DEC-44): a malformed batch is
+        # invalid_parameter even when it also carries a bad token.
+        shapes = [f.get("requestShape") for _, f in pool if f.get("requestShape")]
+        well_formed = body is None or not shapes or any(
+            not schema.validate(fx.resolve_shape(rs, reg), body) for rs in shapes)
+        if well_formed and not all(_token_ok(t, expected) for t in sent_tokens):
             bad = [c for c in pool if _code(c[1]) == "invalid_token"]
             if bad:
                 return Choice(bad[0][1])

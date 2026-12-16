@@ -23,15 +23,22 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, UUID
 
     Optional<PaymentOrder> findByIdAndUserId(UUID id, UUID userId);
 
+    Optional<PaymentOrder> findByUserIdAndIdempotencyKey(UUID userId, String idempotencyKey);
+
     /**
-     * Orders abandoned at the payment step.
+     * Unpaid orders past their {@code expires_at}, oldest first.
      *
-     * <p>Worth sweeping because each one may be holding a slot the seller could
-     * otherwise sell.
+     * <p>Worth sweeping because each one may be holding a coupon use somebody
+     * else could have.
      */
-    @Query("SELECT o FROM PaymentOrder o WHERE o.status = com.nivas.billing.domain.OrderStatus.CREATED "
-            + "AND o.createdAt < :before")
-    List<PaymentOrder> findStale(@Param("before") Instant before);
+    @Query("SELECT o.id FROM PaymentOrder o WHERE o.status = com.nivas.billing.domain.OrderStatus.PENDING "
+            + "AND o.expiresAt < :now ORDER BY o.expiresAt")
+    List<UUID> findExpiredIds(@Param("now") Instant now, Pageable page);
+
+    /** Pending orders old enough that a webhook should have come, for reconciliation (§A5.3). */
+    @Query("SELECT o.id FROM PaymentOrder o WHERE o.status = com.nivas.billing.domain.OrderStatus.PENDING "
+            + "AND o.createdAt < :before ORDER BY o.createdAt")
+    List<UUID> findPendingIdsCreatedBefore(@Param("before") Instant before, Pageable page);
 
     long countByUserIdAndStatus(UUID userId, OrderStatus status);
 

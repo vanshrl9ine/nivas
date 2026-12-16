@@ -35,16 +35,27 @@ public final class RateLimitSubject {
 
     /**
      * {@code u:<id>} for a signed-in caller; {@link #TRUSTED_EDGE} for an
-     * anonymous request the gateway marked trusted; {@code ip:<address>} otherwise.
+     * anonymous GET or HEAD the gateway marked trusted; {@code ip:<address>}
+     * otherwise.
+     *
+     * <p>Only reads are exempt (B1-W1-2): the edge key exists so the website's
+     * server-side rendering is not counted against one address. A write (an
+     * enquiry, a report, a view beacon) is limited per client address even
+     * when it carries the marker, so a script going through the web server, or
+     * holding a leaked key, gets no unlimited lane.
      */
     public static String of(AppUserPrincipal principal, HttpServletRequest request) {
         if (principal != null) {
             return "u:" + principal.getId();
         }
-        if (isTrustedEdge(request)) {
+        if (isTrustedEdge(request) && isRead(request)) {
             return TRUSTED_EDGE;
         }
         return "ip:" + clientIp(request);
+    }
+
+    private static boolean isRead(HttpServletRequest request) {
+        return "GET".equals(request.getMethod()) || "HEAD".equals(request.getMethod());
     }
 
     /** Whether the gateway marked this request as coming from the trusted edge. */

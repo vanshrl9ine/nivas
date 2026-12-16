@@ -11,12 +11,12 @@ import org.springframework.stereotype.Component;
 
 import com.nivas.billing.BillingService;
 import com.nivas.billing.OrderService;
-import com.nivas.config.PaymentProperties;
 import com.nivas.placement.PlacementService;
 
 /**
- * Retires what has run out: lapsed subscriptions, finished placements, and
- * orders abandoned at the payment step.
+ * Retires what has run out: lapsed subscriptions and finished placements;
+ * and asks again for refunds still owed. Unpaid orders are
+ * {@link OrderExpiryJob}'s.
  *
  * <p>Subscriptions are expired one per transaction through
  * {@link BillingService#expireIfLapsed}, which re-checks under the row's
@@ -40,14 +40,11 @@ public class BillingExpiryJob {
     private final BillingService billing;
     private final OrderService orders;
     private final PlacementService placements;
-    private final PaymentProperties payments;
 
-    public BillingExpiryJob(BillingService billing, OrderService orders, PlacementService placements,
-            PaymentProperties payments) {
+    public BillingExpiryJob(BillingService billing, OrderService orders, PlacementService placements) {
         this.billing = billing;
         this.orders = orders;
         this.placements = placements;
-        this.payments = payments;
     }
 
     @Scheduled(fixedDelayString = "${nivas.billing.subscription-expiry-interval:PT5M}", initialDelayString = "PT30S")
@@ -55,7 +52,7 @@ public class BillingExpiryJob {
         expireSubscriptions();
         try {
             placements.expireFinished();
-            orders.sweepAbandoned(payments.orderTtl());
+            // Unpaid orders are expired by OrderExpiryJob (BE2-19).
             orders.retryRefunds();
         } catch (RuntimeException e) {
             log.warn("Placement/order sweep failed; will retry next tick: {}", e.toString());

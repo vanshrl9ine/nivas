@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import ipaddress
 import json
 import os
 import re
@@ -231,8 +232,29 @@ def start_in_thread(srv: ThreadingHTTPServer) -> threading.Thread:
     return t
 
 
+LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+
+
+def default_host() -> str:
+    """$NIVAS_STUB_HOST, else loopback. Services in compose reach the host through host.docker.internal."""
+    return os.environ.get("NIVAS_STUB_HOST") or "127.0.0.1"
+
+
+def warn_if_exposed(host: str) -> None:
+    """The stubs have no auth: /__requests returns SMS bodies with codes and /__callback posts to any URL."""
+    try:
+        loopback = host in LOOPBACK or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        loopback = False
+    if not loopback:
+        print(f"WARNING: stubs bound to {host}, not loopback. They have no authentication; keep this address "
+              "firewalled to the local machine and the compose network, never reachable from outside.",
+              file=sys.stderr, flush=True)
+
+
 def common_args(ap: argparse.ArgumentParser, default_port: int) -> None:
-    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--host", default=default_host(),
+                    help="bind address (default $NIVAS_STUB_HOST, else 127.0.0.1); see the README before changing")
     ap.add_argument("--port", type=int, default=default_port, help=f"default {default_port}; 0 picks a free port")
     ap.add_argument("--log-dir", help="default $NIVAS_STUB_LOG_DIR, else $NIVAS_RUN_DIR/stubs")
     ap.add_argument("--mode", default="ok", help="starting mode")
@@ -244,6 +266,7 @@ def run_forever(srv: ThreadingHTTPServer, state: StubState, mode: str) -> int:
         print(err, file=sys.stderr)
         return 2
     host, port = srv.server_address[:2]
+    warn_if_exposed(host)
     print(f"{state.name} stub on http://{host}:{port} (mode {state.mode}); log {state.log_path}", flush=True)
     state.log(f"started on {host}:{port}")
     try:

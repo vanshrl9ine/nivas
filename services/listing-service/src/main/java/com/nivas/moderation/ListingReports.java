@@ -77,6 +77,27 @@ public class ListingReports {
                 Long.class, name(status), name(status));
     }
 
+    /** Marks the listing's open reports as seen by a moderator (stops the overdue clock). */
+    public void acknowledge(UUID listingId, Instant at) {
+        jdbc.update("UPDATE listing_reports SET acknowledged_at = ? WHERE property_id = ? AND status = 'OPEN' "
+                + "AND acknowledged_at IS NULL", Timestamp.from(at), listingId);
+    }
+
+    /**
+     * Closes the listing's open reports with a decision.
+     *
+     * @return the signed-in reporters among them, each once, to tell the outcome
+     */
+    public List<UUID> resolve(UUID listingId, ReportStatus outcome, Instant at) {
+        return jdbc.queryForList("""
+                WITH closed AS (
+                    UPDATE listing_reports SET status = ?, resolved_at = ?
+                    WHERE property_id = ? AND status = 'OPEN'
+                    RETURNING reporter_user_id)
+                SELECT DISTINCT reporter_user_id FROM closed WHERE reporter_user_id IS NOT NULL
+                """, UUID.class, outcome.name(), Timestamp.from(at), listingId);
+    }
+
     private static String name(ReportStatus status) {
         return status == null ? null : status.name();
     }

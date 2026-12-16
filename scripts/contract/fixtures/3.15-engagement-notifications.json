@@ -272,7 +272,7 @@
               "promotion": {
                 "surface": "ALERT_EMAIL",
                 "creativeSlot": "alert_inapp_1",
-                "impressionToken": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA3IiwicyI6IkFMRVJUX0VNQUlMIiwibCI6IjVmMWUwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAxMiIsImsiOiIiLCJuIjoxLCJjIjoiSU5BUFAiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTc5NzUxOTYwMH0.Y51PTmrNFci6XYad8g-8Hq7AeH3Tmsn2zW6AJxJUN2k",
+                "impressionToken": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA3IiwicyI6IkFMRVJUX0VNQUlMIiwibCI6IjVmMWUwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAxMiIsImsiOiIiLCJuIjoxLCJjIjoiSU5BUFAiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTgwMDAyNTIwMH0.1aq32Q2LTg_PN_jBcelRsagW3fyGMWdpcI1JYQufIvs",
                 "listing": {
                   "id": "5f1e0000-0000-4000-8000-000000000012",
                   "ref": "r1mrntkv",

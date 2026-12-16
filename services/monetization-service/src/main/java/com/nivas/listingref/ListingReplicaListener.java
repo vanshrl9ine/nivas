@@ -10,6 +10,7 @@ import com.nivas.contracts.events.ListingSnapshot;
 import com.nivas.contracts.events.Topics;
 import com.nivas.messaging.EventCodec;
 import com.nivas.messaging.InboxGuard;
+import com.nivas.placement.PlacementReleaseService;
 
 /**
  * Keeps {@code listing_ref} in step with listing-service.
@@ -27,11 +28,14 @@ public class ListingReplicaListener {
     private final EventCodec codec;
     private final InboxGuard inbox;
     private final ListingRefRepository listings;
+    private final PlacementReleaseService releases;
 
-    public ListingReplicaListener(EventCodec codec, InboxGuard inbox, ListingRefRepository listings) {
+    public ListingReplicaListener(EventCodec codec, InboxGuard inbox, ListingRefRepository listings,
+            PlacementReleaseService releases) {
         this.codec = codec;
         this.inbox = inbox;
         this.listings = listings;
+        this.releases = releases;
     }
 
     @KafkaListener(topics = Topics.LISTING, groupId = "monetization-service.listings")
@@ -49,6 +53,10 @@ public class ListingReplicaListener {
         ListingRef ref = listings.findById(snapshot.id()).orElseGet(() -> new ListingRef(snapshot.id()));
         if (ref.apply(snapshot)) {
             listings.save(ref);
+            // A listing that is no longer live gives its placements back (BE2-04).
+            if (!ref.isActive()) {
+                releases.releaseForListing(ref.getId());
+            }
         }
     }
 }

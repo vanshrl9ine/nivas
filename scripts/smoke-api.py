@@ -22,6 +22,16 @@ webhook, then archives the listing and deletes the accounts (or lists what QA1-C
 --write is refused for a non-local host without --allow-remote, and always for $NIVAS_PROD_HOST.
 
 Accounts for signed-in reads: the demo accounts on localhost, else NIVAS_CONTRACT_{SEEKER,OWNER}_EMAIL/_PASSWORD.
+
+Production (QA1-M), after each deploy:
+
+    python3 scripts/smoke-api.py --profile production --base-url https://api.nivas.in --web-url https://www.nivas.in \
+        --paid-plans off [--readiness-url http://<monetization management address>/actuator/health/readiness]
+
+runs only the anonymous GET checks (no sign-in, no POST, the test-data guard fails instead of warning) plus web
+checks over HTTP: robots.txt, the sitemap index, one listing page, one landing, security headers, no
+`X-Robots-Tag: noindex` on public pages, and readiness reporting `payments: enabled` only with --paid-plans on.
+Any write flag (--write) is refused before a request is sent, and a guard refuses any request other than GET.
 Exit codes: 0 ok, 1 a check failed (with --strict also PENDING/FIXED/NOTRUN; with --rc the test-data guard
 fails instead of warning), 2 usage or connection error.
 """
@@ -69,11 +79,22 @@ FAKE_PHONE = "+919000000101"  # fake range used by every QA run (test-strategy Â
 class SmokeCtx(runner.Ctx):
     rc: bool = False
     run_id: str = ""
+    production: bool = False
+    web_url: str | None = None
+    paid_plans: str | None = None
+    readiness_url: str | None = None
     anonymous: list = field(default_factory=list)
     every: list = field(default_factory=list)
     made: dict = field(default_factory=dict)
 
+    def __post_init__(self):
+        super().__post_init__()
+        if self.production:
+            guard_reads_only(self.client)
+
     def request(self, method, path, query=None, body=None, auth=None, headers=None, form=None):
+        if self.production and auth:
+            raise Stop("the production profile never signs in")
         r = super().request(method, path, query=query, body=body, auth=auth, headers=headers, form=form)
         self.every.append(r)
         # Public reads only: an anonymous POST such as sign-up legitimately answers with the caller's own data.
@@ -83,6 +104,8 @@ class SmokeCtx(runner.Ctx):
 
     def raw(self, method, path, data: bytes, headers: dict):
         """POST a raw body (webhooks sign the exact bytes)."""
+        if self.production:
+            raise Stop("the production profile sends no request other than GET")
         import urllib.request
         from nivas_contract.http import Headers, Response
         url = self.client.url(self.api(path))
@@ -112,6 +135,33 @@ class SmokeCtx(runner.Ctx):
 
     def listing_id(self) -> str:
         return self.live_listing(city="mumbai").get("id") or self.live_listing().get("id")
+
+
+def guard_reads_only(client) -> None:
+    """Production: any request other than GET or HEAD is refused before it leaves (QA1-M)."""
+    send = client.request
+
+    def request(method, path, *args, **kwargs):
+        if method.upper() not in ("GET", "HEAD"):
+            raise Stop(f"the production profile is read-only: refused {method} {path} before sending it")
+        return send(method, path, *args, **kwargs)
+    client.request = request
+
+
+# Anonymous GET-only checks that are safe and meaningful on production (QA1-M).
+PRODUCTION_CHECKS = (
+    "smoke.services.search", "smoke.services.listing", "smoke.services.monetization", "smoke.cities.unique",
+    "smoke.places.cities", "smoke.home.city", "smoke.home.unknown-city", "smoke.cache.home",
+    "smoke.status.unknown-listing", "smoke.status.malformed-id", "smoke.status.deep-page", "smoke.detail.fields",
+    "smoke.detail.no-pii", "smoke.seo.detail", "smoke.seo.resolve", "smoke.seo.gone", "smoke.sitemap.listings",
+    "smoke.sitemap.buckets", "smoke.promoted.serve", "smoke.media.config", "smoke.packages.gating",
+    "smoke.edge.internal-refused", "smoke.edge.prometheus", "smoke.edge.problem-json", "smoke.web.",
+    "smoke.data.test-data-guard", "smoke.anon.no-pii", "smoke.edge.noindex",
+)
+
+
+def in_production_profile(cid: str) -> bool:
+    return any(cid == p or (p.endswith(".") and cid.startswith(p)) for p in PRODUCTION_CHECKS)
 
 
 CHECKS: list[LiveCheck] = []
@@ -416,6 +466,8 @@ def _(ctx, a):
 def _(ctx, a):
     for method, path in (("POST", "/internal/otp/send"), ("POST", "/internal/notifications/otp"),
                          ("GET", "/internal/places"), ("GET", "/internal/placements/live")):
+        if ctx.production and method != "GET":
+            continue  # read-only profile: the GET paths prove the same edge rule
         r = ctx.request(method, path, body={} if method == "POST" else None)
         a.that(r.status == 404, f"{method} {path} -> {r.status}")
 
@@ -646,6 +698,128 @@ def _(ctx, a):
                         + (f" (first: {lacking[0].method} {lacking[0].url})" if lacking else ""))
 
 
+# ---------------------------------------------------------------------------------------------- web (QA1-M)
+LOC = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>")
+NOINDEX_META = re.compile(r"<meta[^>]+name=[\"']robots[\"'][^>]+content=[\"'][^\"']*noindex", re.I)
+CANONICAL = re.compile(r"<link[^>]+rel=[\"']canonical[\"'][^>]*href=[\"']([^\"']+)", re.I)
+JSON_LD = re.compile(r"<script[^>]+application/ld\+json[^>]*>(.*?)</script>", re.I | re.S)
+
+
+def web(ctx, path_or_url: str):
+    """GET a page of the website (never the API). Sitemap URLs are taken onto --web-url's host."""
+    if not ctx.web_url:
+        raise NotRun("needs --web-url (the website's address)")
+    if "web" not in ctx._cache:
+        from nivas_contract.http import Client
+        ctx._cache["web"] = Client(ctx.web_url, timeout=15, user_agent="nivas-smoke/1 (QA1-M)")
+        guard_reads_only(ctx._cache["web"])
+    parsed = urllib.parse.urlparse(path_or_url)
+    path = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+    return ctx._cache["web"].request("GET", path, headers={"Accept": "text/html,application/xml;q=0.9,*/*;q=0.8"})
+
+
+def indexable(a, r, what: str) -> None:
+    a.that("noindex" not in (r.headers.get("X-Robots-Tag") or "").lower(), f"{what} sends X-Robots-Tag: noindex")
+    a.that(not NOINDEX_META.search(r.raw), f"{what} has a robots noindex meta tag")
+
+
+def sitemap_urls(ctx) -> list[str]:
+    """Page URLs from the sitemap index and its children (at most 5 children read)."""
+    if "web-sitemap" in ctx._cache:
+        return ctx._cache["web-sitemap"]
+    index = web(ctx, "/sitemap.xml")
+    if index.status != 200:
+        raise Stop(f"GET /sitemap.xml -> {index.status}")
+    locs = LOC.findall(index.raw)
+    pages = [u for u in locs if not re.search(r"\.xml(\?|$)", u)]
+    for child in [u for u in locs if re.search(r"\.xml(\?|$)", u)][:5]:
+        r = web(ctx, child)
+        if r.status == 200:
+            pages += LOC.findall(r.raw)
+    ctx._cache["web-sitemap"] = pages
+    return pages
+
+
+@check("smoke.web.robots", "robots.txt: 200, names the sitemap, keeps /admin out, does not block the site")
+def _(ctx, a):
+    r = web(ctx, "/robots.txt")
+    a.status(r, 200)
+    lines = [ln.strip() for ln in r.raw.splitlines()]
+    a.that(any(ln.lower().startswith("sitemap:") for ln in lines), "robots.txt names no sitemap")
+    a.that(any(re.match(r"(?i)disallow:\s*/admin", ln) for ln in lines), "robots.txt does not disallow /admin")
+    a.that(not any(re.fullmatch(r"(?i)disallow:\s*/", ln) for ln in lines), "robots.txt blocks the whole site")
+
+
+@check("smoke.web.sitemap", "sitemap index: 200 XML with children; listing and landing URLs on the site's host")
+def _(ctx, a):
+    r = web(ctx, "/sitemap.xml")
+    a.status(r, 200)
+    a.that("xml" in r.content_type, f"/sitemap.xml is {r.content_type or 'untyped'}, not XML")
+    pages = sitemap_urls(ctx)
+    a.that(any("/properties/" in u for u in pages), "no listing page in the sitemaps read")
+    a.that(any(re.search(r"/(rent|buy)/", u) for u in pages), "no landing page in the sitemaps read")
+    hosts = {urllib.parse.urlparse(u).hostname for u in pages}
+    a.that(len(hosts) <= 1, f"sitemap URLs on several hosts: {sorted(h or '' for h in hosts)[:4]}")
+    a.note(f"{len(pages)} page URLs in the sitemaps read")
+
+
+@check("smoke.web.listing", "one listing page from the sitemap: 200, indexable, canonical, JSON-LD without contacts")
+def _(ctx, a):
+    url = next((u for u in sitemap_urls(ctx) if "/properties/" in u), None)
+    if not url:
+        raise Stop("no listing page in the sitemap")
+    r = web(ctx, url)
+    a.status(r, 200)
+    indexable(a, r, "the listing page")
+    a.that(bool(CANONICAL.search(r.raw)), "the listing page has no canonical link")
+    blocks = JSON_LD.findall(r.raw)
+    a.that(bool(blocks), "the listing page has no JSON-LD")
+    for b in blocks:
+        found = pii.pii_findings(b)
+        a.that(not found, f"JSON-LD carries personal data: {found[:1]}")
+
+
+@check("smoke.web.landing", "one landing page from the sitemap: 200 and indexable")
+def _(ctx, a):
+    url = next((u for u in sitemap_urls(ctx) if re.search(r"/(rent|buy)/", u)), None)
+    if not url:
+        raise Stop("no landing page in the sitemap")
+    r = web(ctx, url)
+    a.status(r, 200)
+    indexable(a, r, f"the landing {urllib.parse.urlparse(url).path}")
+    a.that(bool(CANONICAL.search(r.raw)), "the landing has no canonical link")
+
+
+@check("smoke.web.headers", "home page: indexable, nosniff, a referrer policy, HSTS on https")
+def _(ctx, a):
+    r = web(ctx, "/")
+    a.status(r, 200)
+    indexable(a, r, "the home page")
+    a.that((r.headers.get("X-Content-Type-Options") or "").lower() == "nosniff", "no X-Content-Type-Options: nosniff")
+    a.that(bool(r.headers.get("Referrer-Policy")), "no Referrer-Policy")
+    if ctx.web_url.startswith("https://"):
+        a.that("max-age=" in (r.headers.get("Strict-Transport-Security") or ""), "no Strict-Transport-Security")
+
+
+@check("smoke.web.readiness", "readiness says payments enabled exactly when paid plans are on")
+def _(ctx, a):
+    if not ctx.readiness_url:
+        raise NotRun("needs --readiness-url (monetization's readiness on its private management port)")
+    if not ctx.paid_plans:
+        raise NotRun("needs --paid-plans on|off (what this deploy is meant to have)")
+    from nivas_contract.http import Client
+    client = Client(ctx.readiness_url, timeout=10, user_agent="nivas-smoke/1 (QA1-M)")
+    guard_reads_only(client)
+    r = client.request("GET", "")
+    a.status(r, 200)
+    m = re.search(r'"payments"\s*:\s*"(enabled|disabled)"', r.raw)
+    a.that(bool(m), "readiness does not report payments: enabled|disabled")
+    if m:
+        want = "enabled" if ctx.paid_plans == "on" else "disabled"
+        a.that(m.group(1) == want, f"readiness says payments {m.group(1)}, this deploy should be {want}")
+    a.that(not re.search(r"rzp_|https?://|secret", r.raw, re.I), "readiness shows a host, key or secret")
+
+
 # ---------------------------------------------------------------------------------------------- main
 def refuse_remote_write(base_url: str, write: bool, allow_remote: bool) -> None:
     if write:
@@ -667,30 +841,48 @@ def main(argv=None) -> int:
     ap.add_argument("--junit", help="write a JUnit XML report here")
     ap.add_argument("--list", action="store_true", help="list the checks with their pending ticket")
     ap.add_argument("--verbose", "-v", action="store_true")
+    ap.add_argument("--profile", choices=("stack", "production"), default="stack",
+                    help="production: anonymous GET checks and the web checks only (QA1-M)")
+    ap.add_argument("--read-only", action="store_true", help="the default; stated for production runs")
+    ap.add_argument("--web-url", default=os.environ.get("NIVAS_WEB_URL"), help="the website, for smoke.web.*")
+    ap.add_argument("--paid-plans", choices=("on", "off"), help="whether this deploy sells paid plans")
+    ap.add_argument("--readiness-url", help="monetization readiness URL on its private management port")
     args = ap.parse_args(argv)
+    production = args.profile == "production"
+    if production and args.write:
+        print("refusing: --profile production is read-only; --write is not allowed (nothing was sent)",
+              file=sys.stderr)
+        return 2
+    if args.read_only and args.write:
+        print("refusing: --read-only and --write together (nothing was sent)", file=sys.stderr)
+        return 2
 
     pending = runner.load_pending(PENDING_FILE)
+    selected = [c for c in CHECKS if (in_production_profile(c.id) if production
+                                      else not c.id.startswith("smoke.web.") or args.web_url)]
     if args.list:
-        for c in CHECKS:
+        for c in (selected if production else CHECKS):
             w = runner.waiting_on(pending, c.id)
             print(f"{c.id:<34} {('waiting on ' + w) if w else 'expected to pass'}{' [--write]' if c.writes else ''}")
-        unknown = [k for k in pending if not any(c.id == k for c in CHECKS)]
+        unknown = runner.validate_pending_file(PENDING_FILE, {c.id for c in CHECKS})
         for k in unknown:
-            print(f"smoke-pending.json entry {k!r} matches no check")
+            print(f"smoke-pending.json {k}")
         return 1 if unknown else 0
 
     refuse_remote_write(args.base_url, args.write, args.allow_remote)
     run_id = datetime.now(timezone.utc).strftime("%Y%m%d%H%M") + "-" + secrets.token_hex(2)
-    ctx = SmokeCtx(args.base_url, write=args.write, gone_ref=args.gone_ref, edge_key=args.edge_key, rc=args.rc,
-                   run_id=run_id)
+    ctx = SmokeCtx(args.base_url, write=args.write, gone_ref=args.gone_ref, edge_key=args.edge_key,
+                   rc=args.rc or production, run_id=run_id, production=production, web_url=args.web_url,
+                   paid_plans=args.paid_plans, readiness_url=args.readiness_url)
     ctx.client.timeout = 10
-    print(f"smoke run {run_id} against {args.base_url} ({'write' if args.write else 'read-only'})")
+    print(f"smoke run {run_id} against {args.base_url} ({'write' if args.write else 'read-only'}"
+          f"{', production profile' if production else ''})")
     try:
         ctx.client.request("GET", "/api/v1/localities/cities")
     except ConnectionError as e:
         print(f"cannot reach {args.base_url}: {e}", file=sys.stderr)
         return 2
-    checks = [c for c in CHECKS if not args.only or any(c.id.startswith(o) for o in args.only)]
+    checks = [c for c in selected if not args.only or any(c.id.startswith(o) for o in args.only)]
     t0 = time.monotonic()
     try:
         results = runner.run_checks(ctx, checks, pending)
@@ -699,7 +891,7 @@ def main(argv=None) -> int:
             left = cleanup(ctx)
             print("cleanup after an interrupted run; not cleaned: " + ("; ".join(left) or "nothing"))
     for r in results:
-        if r.check.id == "smoke.data.test-data-guard" and r.status == "FAIL" and not args.rc:
+        if r.check.id == "smoke.data.test-data-guard" and r.status == "FAIL" and not ctx.rc:
             r.status = "WARN"
     counts = runner.report(results, verbose=args.verbose, pending_name="scripts/contract/smoke-pending.json")
     print(f"took {time.monotonic() - t0:.1f} s")

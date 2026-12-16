@@ -20,6 +20,7 @@ import com.nivas.contracts.listing.ContactPreference;
 import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.place.PlaceDirectory;
 import com.nivas.place.PlaceProblems.InvalidParameter;
+import com.nivas.seller.SellerProfile;
 import com.nivas.seller.SellerProfileRepository;
 import com.nivas.seller.SellerSummary;
 
@@ -53,7 +54,14 @@ public class SeoListingService {
     }
 
     /** @param version the row version, for the ETag */
-    public record LivePage(SeoListingResponse body, long version, java.time.Instant updatedAt) implements Page {
+    /**
+     * @param etag weak validator over everything the body is built from: the
+     *             listing row, the places registry (city and locality names and
+     *             URL slugs) and the seller replica (name, badges, agency), so a
+     *             renamed locality or a seller verifying their phone is a new
+     *             representation too (B1-W1-5)
+     */
+    public record LivePage(SeoListingResponse body, String etag, java.time.Instant updatedAt) implements Page {
     }
 
     public record GonePage(SeoListingResponse.Gone body) implements Page {
@@ -62,11 +70,14 @@ public class SeoListingService {
     private final PropertyRepository properties;
     private final SellerProfileRepository sellers;
     private final PlaceDirectory places;
+    private final com.nivas.media.MediaProperties media;
 
-    public SeoListingService(PropertyRepository properties, SellerProfileRepository sellers, PlaceDirectory places) {
+    public SeoListingService(PropertyRepository properties, SellerProfileRepository sellers, PlaceDirectory places,
+            com.nivas.media.MediaProperties media) {
         this.properties = properties;
         this.sellers = sellers;
         this.places = places;
+        this.media = media;
     }
 
     @Transactional(readOnly = true)
@@ -76,7 +87,11 @@ public class SeoListingService {
             return new GonePage(gone(gone));
         }
         Property property = outcome.property();
-        return new LivePage(toResponse((Live) outcome), property.getVersion(), property.getUpdatedAt());
+        long placesVersion = places.version();
+        long sellerVersion = sellers.findById(property.getOwnerId()).map(SellerProfile::getSourceVersion).orElse(0L);
+        String etag = "W/\"" + property.getPublicRef() + "-v" + property.getVersion() + "-p" + placesVersion + "-s"
+                + sellerVersion + "\"";
+        return new LivePage(toResponse((Live) outcome), etag, property.getUpdatedAt());
     }
 
     @Transactional(readOnly = true)
@@ -105,7 +120,7 @@ public class SeoListingService {
                 : places.locality(p.getLocality().getId()).orElse(null);
         PublicLocation location = PublicLocation.of(p);
         List<SeoListingResponse.Image> images = p.getImages().stream()
-                .map(SeoListingService::image)
+                .map(this::image)
                 .toList();
         return new SeoListingResponse(p.getId(), identity.ref(), identity.slug(), p.getStatus(),
                 p.getListingType(), p.getPropertyType(), p.getTitle(), p.getDescription(),
@@ -160,9 +175,11 @@ public class SeoListingService {
         throw new ListingNotFoundException(notFound);
     }
 
-    private static SeoListingResponse.Image image(PropertyImage image) {
-        // og derivatives exist only for uploaded media (BE1-14).
+    private SeoListingResponse.Image image(PropertyImage image) {
+        // A 1200x630 share image exists only for uploaded photos (BE1-14), not pasted links.
+        String og = image.getMediaId() == null ? null
+                : media.publicUrl(com.nivas.media.MediaUpload.publicKey(image.getMediaId(), "og.jpg"));
         return new SeoListingResponse.Image(image.getUrl(), image.getCaption(), image.getWidth(),
-                image.getHeight(), image.getPosition(), null);
+                image.getHeight(), image.getPosition(), og);
     }
 }

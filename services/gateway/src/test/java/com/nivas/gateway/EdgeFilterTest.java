@@ -55,4 +55,26 @@ class EdgeFilterTest {
         assertThat(filter.isBlocked("/api/v1/search")).isFalse();
         assertThat(filter.isBlocked("/internalish")).isFalse();
     }
+
+    @Test
+    void pathsAreNormalisedBeforeTheBlockList() {
+        assertThat(EdgeFilter.normalise("//internal//places")).isEqualTo("/internal/places");
+        assertThat(EdgeFilter.normalise("/api/v1/../../internal/places")).isEqualTo("/internal/places");
+        assertThat(EdgeFilter.normalise("/internal;jsessionid=1/places")).isEqualTo("/internal/places");
+        assertThat(EdgeFilter.normalise("/../../internal/x")).isEqualTo("/internal/x");
+        assertThat(EdgeFilter.normalise("")).isEqualTo("/");
+        EdgeFilter filter = filter(null);
+        assertThat(filter.isBlocked("/api/./../internal/places")).isTrue();
+        assertThat(filter.isBlocked("/actuator/health;x")).isFalse();
+        assertThat(filter.isBlocked("/api/v1/search")).isFalse();
+    }
+
+    @Test
+    void onlyReadsAreTrusted() {
+        assertThat(EdgeFilter.isRead("GET")).isTrue();
+        assertThat(EdgeFilter.isRead("HEAD")).isTrue();
+        for (String write : new String[] { "POST", "PUT", "PATCH", "DELETE", "OPTIONS" }) {
+            assertThat(EdgeFilter.isRead(write)).as(write).isFalse();
+        }
+    }
 }

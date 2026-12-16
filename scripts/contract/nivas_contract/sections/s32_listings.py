@@ -196,8 +196,9 @@ def seo_detail(key, *, visibility, seller, phone_verified=False, agency=None, im
     }
 
 
-def _etag(ref, v=3):
-    return {"ETag": f'W/"{ref}-v{v}"', "Last-Modified": "Wed, 16 Dec 2026 14:06:43 GMT", "Cache-Control": SEO_CACHE}
+def _etag(ref, v=3, places=7, seller=2):
+    # B1-W1-5: the listing, places and seller versions, so a locality rename or seller change is not a stale 304
+    return {"ETag": f'W/"{ref}-v{v}-p{places}-s{seller}"', "Last-Modified": "Wed, 16 Dec 2026 14:06:43 GMT", "Cache-Control": SEO_CACHE}
 
 
 def _gone_info():
@@ -219,11 +220,11 @@ def _resolve(key, state="LIVE"):
 
 def _fixtures():
     F = {}
-    live = seo_detail("LIVE", visibility="PRIVATE", seller="OWNER")
+    live = seo_detail("LIVE", visibility="PRIVATE", seller="OWNER", phone_verified=True)  # revealed (DEC-64)
     F["seo.listing.live"] = fx("SeoListingDetail", 200, live, path="/api/v1/seo/listings/k7m2x9qa",
                                headers=_etag("k7m2x9qa"), state="LIVE")
     F["seo.listing.not-modified"] = fx("NoBody", 304, None, path="/api/v1/seo/listings/k7m2x9qa",
-                                       req_headers={"If-None-Match": 'W/"k7m2x9qa-v3"'}, headers=_etag("k7m2x9qa"))
+                                       req_headers={"If-None-Match": 'W/"k7m2x9qa-v3-p7-s2"'}, headers=_etag("k7m2x9qa"))
     F["seo.listing.rent-owner"] = fx("SeoListingDetail", 200,
                                      seo_detail("RENT2", visibility="PRIVATE", seller="OWNER", phone_verified=True,
                                                 images=3), path="/api/v1/seo/listings/p2rnt7km",
@@ -344,7 +345,7 @@ def c_seo_live(ctx, a):
     a.no_pii(r)
     a.no_exponent(r)
     a.cache(r, SEO_CACHE)
-    a.header(r, "ETag", rf'^W/"{ref}-v\d+"$')
+    a.header(r, "ETag", rf'^W/"{ref}-v\d+-p\d+-s\d+"$')  # B1-W1-5
     a.header(r, "Last-Modified")
     a.conditional_304(ctx, r, f"/seo/listings/{ref}")
 

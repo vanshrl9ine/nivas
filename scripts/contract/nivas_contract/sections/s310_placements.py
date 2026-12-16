@@ -17,7 +17,8 @@ TITLE = "Promoted placements: serving and counting"
 FILE = "3.10-placements.json"
 
 PAYLOAD_KEYS = {"u", "p", "s", "l", "k", "n", "c", "iat", "exp"}
-TTL = {"WEB": 24 * 3600, "INAPP": 24 * 3600, "EMAIL": 30 * 24 * 3600}
+# DEC-59: INAPP lives as long as EMAIL; WEB stays 24 h. Attribution is still 24 h from the click (DEC-31).
+TTL = {"WEB": 24 * 3600, "INAPP": 30 * 24 * 3600, "EMAIL": 30 * 24 * 3600}
 
 
 def token_problems(item: dict, token_key: str = "impressionToken", channel: str = "WEB") -> list[str]:
@@ -139,7 +140,8 @@ def _token_examples():
                                     iat=FIXED_IAT),
         "email": promo_token(PLACEMENT_IDS["A1"], "ALERT_EMAIL", LISTINGS["R1"][0], "", 1, "EMAIL"),
         "inApp": promo_token(PLACEMENT_IDS["A1"], "ALERT_EMAIL", LISTINGS["R1"][0], "", 1, "INAPP"),
-        "note": "tokens use iat 2026-12-16T15:00:00Z, so WEB/INAPP ones have expired by the time anything runs; "
+        "note": "tokens use iat 2026-12-16T15:00:00Z, so WEB ones (24 h) have expired by the time anything runs "
+                "and INAPP/EMAIL ones (30 d, DEC-59) expire later; "
                 "use `python3 scripts/contract/run.py --mint-promo ...` for fresh ones",
     }
 
@@ -236,7 +238,8 @@ def _fixtures():
         notes="forged, expired or another purpose: nothing in the batch counted")
     F["promotion-events.invalid_parameter"] = err(
         "invalid_parameter", 400, "At most 10 events", method="POST", path="/api/v1/analytics/promotion-events",
-        notes="more than 10 events or a malformed pageViewId")
+        notes="more than 10 events or a malformed pageViewId; the shape is checked before the tokens, so 11 events "
+              "with a bad token are invalid_parameter too (DEC-44)")
     F["promotion-clicks.live"] = fx("PromotionClickLive", 200, {"state": "LIVE", "ref": LISTINGS["P2"][1],
                                                                 "slug": slug_of("P2"), "citySlug": "bengaluru"},
                                     method="POST", path="/api/v1/analytics/promotion-clicks", auth="edge",
@@ -339,6 +342,16 @@ def c_events_too_many(ctx, a):
     a.problem(r, 400, "invalid_parameter")
 
 
+def c_events_too_many_bad_token(ctx, a):
+    """be2: the batch shape is checked before any token, so a bad token does not change the answer (DEC-44)."""
+    t = _fake_token()
+    body, sig = t.rsplit(".", 1)
+    forged = f"{body}.{'A' if sig[0] != 'A' else 'B'}{sig[1:]}"
+    events = [{"token": forged, "type": "IMPRESSION"}] + [{"token": _fake_token(i), "type": "IMPRESSION"}
+                                                          for i in range(1, 11)]
+    a.problem(_events(ctx, {"pageViewId": _pv(), "events": events}), 400, "invalid_parameter")
+
+
 def c_events_forged(ctx, a):
     t = _fake_token()
     body, sig = t.rsplit(".", 1)
@@ -406,6 +419,8 @@ CHECKS = [
     LiveCheck("3.10.internal-not-at-edge", "internal serve/live/stats paths are 404 at the gateway", c_internal),
     LiveCheck("3.11.events-malformed-page-view", "malformed pageViewId -> 400 invalid_parameter", c_events_malformed),
     LiveCheck("3.11.events-too-many", "11 events -> 400 invalid_parameter", c_events_too_many),
+    LiveCheck("3.11.events-too-many-bad-token", "11 events, one with a bad token -> 400 invalid_parameter",
+              c_events_too_many_bad_token),
     LiveCheck("3.11.events-forged", "forged signature -> 400 invalid_token", c_events_forged),
     LiveCheck("3.11.events-expired", "expired token -> 400 invalid_token", c_events_expired),
     LiveCheck("3.11.events-wrong-purpose", "token of another purpose -> 400 invalid_token", c_events_wrong_purpose),

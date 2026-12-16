@@ -24,7 +24,7 @@ public class ListingSecurityConfig {
                 // Reporting a listing needs no account (anonymous reports only raise queue priority).
                 .requestMatchers(HttpMethod.POST, "/api/v1/properties/*/reports").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/properties/**", "/api/v1/localities/**", "/api/v1/places/**",
-                        "/api/v1/seo/**")
+                        "/api/v1/seo/**", "/api/v1/media/config")
                 .permitAll();
     }
 }

@@ -12,6 +12,8 @@ Python 3 standard library only unless noted. Run from the repository root.
 | `demo-billing.py` | walks the paid-plan journey end to end against the mock gateway (QA1-D) | yes (local; `--allow-remote` for staging; never production) |
 | `uat/placements.py` | placement API UAT rows UAT-139…171, 238 (QA1-J) | buys placements, tears them down (UAT-238); `--read-only` |
 | `uat/vendors.py` | vendor UAT rows: Mailpit, SMS/Razorpay/GA stubs, uploads, production guard (QA1-K) | tagged accounts and `UAT qa1-<run>` listings, archived at the end |
+| `uat/trust.py` | trust, account and seeker API UAT rows UAT-199…230, UAT-239 (DEC-64), and P2-in rows UAT-240…246 (QA1-L) | tagged accounts and `UAT qa1-<run>` listings, archived at the end; `--read-only` |
+| `ssr-load.mjs` | SSR crawl at 600 renders/min: edge key lifts the limit, no key shows 429; serve p95 (Node, QA1-F) | no (GET only) |
 | `load-test.js` | k6 load profile (k6 is not installed here) | no |
 | `env.sh` | `source` it to put JDK 21 on the path (be1 owns it) | — |
 
@@ -32,7 +34,7 @@ python3 scripts/smoke-api.py --list                           # checks and the t
   gating and no paid "verified"; `/internal/**` and `/actuator/prometheus` not reachable at the edge; the
   gateway's problem+json; the test-data guard; a phone/email scan over every anonymous GET body; and
   `X-Robots-Tag: noindex` on every response.
-- Lines: `PASS`, `FAIL`, `WARN` (the test-data guard outside `--rc`), `PENDING` (waiting on a ticket listed in
+- Lines: `PASS`, `FAIL`, `WARN` (the test-data guard outside `--rc`), `PENDING` (waiting on an open item listed in
   `contract/smoke-pending.json`), `FIXED` (listed but passes: delete the line), `NOTRUN` (needs `--write`,
   `--gone-ref`, credentials). Exit 1 on any `FAIL`; `--strict` also fails on `PENDING`, `FIXED`, `NOTRUN`.
 - `--write` registers `e2e+qa1-<runId>-{owner,seeker}@nivas.test`, publishes `E2E qa1-<runId> smoke 2 BHK`,
@@ -45,10 +47,29 @@ python3 scripts/smoke-api.py --list                           # checks and the t
 - Budgets: a run makes about 6 searches (the shared limit is 60 a minute per IP), no OTP and no anonymous
   enquiry. `--edge-key` (or `NIVAS_INTERNAL_API_KEY`) adds the edge-key half of the click-intake check.
 
+### Production read-only smoke (`--profile production`, QA1-M)
+
+```sh
+python3 scripts/smoke-api.py --profile production --read-only --base-url https://api.nivas.in \
+    --web-url https://www.nivas.in --paid-plans off --junit prod-smoke.xml
+python3 scripts/smoke-api.py --profile production --list      # the subset it runs
+```
+
+- Run after each deploy (UAT-237 checklist input). Only anonymous GET checks (services, cities, home and 304,
+  status codes, public detail without personal data, SEO detail and resolver, sitemap feeds, promoted serve,
+  media config, package gating, edge refusals, noindex on API responses, the personal-data scan) plus web checks:
+  `robots.txt` (sitemap named, `/admin` out, site not blocked), the sitemap index and children, one listing page
+  and one landing from the sitemap (200, no `X-Robots-Tag: noindex` or robots meta, a canonical link, JSON-LD
+  without contacts), the home page's security headers, and `--readiness-url` (monetization's readiness on its
+  private management port) reporting `payments: enabled` exactly when `--paid-plans on`.
+- Never signs in and never writes: `--write` with this profile exits 2 before any request, and a guard refuses
+  any method other than GET before it is sent. The test-data guard fails (as with `--rc`).
+
 ## Demo data and fixtures (`seed-demo.py`, `demo-billing.py`, QA1-D)
 
 ```sh
 python3 scripts/seed-demo.py                                              # demo catalogue on localhost
+python3 scripts/seed-demo.py --sms-stub http://127.0.0.1:9119             # also OTP-verify the demo phones
 python3 scripts/seed-demo.py --fixtures-only --seo-fixtures --placement-fixtures
 python3 scripts/seed-demo.py --fixtures-only --lifecycle-jobs             # ADMIN job triggers (T-27)
 python3 scripts/demo-billing.py                                           # paid-plan walkthrough
@@ -57,6 +78,9 @@ python3 scripts/demo-billing.py                                           # paid
 - Both refuse a non-local `--base-url` without `--allow-remote`, and any URL on `$NIVAS_PROD_HOST`, before the
   first request. Checkout needs `NIVAS_PAID_PLANS_ENABLED=true` on monetization; a 409 `paid_plans_disabled`
   stops with that hint. Both read the gateway order id at the top level or in the `gateway` block (BE2-19).
+- DEC-64: a reveal shows a seller's number only once it is OTP-verified. With `--sms-stub` (the stack sending SMS
+  through `scripts/stubs`) the demo owner, agent and seeker phones are verified from the stub's codes; without
+  it a reveal on the demo listings answers 403 `seller_enquiries_only`.
 - Fixtures belong to `fixture-owner@nivas.demo` (OWNER) and `fixture-agent@nivas.demo` (AGENT), each on
   LISTING_25. Titles are built from each listing's own fields and pincodes are per city. A re-run finds every
   fixture by its exact title and creates nothing. Ids, refs, slugs and statuses go to `--fixtures-out`
@@ -78,6 +102,15 @@ python3 scripts/demo-billing.py                                           # paid
 - Tests: `python3 -m unittest scripts/contract/tests/test_seed_scripts.py` (an in-process fake API; never the
   shared stack).
 
+## UAT stacks with round-1 data
+
+On a stack migrated from round-1 data, before any UAT script: as ADMIN run
+`POST /api/v1/admin/listings/snapshots/republish` (B1-W1-4, answers `{"republished": n}`) and
+`POST /api/v1/admin/users/republish` (B3-W1-2, answers `{"published": n}`), wait for consumer lag 0 on
+`nivas.listing.v1` and `nivas.user.v1`, then rebuild search (`docs/runbooks/launch-backfill.md` step 2). Without it,
+lead and listing do not know pre-existing users (reveals of verified sellers are 403) and SEO ETags and search
+cards miss round-2 fields. A fresh stack seeded with `seed-demo.py` needs neither.
+
 ## Placement UAT (`uat/placements.py`, QA1-J)
 
 ```sh
@@ -96,7 +129,7 @@ python3 scripts/uat/placements.py --read-only                            # gate 
   then closes (UAT-171 reads its release and credit note). UAT-238 runs last whatever failed: ADMIN cancels every
   placement the run bought, archives the run's listings and compares free slots with the snapshot taken first.
 - Needs: the fixture manifest (`--fixtures`), ADMIN credentials for UAT-167/238, `--surfaces-live` and
-  `--email-enabled` matching the stack (UAT-139). Rows waiting on a ticket are in `uat/placements-pending.json`.
+  `--email-enabled` matching the stack (UAT-139). Rows waiting on an open item are in `uat/placements-pending.json`.
   UAT-164 (alert negatives) and UAT-168 (ineligible days, needs a backdating trigger) report NOTRUN with the
   reason.
 
@@ -119,16 +152,72 @@ python3 scripts/uat/vendors.py --service-jar services/monetization-service/targe
   archived by the teardown row; leftovers go to the manifest. `--artifacts` keeps the Mailpit messages read and
   the stubs' request logs. Waiting rows are in `uat/vendors-pending.json`.
 
+## SSR load and rate-limit check (`ssr-load.mjs`, QA1-F)
+
+```sh
+node scripts/ssr-load.mjs --web http://localhost:3110 --api http://localhost:8080 --expect no-limit   # gate
+node scripts/ssr-load.mjs --web http://localhost:3111 --expect limited     # a web build without NIVAS_EDGE_KEY
+node scripts/ssr-load.mjs --api-direct --edge-key "$NIVAS_EDGE_TRUSTED_KEY" --rate 900 --duration 60
+node scripts/ssr-load.mjs --plan                                           # print the URL manifest
+node scripts/ssr-load.mjs --self-test                                      # no stack needed
+```
+
+- Node 20+, no installs. Crawls the sitemap URLs (rewritten onto `--web`), the city, locality and by-owner
+  landings (they fetch promoted placements) and listing details (the similar rail), paced at `--rate` renders a
+  minute (600) for `--duration` seconds, while timing `GET /api/v1/search/promoted` on `--api`.
+- Gate (exit criterion 6): with the edge key in the web build, 0 × 429 and 0 × 503, page p95 < 1 s, serve p95
+  < 100 ms; without it, 429 (or the page's 503) appear. `--json` keeps the figures; exit 1 when the gate is missed.
+- Run the gate on your own `next start` port and stack, not on the shared demo stack (light looks only there,
+  `--rate 60` or less), and not while the host is short of memory. GET only; production and remote hosts refused
+  (`--allow-remote` for staging).
+
+## Trust, account and seeker UAT (`uat/trust.py`, QA1-L)
+
+```sh
+python3 scripts/stubs/all_stubs.py &                     # the stack sends SMS through the stub on 9119
+python3 scripts/uat/trust.py --sms-stub http://127.0.0.1:9119 --mailpit http://localhost:8025 --lead-otp on
+python3 scripts/uat/trust.py --read-only                 # seeker read rows only: no account, no listing
+python3 scripts/uat/trust.py --only UAT-212,UAT-215 --junit trust.xml
+```
+
+- API half of the rows for reports and auto-hide (UAT-212), admin access (214), takedown and restore (215),
+  moderation queues (216), publish checks (217, 218), private address (219), agent RERA (223), verified enquiries
+  (220, 221), account email, password, phone and deletion (224–226), notification preferences (228), GST invoices
+  (230), seeker relaxations, by-owner, not-yet city, trending (199, 200, 203, 209, 210); and the P2-in rows
+  UAT-240…246 proposed in `uat/proposed-rows.md` (not yet in uat-plan.md); UAT-239 is the DEC-64 unverified-seller row. The web half is qa2's.
+- Isolated stack only for the write rows. Flags describe the stack (`--lead-otp`, `--rera-states`, `--email`,
+  `--whatsapp`, `--trending-min-listings`); phone codes are read from the SMS stub (only codes newer than the
+  request), so rows needing one are NOTRUN without `--sms-stub`. Fake phones `+91 90000 001[20-99]`; ADMIN rows use
+  `NIVAS_CONTRACT_ADMIN_EMAIL`/`_PASSWORD`. Waiting rows are in `uat/trust-pending.json`.
+
 ## Contract ITs (`*ContractIT.java`, QA1-E)
 
 Launch-contract integration tests live next to each service's own ITs
 (`services/<svc>/src/test/java/com/nivas/contract/*ContractIT.java`, gateway in `com.nivas.gateway.contract`) and
-run with every `./mvnw verify`. Tests that wait on an unmerged ticket are listed in
-`contract/it-pending.properties` (`Class.method = ticket`, or `Class.* = ticket`): a listed test that fails is
-reported as skipped with `PENDING … waiting on <ticket>: <first failure line>`; one that passes prints `FIXED … delete
-its line`. `-Dnivas.pending.strict=true` (or `NIVAS_PENDING_STRICT=true`) fails both, for release candidates
-(DEC-33). Delete a line in the change that lands the feature; never add one to hide a regression.
-`python3 -m unittest discover -s scripts/contract/tests` checks that every line names a real test and a ticket.
+run with every `./mvnw verify`. Tests that wait on an open item are listed in `contract/it-pending.properties`
+(`Class.method = BE1-10 | owner=be1 | priority=P1[ | note]`, or `Class.* = …`): a listed test that fails is reported
+as skipped with `PENDING … waiting on <value>: <first failure line>`; one that passes fails the build with `FIXED …
+delete its line` (DEC-75 a). `-Dnivas.pending.strict=true` (or `NIVAS_PENDING_STRICT=true`) also fails the pending
+ones, for release candidates (DEC-33). Delete a line in the change that lands the item; never add one to hide a
+regression.
+
+### Pending lines (DEC-75)
+
+Every pending list (`contract/pending.json`, `contract/smoke-pending.json`, `contract/it-pending.properties`,
+`uat/*-pending.json`) names, for each check, one or more open items by id, the lane that fixes them and a
+priority. In JSON: `"check.id": { "ticket": "BE2-20", "owner": "be2", "priority": "P1", "note": "…" }` (several
+ids comma-separated); in the properties file the same after `=`, separated by `|`.
+- Allowed ids: an unmerged backlog ticket (`BE1-10`, `QA1-D`), an open review finding (`B1-W1-3`, `Q1-W1-2`,
+  `W1-FE1-1`) or a defect filed in `TEAM/requests/qa1-to-<lane>.md` (`W2-QA1-BE1-2`). Never a decision (`DEC-64`)
+  or free text. The owner must own one of the ids; priority is P0, P1 or P2 (test-strategy 6.2; BLOCKING or S1
+  is P0, fixed in the wave it is filed).
+- At each wave integration qa1 deletes the backend lines whose item merged; a check that still fails gets a new
+  filed defect, unless it passed before on the target branch: then it is a regression and is never listed.
+- Lines describe the integration branch: against a stack built from an older commit (the shared stack) checks
+  whose item has merged since fail until that stack is redeployed.
+- Every run prints its pending list (id, item, owner, priority, first failure line).
+  `python3 -m unittest discover -s scripts/contract/tests` (`test_pending_lines.py`) fails on a line without an
+  allowed id, an owner or a priority, or that names no real check or test.
 
 ```sh
 ./mvnw -q -pl services/search-service -am verify -Dit.test=SearchContractIT   # one IT

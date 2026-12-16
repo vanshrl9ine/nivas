@@ -1,20 +1,4 @@
 {
-  "_comment": "Smoke checks (scripts/smoke-api.py) whose ticket has not reached the target stack. They run and report PENDING (not FAIL). When the ticket is deployed the check reports FIXED: delete its line. Never add a line to hide a regression. Baseline: the shared stack on main 7eaa5d8, 2026-12-16 (qa1, wave 1).",
-  "smoke.places.cities": "BE1-01",
-  "smoke.home.unknown-city": "BE2-02",
-  "smoke.cache.home": "BE2-02",
-  "smoke.status.deep-page": "BE2-02",
-  "smoke.detail.fields": "BE1-05 (+BE1-02 ref/slug)",
-  "smoke.detail.no-pii": "BE1-05 (public detail still has owner.phone)",
-  "smoke.seo.detail": "BE1-04 (+BE2-01 ref on search cards)",
-  "smoke.seo.resolve": "BE1-04",
-  "smoke.sitemap.listings": "BE1-06",
-  "smoke.sitemap.buckets": "BE2-03",
-  "smoke.promoted.serve": "BE2-15",
-  "smoke.promoted.beacon": "BE2-16 (+BE1-07 public route)",
-  "smoke.media.config": "BE1-14",
-  "smoke.packages.gating": "BE2-07, BE2-13 (merged in wave 0, not yet deployed on the shared stack)",
-  "smoke.edge.prometheus": "BE1-07 (today the edge serves the full metrics page to anyone)",
-  "smoke.edge.problem-json": "BE1-07",
-  "smoke.edge.noindex": "BE1-07"
+  "_comment": "Smoke checks (scripts/smoke-api.py) waiting on an open item: they run and report PENDING, not FAIL. Each line names one open item by id (an unmerged backlog ticket, an open review finding or a defect filed in TEAM/requests/qa1-to-<lane>.md as W2-QA1-<LANE>-<n>), the lane that fixes it (owner) and its priority (P0-P2, test-strategy 6.2) - DEC-75. Never a decision, free text or a merged item: the integrating QA deletes a line when its item merges, and a check that still fails then gets a filed defect. Never add a line to hide a regression. A listed check that passes reports FIXED: delete its line. Baseline: round2/integration 10d7551 (2026-12-16); a stack built from an older commit (the shared stack runs main 7eaa5d8) fails checks whose item has merged since, until its redeploy.",
+  "smoke.web.readiness": { "ticket": "W2-QA1-BE1-1", "owner": "be1", "priority": "P1", "note": "BE1-08 merged but no readiness detail reports payments: enabled|disabled (qa1-to-be1)" }
 }

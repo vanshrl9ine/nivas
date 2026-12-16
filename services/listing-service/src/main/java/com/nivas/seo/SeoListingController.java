@@ -50,7 +50,7 @@ public class SeoListingController {
         SeoListingService.LivePage live = (SeoListingService.LivePage) page;
         ResponseEntity.BodyBuilder ok = ResponseEntity.ok()
                 .header(HttpHeaders.CACHE_CONTROL, LIVE_CACHE)
-                .eTag("W/\"" + ref + "-v" + live.version() + "\"");
+                .eTag(live.etag());
         if (live.updatedAt() != null) {
             ok.lastModified(live.updatedAt());
         }

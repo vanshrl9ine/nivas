@@ -76,6 +76,9 @@ class PromotedServeContractIT {
         @Override
         public void initialize(ConfigurableApplicationContext context) {
             TestPropertyValues.of("nivas.services.monetization=" + MONETIZATION.url(),
+                    // listing-service's places directory and resolver (review Q1-W1-1): the same stand-in, read on
+                    // every call so a test's own city is known as soon as the test registers it.
+                    "nivas.services.listing=" + MONETIZATION.url(), "nivas.search.places-refresh=PT0S",
                     "nivas.client.token-uri=" + MONETIZATION.url() + "/oauth2/token").applyTo(context);
         }
     }
@@ -102,6 +105,7 @@ class PromotedServeContractIT {
         long n = Math.abs(UUID.randomUUID().getLeastSignificantBits() % 1_000_000);
         citySlug = "promoville" + n;
         city = "Promoville" + n;
+        MONETIZATION.city(citySlug, city);
     }
 
     /** UAT-139, UAT-140 (PL-1/2/3): only ACTIVE listings that match the page's own filters are served. */
@@ -238,9 +242,14 @@ class PromotedServeContractIT {
         });
     }
 
-    /** Monetization stand-in: live placements per (surface, scope), optional slowness, a service token. */
+    /**
+     * Monetization stand-in: live placements per (surface, scope), optional slowness, a service token. It also
+     * answers listing-service's places directory ({@code GET /internal/places}, §3.1) with the cities the tests
+     * registered, and its public resolver with 404 for anything else.
+     */
     static final class Monetization {
         final HttpServer server;
+        final Map<String, String> cities = new ConcurrentHashMap<>();
         final Map<String, List<UUID>> live = new ConcurrentHashMap<>();
         final Map<UUID, String> placementIds = new ConcurrentHashMap<>();
         final java.util.Set<String> slowScopes = ConcurrentHashMap.newKeySet();
@@ -273,6 +282,11 @@ class PromotedServeContractIT {
             }
         }
 
+        /** Makes a test's city an active city of the directory (with its Koramangala locality). */
+        void city(String slug, String name) {
+            cities.put(slug, name);
+        }
+
         String placementId(UUID listing) {
             return placementIds.get(listing);
         }
@@ -283,6 +297,18 @@ class PromotedServeContractIT {
             if (path.equals("/oauth2/token")) {
                 json = "{\"access_token\":\"" + TestTokens.service("search-service")
                         + "\",\"token_type\":\"Bearer\",\"expires_in\":3600}";
+            } else if (path.equals("/internal/places")) {
+                List<String> city = new ArrayList<>();
+                List<String> localities = new ArrayList<>();
+                cities.forEach((slug, name) -> {
+                    city.add("{\"slug\":\"" + slug + "\",\"name\":\"" + name + "\",\"state\":\"Karnataka\","
+                            + "\"active\":true}");
+                    localities.add("{\"slug\":\"" + slug + "-koramangala\",\"urlSlug\":\"koramangala\","
+                            + "\"name\":\"Koramangala\",\"citySlug\":\"" + slug + "\",\"latitude\":12.9352,"
+                            + "\"longitude\":77.6245}");
+                });
+                json = "{\"version\":" + cities.size() + ",\"cities\":[" + String.join(",", city)
+                        + "],\"localities\":[" + String.join(",", localities) + "]}";
             } else if (path.equals("/internal/placements/live")) {
                 Map<String, String> q = new java.util.HashMap<>();
                 String raw = ex.getRequestURI().getQuery();

@@ -181,7 +181,8 @@ class ListingFlowIT {
         // Java's signed minimum (which Postgres puts in the middle).
         UUID low = UUID.fromString("00000000-0000-4000-8000-" + id.toString().substring(24));
         // Children first: their foreign keys cascade on delete, not on update.
-        for (String child : List.of("property_amenities", "property_images", "property_price_changes")) {
+        for (String child : List.of("property_amenities", "property_images", "property_price_changes",
+                "listing_flags")) {
             jdbc.update("DELETE FROM " + child + " WHERE property_id = ?", id);
         }
         jdbc.update("UPDATE properties SET id = ? WHERE id = ?", low, id);
@@ -189,6 +190,43 @@ class ListingFlowIT {
                 .retrieve().body(JsonNode.class);
         assertThat(again.get("items").valueStream().map(n -> n.get("id").asString()))
                 .contains(low.toString());
+    }
+
+    /**
+     * B1-W1-4: the launch job re-emits every listing's current snapshot with a
+     * newer version, so replicas that ignore stale versions take it, and SQL-only
+     * changes (the V7_1 backfill, the V8 badge reset) reach them.
+     */
+    @Test
+    void adminCanRepublishEverySnapshot() {
+        UUID id = create();
+        long before = jdbc.queryForObject("SELECT version FROM properties WHERE id = ?", Long.class, id);
+        java.sql.Timestamp updatedBefore = jdbc.queryForObject("SELECT updated_at FROM properties WHERE id = ?",
+                java.sql.Timestamp.class, id);
+        // A change made in SQL alone, like the backfill's, emits nothing by itself.
+        jdbc.update("UPDATE properties SET title = 'Renamed in SQL only' WHERE id = ?", id);
+
+        String adminToken = TestTokens.bearer(TestTokens.user(UUID.randomUUID(), Role.ADMIN));
+        var response = http.post().uri("/api/v1/admin/listings/snapshots/republish")
+                .header("Authorization", adminToken).retrieve().toEntity(JsonNode.class);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        long total = jdbc.queryForObject("SELECT count(*) FROM properties", Long.class);
+        assertThat(response.getBody().get("republished").asLong()).isEqualTo(total);
+
+        assertThat(jdbc.queryForObject("SELECT version FROM properties WHERE id = ?", Long.class, id))
+                .isEqualTo(before + 1);
+        assertThat(jdbc.queryForObject("SELECT updated_at FROM properties WHERE id = ?", java.sql.Timestamp.class,
+                id)).isEqualTo(updatedBefore);
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT payload FROM outbox_events WHERE aggregate_id = ? ORDER BY id", id.toString());
+        var envelope = codec.read(json(rows.getLast().get("payload")));
+        assertThat(envelope.aggregateVersion()).isEqualTo(before + 1);
+        assertThat(envelope.payload().get("title").asString()).isEqualTo("Renamed in SQL only");
+
+        assertThat(http.post().uri("/api/v1/admin/listings/snapshots/republish").header("Authorization", ownerToken)
+                .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(http.post().uri("/api/v1/admin/listings/snapshots/republish").retrieve().toBodilessEntity()
+                .getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 
     @Test
@@ -421,6 +459,24 @@ class ListingFlowIT {
         assertThat(moved.get("locality").get("urlSlug").asString()).isEqualTo("koramangala");
         assertThat(moved.get("ref").asString()).isEqualTo(ref);
 
+        // A locality from another city is refused, on create and on update (B1-W1-3).
+        UUID elsewhere = jdbc.queryForObject("SELECT l.id FROM localities l JOIN cities c ON c.id = l.city_id "
+                + "WHERE c.name <> 'Bengaluru' ORDER BY l.slug LIMIT 1", UUID.class);
+        for (var request : List.of(
+                http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                        .body(listingBody(List.of("https://cdn.test/1.jpg"), Map.of("localityId", elsewhere))),
+                http.put().uri("/api/v1/properties/{id}", id).header("Authorization", ownerToken)
+                        .body(listingBody(List.of("https://cdn.test/1.jpg"), Map.of("localityId", elsewhere))))) {
+            var mismatch = request.retrieve().toEntity(JsonNode.class);
+            assertThat(mismatch.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(mismatch.getBody().get("code").asString()).isEqualTo("validation_failed");
+            assertThat(mismatch.getBody().get("errors").get(0).get("field").asString()).isEqualTo("localityId");
+            assertThat(mismatch.getBody().get("errors").get(0).get("code").asString())
+                    .isEqualTo("locality_city_mismatch");
+        }
+        assertThat(jdbc.queryForObject("SELECT locality_id FROM properties WHERE id = ?", UUID.class, id))
+                .isEqualTo(koramangala);
+
         // The seller's own views carry the same identity.
         JsonNode manage = http.get().uri("/api/v1/properties/{id}/manage", id).header("Authorization", ownerToken)
                 .retrieve().body(JsonNode.class);
@@ -545,6 +601,21 @@ class ListingFlowIT {
                 .retrieve().body(JsonNode.class).get("own").asBoolean()).isFalse();
         assertThat(http.get().uri("/api/v1/properties/{id}/viewer", id).retrieve().toBodilessEntity()
                 .getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void uploadsAreOffByDefaultAndLinksStillWork() {
+        // BE1-14: no storage configured here, so the form shows link inputs.
+        var config = http.get().uri("/api/v1/media/config").retrieve().toEntity(JsonNode.class);
+        assertThat(config.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(config.getHeaders().getCacheControl()).isEqualTo("public, max-age=300");
+        assertThat(config.getBody().get("enabled").asBoolean()).isFalse();
+        assertThat(config.getBody().get("types")).hasSize(3);
+        var refused = http.post().uri("/api/v1/media/uploads").header("Authorization", ownerToken)
+                .body(Map.of("contentType", "image/jpeg", "sizeBytes", 1000)).retrieve().toEntity(JsonNode.class);
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(refused.getBody().get("code").asString()).isEqualTo("uploads_disabled");
+        assertThat(goLive(create()).getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
     @Test

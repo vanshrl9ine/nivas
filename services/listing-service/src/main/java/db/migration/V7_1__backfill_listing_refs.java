@@ -18,7 +18,6 @@ import org.flywaydb.core.api.migration.Context;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.nivas.catalog.ListingRefs;
 
 /**
  * Brings listings created before round 2 up to the V6/V7 rules (BE1-03):
@@ -130,7 +129,7 @@ public class V7_1__backfill_listing_refs extends BaseJavaMigration {
                     PreparedStatement write = connection.prepareStatement(
                             "UPDATE properties SET public_ref = ? WHERE id = ? AND public_ref IS NULL")) {
                 for (UUID id : batch) {
-                    String ref = ListingRefs.unused(candidate -> usedHere.contains(candidate)
+                    String ref = unusedRef(candidate -> usedHere.contains(candidate)
                             || exists(taken, candidate));
                     usedHere.add(ref);
                     write.setString(1, ref);
@@ -159,5 +158,27 @@ public class V7_1__backfill_listing_refs extends BaseJavaMigration {
         try (Statement statement = connection.createStatement()) {
             return statement.executeUpdate(sql);
         }
+    }
+
+    // The ref generator as it was when this migration was written, copied here so
+    // the migration never changes behaviour when the application's ListingRefs
+    // does (B1-W1-6): 8 characters of Crockford-style base32, 3 attempts.
+    private static final String REF_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
+    private static final int REF_LENGTH = 8;
+    private static final int REF_ATTEMPTS = 3;
+    private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
+
+    private static String unusedRef(java.util.function.Predicate<String> taken) {
+        for (int attempt = 0; attempt < REF_ATTEMPTS; attempt++) {
+            char[] ref = new char[REF_LENGTH];
+            for (int i = 0; i < REF_LENGTH; i++) {
+                ref[i] = REF_ALPHABET.charAt(RANDOM.nextInt(REF_ALPHABET.length()));
+            }
+            String candidate = new String(ref);
+            if (!taken.test(candidate)) {
+                return candidate;
+            }
+        }
+        throw new IllegalStateException("No free listing ref after " + REF_ATTEMPTS + " attempts");
     }
 }
