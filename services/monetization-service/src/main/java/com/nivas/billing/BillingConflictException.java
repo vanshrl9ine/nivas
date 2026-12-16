@@ -22,6 +22,12 @@ public class BillingConflictException extends ApiException {
     public static final String ORDER_NOT_PENDING = "order_not_pending";
     /** Retry of an order that is not FAILED, EXPIRED or CANCELLED (§3.14, BE2-19). */
     public static final String ORDER_NOT_RETRYABLE = "order_not_retryable";
+    /** A placement moved to a listing outside the scope it was booked for (§3.14, BE2-20). */
+    public static final String SCOPE_MISMATCH = "scope_mismatch";
+    /** A placement moved to a listing that already holds one on the same surface (§3.14, BE2-20). */
+    public static final String ALREADY_PROMOTED = "already_promoted";
+    /** Move or end of a placement that is no longer running or still to run (BE2-20). */
+    public static final String PLACEMENT_NOT_ACTIVE = "placement_not_active";
 
     public BillingConflictException(String code, String message) {
         super(HttpStatus.CONFLICT, code, message);

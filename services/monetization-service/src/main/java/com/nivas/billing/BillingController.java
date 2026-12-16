@@ -55,11 +55,13 @@ public class BillingController {
     private final OrderService orderService;
     private final PlacementService placementService;
     private final SaleGate saleGate;
+    private final PackagePreviews packagePreviews;
 
     private final Clock clock;
 
     public BillingController(BillingService billingService, OrderService orderService,
-            PlacementService placementService, SaleGate saleGate, Clock clock) {
+            PlacementService placementService, SaleGate saleGate, PackagePreviews packagePreviews, Clock clock) {
+        this.packagePreviews = packagePreviews;
         this.billingService = billingService;
         this.orderService = orderService;
         this.placementService = placementService;
@@ -88,11 +90,25 @@ public class BillingController {
              * callers should send `scope`.
              */
             @RequestParam(required = false) String scope,
-            @Deprecated @RequestParam(required = false) String city) {
+            @Deprecated @RequestParam(required = false) String city,
+            /*
+             * One of the caller's listings (BE2-20): each placement package then
+             * says whether it can promote it, and previews where it would appear,
+             * in the listing's own scope. Needs a signed-in caller.
+             */
+            @RequestParam(required = false) UUID listingId,
+            @CurrentUser AppUserPrincipal principal) {
 
         String effectiveScope = scope != null && !scope.isBlank() ? scope : city;
         LocalDate from = LocalDate.ofInstant(clock.instant(), ZoneId.of("Asia/Kolkata"));
 
+        if (listingId != null) {
+            if (principal == null) {
+                throw new SignInRequiredException("Sign in to see packages for a listing");
+            }
+            return packagePreviews.forListing(saleGate.onSale(billingService.catalogue()), listingId,
+                    principal.getId(), from);
+        }
         return saleGate.onSale(billingService.catalogue()).stream()
                 .map(salesPackage -> PackageResponse.from(salesPackage,
                         freeSlots(salesPackage, effectiveScope, from)))

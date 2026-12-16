@@ -62,6 +62,16 @@ public class ListingRef {
     @Column(name = "locality_name", length = 120)
     private String localityName;
 
+    /** RENT or SALE; null until the listing's next snapshot after V10. */
+    @Column(name = "listing_type", length = 10)
+    private String listingType;
+
+    @Column(name = "property_type", length = 24)
+    private String propertyType;
+
+    @Column(name = "bedrooms")
+    private Short bedrooms;
+
     @Column(name = "source_version", nullable = false)
     private long sourceVersion;
 
@@ -93,6 +103,9 @@ public class ListingRef {
         this.localityId = snapshot.localityId();
         this.localitySlug = snapshot.localitySlug();
         this.localityName = snapshot.localityName();
+        this.listingType = snapshot.listingType() == null ? null : snapshot.listingType().name();
+        this.propertyType = snapshot.propertyType() == null ? null : snapshot.propertyType().name();
+        this.bedrooms = snapshot.bedrooms();
         this.sourceVersion = snapshot.version();
         this.updatedAt = Instant.now();
         return true;
@@ -149,6 +162,18 @@ public class ListingRef {
 
     public String getLocalityName() {
         return localityName;
+    }
+
+    public String getListingType() {
+        return listingType;
+    }
+
+    public String getPropertyType() {
+        return propertyType;
+    }
+
+    public Short getBedrooms() {
+        return bedrooms;
     }
 
     public long getSourceVersion() {

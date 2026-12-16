@@ -411,9 +411,13 @@ class BillingFlowIT {
 
         // A boost that is on sale under the default delivery gate, so the
         // refusal is about ownership and not about the package (PlacementGateIT).
+        // Someone else's listing is 400 listing_not_eligible (§3.14, BE2-20).
         var response = post("/api/v1/checkout", UUID.randomUUID(), Role.OWNER,
                 Map.of("packageCode", "BOOST_CITY_HOME", "propertyId", listing.toString()));
-        assertThat(response.getStatusCode().value()).isEqualTo(403);
+        assertThat(response.getStatusCode().value()).isEqualTo(400);
+        assertThat(response.getBody().path("code").asString()).isEqualTo("listing_not_eligible");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM orders WHERE property_id = ?", Long.class, listing))
+                .as("no order made").isZero();
     }
 
     @Test

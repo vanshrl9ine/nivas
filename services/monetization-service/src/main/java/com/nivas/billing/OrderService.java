@@ -41,7 +41,6 @@ import com.nivas.billing.invoice.InvoiceRepository;
 import com.nivas.billing.invoice.InvoiceService;
 import com.nivas.common.PageResponse;
 import com.nivas.common.exception.BadRequestException;
-import com.nivas.common.exception.ForbiddenException;
 import com.nivas.common.exception.NotFoundException;
 import com.nivas.common.exception.ServiceUnavailableException;
 import com.nivas.contracts.events.EventTypes;
@@ -277,11 +276,13 @@ public class OrderService {
         if (propertyId == null) {
             throw new BadRequestException("This package promotes a listing, so it needs a listingId");
         }
+        // Both refusals are 400 listing_not_eligible (§3.14, BE2-20): the web
+        // shows the same "pick another listing" either way.
         ListingRef listing = listings.find(propertyId)
                 .filter(ref -> ref.getOwnerId().equals(userId))
-                .orElseThrow(() -> new ForbiddenException("You can only promote your own listings"));
+                .orElseThrow(() -> new ListingNotEligibleException("You can only promote your own listings"));
         if (!listing.isActive()) {
-            throw new BadRequestException("Only a live listing can be promoted; this one is "
+            throw new ListingNotEligibleException("Only a live listing can be promoted; this one is "
                     + listing.getStatus());
         }
         return listing;

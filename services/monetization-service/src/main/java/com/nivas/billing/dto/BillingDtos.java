@@ -46,10 +46,24 @@ public final class BillingDtos {
             Integer listingQuota,
             boolean autoVerify,
             Map<String, Short> slotsPerSurface,
-            /** Null unless the request named a city — inventory is per city. */
-            Map<String, Integer> freeSlots) {
+            /** Null unless the request named a scope or a listing — inventory is per scope. */
+            Map<String, Integer> freeSlots,
+            /**
+             * Whether the {@code listingId} the request named can be promoted with
+             * this package (BE2-20); true without a listing.
+             */
+            boolean eligible,
+            /** {@code listing_not_active}, {@code not_your_listing} or {@code sold_out}; null when eligible. */
+            String ineligibleReason,
+            /** Per surface, where the named listing would appear and how many slots are free; null without one. */
+            @JsonInclude(JsonInclude.Include.NON_NULL) List<PreviewSurface> preview) {
 
         public static PackageResponse from(SalesPackage salesPackage, Map<String, Integer> freeSlots) {
+            return from(salesPackage, freeSlots, true, null, null);
+        }
+
+        public static PackageResponse from(SalesPackage salesPackage, Map<String, Integer> freeSlots,
+                boolean eligible, String ineligibleReason, List<PreviewSurface> preview) {
             return new PackageResponse(
                     salesPackage.getId(),
                     salesPackage.getCode(),
@@ -65,8 +79,17 @@ public final class BillingDtos {
                     salesPackage.getSlotsPerSurface().entrySet().stream()
                             .collect(java.util.stream.Collectors.toMap(
                                     entry -> entry.getKey().name(), Map.Entry::getValue)),
-                    freeSlots);
+                    freeSlots, eligible, ineligibleReason, preview);
         }
+    }
+
+    /**
+     * One surface of a package for one listing (§3.14): the scope it would be
+     * booked in, the slots free there for the package's dates, and a sentence
+     * naming the listing's BHK, locality and city.
+     */
+    public record PreviewSurface(String surface, String scopeKey, String scopeName, int capacity, int freeSlots,
+            String text) {
     }
 
     /**
@@ -241,14 +264,18 @@ public final class BillingDtos {
 
     /**
      * One booked slot on the order page (§3.14). {@code status} is LIVE (booked
-     * and running or still to start), ENDED, or RELEASED (ended early on
-     * {@code releasedOn}: the listing closed or an admin cancelled it).
-     * {@code endsOn} is the booked end.
+     * and running or still to start), ENDED, RELEASED (ended early on
+     * {@code releasedOn}: the listing closed, an admin cancelled it or the buyer
+     * ended it) or MOVED (to another listing on {@code movedOn}; the slot goes on
+     * in the placement whose {@code movedFrom} is this one, BE2-20).
+     * {@code endsOn} is the booked end; {@code listingId} the listing it promotes.
      */
-    public record OrderPlacement(UUID placementId, String surface, String scopeKey, String scopeName,
-            LocalDate startsOn, LocalDate endsOn, String status,
+    public record OrderPlacement(UUID placementId, UUID listingId, String surface, String scopeKey,
+            String scopeName, LocalDate startsOn, LocalDate endsOn, String status,
             @JsonInclude(JsonInclude.Include.NON_NULL) LocalDate releasedOn,
-            @JsonInclude(JsonInclude.Include.NON_NULL) String releaseReason) {
+            @JsonInclude(JsonInclude.Include.NON_NULL) String releaseReason,
+            @JsonInclude(JsonInclude.Include.NON_NULL) LocalDate movedOn,
+            @JsonInclude(JsonInclude.Include.NON_NULL) UUID movedFrom) {
     }
 
     /**
