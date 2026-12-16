@@ -112,6 +112,10 @@ public class ModerationService {
         params.put("policyUrl", POLICY_PATH);
         params.put("appealUrl", APPEAL_PATH);
         notify(listing, listing.getOwnerId(), TEMPLATE_TAKEDOWN, "takedown:" + now.toEpochMilli(), params);
+        // B1-W2-7: the contract sends a takedown by email as well, so a seller who
+        // never opens the dashboard still learns of it and of the appeal route.
+        notify(listing, listing.getOwnerId(), TEMPLATE_TAKEDOWN, "takedown:" + now.toEpochMilli() + ":email",
+                params, "EMAIL");
         tellReporters(listing, reporters, "ACTION_TAKEN", "Action taken", now);
         log.info("Listing {} taken down ({})", listingId, reason);
         return new AdminListing(listingId, listing.getStatus().name());
@@ -177,9 +181,14 @@ public class ModerationService {
     }
 
     private void notify(Property listing, UUID recipient, String template, String key, Map<String, String> params) {
+        notify(listing, recipient, template, key, params, "IN_APP");
+    }
+
+    private void notify(Property listing, UUID recipient, String template, String key, Map<String, String> params,
+            String channel) {
         outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, listing.getId().toString(), 0,
                 new NotificationRequested("listing:" + listing.getId() + ":" + key, template, recipient, null,
-                        "IN_APP", params));
+                        channel, params));
     }
 
     private static String withMediaNote(String note, int photos, boolean purged) {

@@ -151,10 +151,14 @@ class ModerationFlowIT {
         assertThat(inQueue("REPORTS", listing.id())).isNull();
 
         // The seller is told why, with the policy and how to appeal.
+        // B1-W2-7: in the app and by email, each with its own dedupe key.
         List<JsonNode> sellerNotices = notices(listing.id(), "moderation.takedown");
-        assertThat(sellerNotices).hasSize(1);
+        assertThat(sellerNotices).extracting(n -> n.get("channel").asString())
+                .containsExactlyInAnyOrder("IN_APP", "EMAIL");
+        assertThat(sellerNotices).extracting(n -> n.get("dedupeKey").asString()).doesNotHaveDuplicates();
+        assertThat(sellerNotices).allSatisfy(n -> assertThat(n.get("recipientId").asString())
+                .isEqualTo(listing.owner().id().toString()));
         JsonNode notice = sellerNotices.getFirst();
-        assertThat(notice.get("recipientId").asString()).isEqualTo(listing.owner().id().toString());
         assertThat(notice.get("channel").asString()).isEqualTo("IN_APP");
         JsonNode params = notice.get("params");
         assertThat(params.get("listingId").asString()).isEqualTo(listing.id().toString());
