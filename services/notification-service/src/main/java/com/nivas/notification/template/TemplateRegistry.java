@@ -79,7 +79,15 @@ public class TemplateRegistry {
                     "Refund: {{packageName}}",
                     "We could not deliver {{packageName}}: {{reason}}. "
                             + "Your payment of {{currency}} {{amount}} is being refunded in full and should "
-                            + "reach you within 5–7 working days. Order reference: {{orderId}}."));
+                            + "reach you within 5–7 working days. Order reference: {{orderId}}."),
+            "listing.expiring", new Template(
+                    "\"{{listingTitle}}\" expires on {{expiresOn}}",
+                    "Your listing \"{{listingTitle}}\" in {{city}} stops being shown in search on {{expiresOn}}. "
+                            + "If it is still available, Refresh it to keep it live."),
+            "listing.expired", new Template(
+                    "\"{{listingTitle}}\" has expired",
+                    "Your listing \"{{listingTitle}}\" in {{city}} is no longer shown in search. "
+                            + "If it is still available, Repost it in one step, with its details and photos intact."));
 
     public boolean knows(String templateId) {
         return templateId != null && TEMPLATES.containsKey(templateId);

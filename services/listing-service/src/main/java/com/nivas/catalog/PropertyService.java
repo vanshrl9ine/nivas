@@ -21,6 +21,7 @@ import com.nivas.catalog.domain.Property;
 import com.nivas.catalog.domain.PropertyImage;
 import com.nivas.catalog.domain.PropertyPriceChange;
 import com.nivas.catalog.dto.PropertyDtos.ImagePayload;
+import com.nivas.catalog.lifecycle.ListingExpiryNotices;
 import com.nivas.catalog.dto.PropertyDtos.OwnerListingResponse;
 import com.nivas.catalog.dto.PropertyDtos.PropertyDetailResponse;
 import com.nivas.catalog.dto.PropertyDtos.UpsertPropertyRequest;
@@ -69,11 +70,13 @@ public class PropertyService {
     private final ListingQuota quota;
     private final ListingSnapshots snapshots;
     private final ListingProperties settings;
+    private final ListingExpiryNotices expiryNotices;
     private final Clock clock;
 
     public PropertyService(PropertyRepository propertyRepository, PropertyPriceChangeRepository priceChanges,
             LocalityRepository localityRepository, SellerProfileRepository sellers, ListingQuota quota,
-            ListingSnapshots snapshots, ListingProperties settings, Clock clock) {
+            ListingSnapshots snapshots, ListingProperties settings, ListingExpiryNotices expiryNotices,
+            Clock clock) {
         this.propertyRepository = propertyRepository;
         this.priceChanges = priceChanges;
         this.localityRepository = localityRepository;
@@ -81,6 +84,7 @@ public class PropertyService {
         this.quota = quota;
         this.snapshots = snapshots;
         this.settings = settings;
+        this.expiryNotices = expiryNotices;
         this.clock = clock;
     }
 
@@ -256,8 +260,10 @@ public class PropertyService {
                 || property.getExpiresAt() == null || property.getExpiresAt().isAfter(clock.instant())) {
             return false; // refreshed or closed since the job picked it
         }
+        java.time.Instant expiredAt = property.getExpiresAt();
         property.expire();
         saveAndPublish(property);
+        expiryNotices.expired(property, expiredAt);
         return true;
     }
 

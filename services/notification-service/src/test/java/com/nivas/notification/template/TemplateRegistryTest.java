@@ -15,9 +15,27 @@ class TemplateRegistryTest {
     @Test
     void everyTemplateInUseIsKnown() {
         for (String id : new String[] { "otp.login", "lead.new", "lead.follow-up", "saved-search.alert",
-                "billing.receipt", "billing.refund" }) {
+                "billing.receipt", "billing.refund", "listing.expiring", "listing.expired" }) {
             assertThat(registry.knows(id)).as(id).isTrue();
         }
+    }
+
+    /** PM-11: the two listing-lifecycle messages render fully and link to the listing. */
+    @Test
+    void listingExpiryMessages() {
+        Map<String, String> params = Map.of("listingTitle", "2 BHK in Baner", "city", "Pune",
+                "expiresOn", "19 Dec 2026", "url", "/dashboard/listings/abc");
+
+        RenderedMessage expiring = registry.render("listing.expiring", params, NotificationChannel.IN_APP);
+        assertThat(expiring.title()).isEqualTo("\"2 BHK in Baner\" expires on 19 Dec 2026");
+        assertThat(expiring.body()).contains("Refresh").doesNotContain("{{");
+        assertThat(expiring.link()).isEqualTo("/dashboard/listings/abc");
+        assertThat(expiring.fallback()).isFalse();
+
+        RenderedMessage expired = registry.render("listing.expired", params, NotificationChannel.IN_APP);
+        assertThat(expired.title()).isEqualTo("\"2 BHK in Baner\" has expired");
+        assertThat(expired.body()).contains("Repost").doesNotContain("{{");
+        assertThat(expired.link()).isEqualTo("/dashboard/listings/abc");
     }
 
     @Test

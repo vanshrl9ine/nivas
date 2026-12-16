@@ -342,7 +342,7 @@ system working, so those are excluded from the failure rate.
 | `GET` | `/api/v1/analytics/overview` | Portfolio views, enquiries, conversion |
 | `GET` | `/api/v1/analytics/listings/{id}` | One listing, with its price against the market |
 | `POST` | `/api/v1/properties/{id}/refresh` | Moves a live listing back up; once a day |
-| `POST` | `/api/v1/properties/{id}/repost` | Brings an expired listing straight back to live, details intact |
+| `POST` | `/api/v1/properties/{id}/repost` | Brings an expired listing straight back to live, details intact. Sellers get an in-app `listing.expiring` notice 3 days before expiry and `listing.expired` when it lapses |
 | `GET` | `/api/v1/properties/{id}/quality` | Score out of 100 and the tips worth the most points |
 | `PATCH` | `/api/v1/leads/{id}` | Lead status in the seller CRM |
 | `POST` | `/api/v1/leads/{id}/notes` | Private notes on an enquiry |

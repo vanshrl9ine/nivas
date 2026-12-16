@@ -25,7 +25,7 @@ prevent exactly that.
 | --- | --- | --- | --- | --- | --- |
 | `gateway` | 8080 | Routing, CORS, edge rate limit, request ids | Redis | — | every service (HTTP) |
 | `identity-service` | 8081 | Users, passwords, refresh tokens, **signing keys**, service clients | Postgres `identity`, Redis | `nivas.user.v1` | calls `otp-service` |
-| `listing-service` | 8082 | Listings and their lifecycle (publish, refresh, expire, close, repost), localities, price history, quality score, seller profile and entitlement replicas | Postgres `listing`, Redis | `nivas.listing.v1`, `nivas.listing-views.v1` | `user`, `billing` |
+| `listing-service` | 8082 | Listings and their lifecycle (publish, refresh, expire, close, repost), localities, price history, quality score, seller profile and entitlement replicas | Postgres `listing`, Redis | `nivas.listing.v1`, `nivas.listing-views.v1`, `nivas.notification.v1` | `user`, `billing` |
 | `search-service` | 8083 | The Elasticsearch index, search, suggest, trending, similar, home feed, assistant | Elasticsearch, Redis | — | `listing`, `listing-views`; calls `listing` (rebuild, localities) and `monetization` (placements) |
 | `lead-service` | 8084 | Enquiries, seller CRM (status, notes, follow-ups, CSV export), response time | Postgres `lead`, Redis | `nivas.lead.v1`, `nivas.notification.v1` | `listing` |
 | `engagement-service` | 8085 | Shortlists, compare, recently viewed, saved searches and alerts, locality reviews | Postgres `engagement`, Redis | `nivas.notification.v1` | `listing`, `listing-views`, `user`; calls `search` (`POST /internal/search`) |

@@ -16,7 +16,9 @@ import com.nivas.catalog.PropertyService;
 import com.nivas.config.ListingProperties;
 
 /**
- * Moves listings past their expiry to EXPIRED.
+ * Moves listings past their expiry to EXPIRED, telling each seller (see
+ * {@link ListingExpiryNotices}), then reminds sellers whose listings expire in
+ * the next three days.
  *
  * <p>Each listing goes through {@link PropertyService#expire} in its own
  * transaction, which re-checks the expiry under the row's optimistic lock. A
@@ -33,13 +35,15 @@ public class ListingExpiryJob {
     private final PropertyRepository properties;
     private final PropertyService service;
     private final ListingProperties settings;
+    private final ListingExpiryNotices notices;
     private final Clock clock;
 
     public ListingExpiryJob(PropertyRepository properties, PropertyService service, ListingProperties settings,
-            Clock clock) {
+            ListingExpiryNotices notices, Clock clock) {
         this.properties = properties;
         this.service = service;
         this.settings = settings;
+        this.notices = notices;
         this.clock = clock;
     }
 
@@ -59,5 +63,7 @@ public class ListingExpiryJob {
         if (expired > 0) {
             log.info("Expired {} listing(s)", expired);
         }
+        // Then the reminders for what expires next; each is sent once per expiry.
+        notices.remindExpiring();
     }
 }

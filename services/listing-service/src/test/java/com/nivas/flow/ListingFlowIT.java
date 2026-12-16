@@ -65,6 +65,12 @@ class ListingFlowIT {
     @Autowired
     EventCodec codec;
 
+    @Autowired
+    com.nivas.catalog.lifecycle.ListingExpiryNotices expiryNotices;
+
+    @Autowired
+    com.nivas.catalog.PropertyService propertyService;
+
     RestClient http;
     UUID owner;
     String ownerToken;
@@ -169,6 +175,49 @@ class ListingFlowIT {
                 .isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(http.get().uri("/api/v1/properties/{id}/manage", id).header("Authorization", ownerToken)
                 .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    /** PM-11: the seller hears once, three days before, and once when the listing has expired. */
+    @Test
+    void sellersAreToldBeforeAndWhenAListingExpires() {
+        UUID id = create();
+        assertThat(goLive(id).getStatusCode()).isEqualTo(HttpStatus.OK);
+        UUID other = UUID.randomUUID();
+
+        // Not yet due: still more than three days to go.
+        jdbc.update("UPDATE properties SET expires_at = now() + interval '10 days' WHERE id = ?", id);
+        expiryNotices.remindExpiring();
+        assertThat(notifications(id, "listing.expiring")).isEmpty();
+
+        jdbc.update("UPDATE properties SET expires_at = now() + interval '2 days' WHERE id = ?", id);
+        expiryNotices.remindExpiring();
+        expiryNotices.remindExpiring();
+        List<JsonNode> expiring = notifications(id, "listing.expiring");
+        assertThat(expiring).singleElement().satisfies(n -> {
+            assertThat(n.get("recipientId").asString()).isEqualTo(owner.toString());
+            assertThat(n.get("channel").asString()).isEqualTo("IN_APP");
+            assertThat(n.get("params").get("url").asString()).isEqualTo("/dashboard/listings/" + id);
+            assertThat(n.get("params").get("listingTitle").asString()).isEqualTo("Bright 2 BHK near the metro");
+            assertThat(n.get("params").get("expiresOn").asString()).isNotBlank();
+        });
+
+        jdbc.update("UPDATE properties SET expires_at = now() - interval '1 minute' WHERE id = ?", id);
+        assertThat(propertyService.expire(id)).isTrue();
+        assertThat(propertyService.expire(id)).isFalse();
+        assertThat(notifications(id, "listing.expired")).singleElement()
+                .satisfies(n -> assertThat(n.get("params").get("url").asString())
+                        .isEqualTo("/dashboard/listings/" + id));
+        assertThat(notifications(other, "listing.expiring")).isEmpty();
+    }
+
+    private List<JsonNode> notifications(UUID listing, String template) {
+        return jdbc.queryForList("""
+                SELECT payload FROM outbox_events
+                WHERE topic = 'nivas.notification.v1' AND aggregate_id = ? ORDER BY id
+                """, Object.class, listing.toString()).stream()
+                .map(row -> codec.read(json(row)).payload())
+                .filter(payload -> template.equals(payload.get("template").asString()))
+                .toList();
     }
 
     /** PM-7: an incomplete draft cannot be submitted for review, and one answer lists everything missing. */
