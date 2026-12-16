@@ -193,15 +193,18 @@ class OtpServiceTest {
     }
 
     @Test
-    void failedDeliveryRemovesTheCodeAndCooldownSoTheUserCanRetry() {
+    void failedDeliveryUndoesTheIssueSoTheUserCanRetryAtNoCost() {
         redis.answer = List.of(1L, 0L);
         when(kafka.send(eq(Topics.NOTIFICATION), eq(ADDRESS), anyString()))
                 .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("broker down")));
 
         assertThatThrownBy(() -> service.issue(OtpPurpose.LOGIN, ADDRESS, "SMS"))
                 .isInstanceOf(ServiceUnavailableException.class);
-        assertThat(redis.deleted).containsExactly(
-                List.of("nivas:otp:code:LOGIN:" + ADDRESS, "nivas:otp:cooldown:LOGIN:" + ADDRESS));
+        // The second script call is the undo, with the same keys (code, cooldown,
+        // both quotas) and the digest of the code that was issued.
+        assertThat(redis.calls).hasSize(2);
+        assertThat(redis.calls.get(1).keys()).isEqualTo(redis.calls.get(0).keys());
+        assertThat(redis.calls.get(1).args()).containsExactly(redis.calls.get(0).args().get(0));
     }
 
     // ---- verify ------------------------------------------------------------------------------

@@ -312,6 +312,50 @@ class OtpFlowIT {
 
     // ---- helpers -----------------------------------------------------------------------------
 
+    /**
+     * The undo script that runs when a code could not be handed to delivery.
+     * Run directly against Redis: making Kafka fail mid-test would take the
+     * broker away from every other test in the class.
+     */
+    @Test
+    void undoingAFailedSendGivesBackTheCooldownAndTheQuota() {
+        assertThat(send("LOGIN", phone).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        String code = awaitCode(phone);
+        String codeKey = "nivas:otp:code:LOGIN:" + phone;
+        String digest = (String) redis.opsForHash().get(codeKey, "digest");
+        List<String> keys = List.of(codeKey, cooldownKey("LOGIN", phone), quotaKey("h", phone), quotaKey("d", phone));
+
+        var undo = new org.springframework.data.redis.core.script.DefaultRedisScript<List>();
+        undo.setLocation(new org.springframework.core.io.ClassPathResource("redis/otp-unissue.lua"));
+        undo.setResultType(List.class);
+
+        // A digest that is not the stored one leaves the code alone.
+        redis.execute(undo, keys, "not-the-digest");
+        assertThat(redis.hasKey(codeKey)).isTrue();
+        // Put the cooldown back for the real undo.
+        redis.opsForValue().set(cooldownKey("LOGIN", phone), "1", Duration.ofSeconds(30));
+        assertThat(redis.opsForValue().get(quotaKey("h", phone))).isEqualTo("0");
+
+        // Reset to the state right after one issue, then undo it for real.
+        redis.opsForValue().set(quotaKey("h", phone), "1", Duration.ofHours(1));
+        redis.opsForValue().set(quotaKey("d", phone), "1", Duration.ofDays(1));
+        redis.execute(undo, keys, digest);
+
+        assertThat(redis.hasKey(codeKey)).isFalse();
+        assertThat(redis.hasKey(cooldownKey("LOGIN", phone))).isFalse();
+        assertThat(redis.opsForValue().get(quotaKey("h", phone))).isEqualTo("0");
+        assertThat(redis.getExpire(quotaKey("h", phone))).isPositive();
+        assertThat(code).matches("[0-9]{6}");
+
+        // A window that has already ended is not resurrected as a counter at -1.
+        redis.delete(quotaKey("d", phone));
+        redis.execute(undo, keys, digest);
+        assertThat(redis.hasKey(quotaKey("d", phone))).isFalse();
+
+        // And the user can ask again straight away.
+        assertThat(send("LOGIN", phone).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+    }
+
     private ResponseEntity<JsonNode> send(String purpose, String address) {
         return http.post().uri("/internal/otp/send").header("Authorization", SERVICE)
                 .body(Map.of("purpose", purpose, "address", address, "channel", "SMS"))

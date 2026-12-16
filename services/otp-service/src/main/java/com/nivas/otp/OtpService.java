@@ -57,6 +57,7 @@ public class OtpService {
     private final SecretKeySpec pepper;
     private final DefaultRedisScript<List> issueScript;
     private final DefaultRedisScript<List> verifyScript;
+    private final DefaultRedisScript<List> unissueScript;
     private final MeterRegistry meters;
 
     public OtpService(StringRedisTemplate redis, KafkaTemplate<String, String> kafka, EventCodec codec,
@@ -69,6 +70,7 @@ public class OtpService {
         this.pepper = new SecretKeySpec(properties.pepper().getBytes(StandardCharsets.UTF_8), "HmacSHA256");
         this.issueScript = script("redis/otp-issue.lua");
         this.verifyScript = script("redis/otp-verify.lua");
+        this.unissueScript = script("redis/otp-unissue.lua");
     }
 
     public Issued issue(OtpPurpose purpose, String address, String channel) {
@@ -77,10 +79,11 @@ public class OtpService {
         String code = String.format(java.util.Locale.ROOT, "%06d", RANDOM.nextInt(1_000_000));
         String codeKey = codeKey(purpose, address);
         String cooldownKey = PREFIX + "cooldown:" + purpose + ":" + address;
+        List<String> keys = List.of(codeKey, cooldownKey, PREFIX + "quota:h:" + address, PREFIX + "quota:d:" + address);
+        String digest = digest(purpose, address, code);
 
-        List<?> result = redis.execute(issueScript,
-                List.of(codeKey, cooldownKey, PREFIX + "quota:h:" + address, PREFIX + "quota:d:" + address),
-                digest(purpose, address, code),
+        List<?> result = redis.execute(issueScript, keys,
+                digest,
                 Long.toString(properties.codeTtl().toSeconds()),
                 Long.toString(properties.cooldown().toSeconds()),
                 Integer.toString(properties.hourlyLimit()),
@@ -98,9 +101,9 @@ public class OtpService {
         try {
             deliver(purpose, address, channel, code);
         } catch (RuntimeException ex) {
-            // Compensate: a code nobody received must not sit there consuming the
-            // quota and blocking a retry behind the cooldown.
-            redis.delete(List.of(codeKey, cooldownKey));
+            // Compensate: a code nobody received must not sit there blocking a
+            // retry behind the cooldown, nor use up a place in the quota.
+            redis.execute(unissueScript, keys, digest);
             log.error("Could not hand OTP for {} to notification delivery", purpose, ex);
             throw new ServiceUnavailableException("The code could not be sent. Try again shortly.");
         }
