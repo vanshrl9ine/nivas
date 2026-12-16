@@ -509,8 +509,9 @@ public class OrderService {
     }
 
     @Transactional(readOnly = true)
-    public OrderResponse get(UUID orderId, UUID userId) {
-        PaymentOrder order = orderRepository.findByIdAndUserId(orderId, userId)
+    public OrderResponse get(UUID orderId, UUID userId, boolean admin) {
+        PaymentOrder order = (admin ? orderRepository.findById(orderId)
+                : orderRepository.findByIdAndUserId(orderId, userId))
                 .orElseThrow(() -> NotFoundException.of("Order", orderId));
         return OrderResponse.from(order, orderPlacements.of(order), creditNotes.forOrder(order.getId()));
     }

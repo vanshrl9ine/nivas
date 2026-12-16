@@ -49,7 +49,7 @@ public class OrderPlacements {
                 .toList();
     }
 
-    static String status(Placement placement, LocalDate today) {
+    public static String status(Placement placement, LocalDate today) {
         if (placement.getStatus() == PlacementStatus.RELEASED || placement.getStatus() == PlacementStatus.CANCELLED) {
             return "RELEASED";
         }
@@ -61,7 +61,7 @@ public class OrderPlacements {
     }
 
     /** "Koramangala, Bengaluru", "Bengaluru" or "All India", from the listing the order promoted. */
-    static String scopeName(Placement placement, Optional<ListingRef> listing) {
+    public static String scopeName(Placement placement, Optional<ListingRef> listing) {
         Surface.ScopeType type = placement.getSurface().getScopeType();
         if (type == Surface.ScopeType.NONE) {
             return "All India";

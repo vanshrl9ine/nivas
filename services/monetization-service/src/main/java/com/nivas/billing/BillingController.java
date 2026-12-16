@@ -33,6 +33,7 @@ import com.nivas.billing.dto.BillingDtos.OrderResponse;
 import com.nivas.billing.dto.BillingDtos.PackageResponse;
 import com.nivas.common.PageResponse;
 import com.nivas.placement.PlacementService;
+import com.nivas.contracts.identity.Role;
 import com.nivas.security.AppUserPrincipal;
 import com.nivas.security.CurrentUser;
 
@@ -135,9 +136,9 @@ public class BillingController {
     }
 
     @GetMapping("/orders/{orderId}")
-    @Operation(summary = "One order, for polling after checkout")
+    @Operation(summary = "One order with its placements and credit notes; the buyer's or, for an admin, any")
     public OrderResponse order(@PathVariable UUID orderId, @CurrentUser AppUserPrincipal principal) {
-        return orderService.get(orderId, principal.getId());
+        return orderService.get(orderId, principal.getId(), principal.getRole() == Role.ADMIN);
     }
 
     @GetMapping("/orders/{orderId}/invoice")

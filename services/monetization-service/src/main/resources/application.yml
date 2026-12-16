@@ -66,6 +66,8 @@ nivas:
     token-uri: ${NIVAS_TOKEN_URI:http://localhost:8081/oauth2/token}
   services:
     listing: ${NIVAS_LISTING_URL:http://localhost:8082}
+    # Delivery report figures (BE2-18); the report degrades when it is down.
+    analytics: ${NIVAS_ANALYTICS_URL:http://localhost:8087}
   payments:
     # mock runs the whole purchase flow locally with no provider account and no
     # money. Signatures are still real HMAC, so the verification path is the
