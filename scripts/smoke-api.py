@@ -47,7 +47,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "contract"))
 
-from nivas_contract import pii, runner  # noqa: E402
+from nivas_contract import pii, runner, testdata  # noqa: E402
 from nivas_contract.runner import Asserter, LiveCheck, NotRun, Stop, dig  # noqa: E402
 
 PENDING_FILE = Path(__file__).resolve().parent / "contract" / "smoke-pending.json"
@@ -557,13 +557,6 @@ def cleanup(ctx: SmokeCtx) -> list[str]:
     return left
 
 
-def leftover_manifest() -> Path:
-    """Where runs record what they could not clean, for scripts/cleanup-test-data.py (QA1-C). No secrets."""
-    import tempfile
-    base = os.environ.get("NIVAS_RUN_DIR") or str(Path(tempfile.gettempdir()) / "nivas-run")
-    return Path(base) / "test-data-left.jsonl"
-
-
 def record_leftovers(ctx: SmokeCtx) -> None:
     items = []
     for label in ("seeker", "owner"):
@@ -573,17 +566,7 @@ def record_leftovers(ctx: SmokeCtx) -> None:
         items.append({"kind": "listing", "id": ctx.made["listing"]})
     if ctx.made.get("order"):
         items.append({"kind": "order", "id": ctx.made["order"], "buyer": ctx.made.get("owner-email")})
-    if not items:
-        return
-    path = leftover_manifest()
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"runId": ctx.run_id, "baseUrl": ctx.base_url, "script": "smoke-api.py",
-                                "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                                "items": items}) + "\n")
-    except OSError as e:
-        print(f"could not record leftovers in {path}: {e}", file=sys.stderr)
+    testdata.record_leftovers(ctx.run_id, ctx.base_url, "smoke-api.py", items)
 
 
 @check("smoke.write.cleanup", "archive the run's listing; no residue of this run is left in search", writes=True)
@@ -665,12 +648,8 @@ def _(ctx, a):
 
 # ---------------------------------------------------------------------------------------------- main
 def refuse_remote_write(base_url: str, write: bool, allow_remote: bool) -> None:
-    host = urllib.parse.urlparse(base_url).hostname or ""
-    prod = os.environ.get("NIVAS_PROD_HOST")
-    if write and prod and (host == prod or prod in base_url):
-        sys.exit(f"refusing --write against the production host {prod}")
-    if write and host not in runner.LOCAL_HOSTS and not allow_remote:
-        sys.exit(f"refusing --write against {host}: pass --allow-remote for a non-local stack")
+    if write:
+        testdata.refuse_unsafe_target(base_url, allow_remote, "smoke-api.py --write")
 
 
 def main(argv=None) -> int:

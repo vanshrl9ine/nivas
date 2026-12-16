@@ -27,13 +27,12 @@ import json
 import os
 import re
 import sys
-import tempfile
 import time
 import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "contract"))
-from nivas_contract import runner  # noqa: E402
+from nivas_contract import runner, testdata  # noqa: E402
 from nivas_contract.runner import NotRun  # noqa: E402
 
 TITLE = re.compile(r"^(QA |QA$|E2E |UAT|Webfix|Maximizer QA|Alert QA|qa1-)", re.IGNORECASE)
@@ -43,13 +42,13 @@ ACCOUNT_PATTERNS = [
     "qa*@example.com", "webfix*@example.com", "qaweb*@example.com", "uat*@example.com", "pm*@example.com",
     "adm*@ex.com", "seller-*@nivas.demo (old demo-billing residue)", "phone-only accounts created by QA runs",
 ]
-KEEP_ACCOUNTS = ["owner@nivas.demo", "agent@nivas.demo", "seeker@nivas.demo"]
+KEEP_ACCOUNTS = ["owner@nivas.demo", "agent@nivas.demo", "seeker@nivas.demo",
+                 "fixture-owner@nivas.demo", "fixture-agent@nivas.demo"]  # seed-demo.py fixtures (QA1-D)
 MAX_PAGES = 30
 
 
 def manifest_path() -> Path:
-    base = os.environ.get("NIVAS_RUN_DIR") or str(Path(tempfile.gettempdir()) / "nivas-run")
-    return Path(base) / "test-data-left.jsonl"
+    return testdata.leftover_manifest()
 
 
 def launch_cities(ctx: runner.Ctx) -> tuple[set[str], str]:
@@ -186,11 +185,9 @@ def main() -> int:
     ctx = runner.Ctx(base_url=args.base_url.rstrip("/"))
     host = urllib.parse.urlparse(ctx.base_url).hostname or ""
     if args.apply:
-        prod = os.environ.get("NIVAS_PROD_HOST")
-        if prod and prod.lower() in ctx.base_url.lower():
-            sys.exit(f"refusing --apply against the production host {host}: production starts from a fresh database")
-        if not ctx.is_local and not args.allow_remote:
-            sys.exit(f"refusing --apply against {host}: pass --allow-remote for a non-local stack")
+        why = testdata.target_refusal(ctx.base_url, args.allow_remote)
+        if why:
+            sys.exit(f"refusing --apply against {host}: {why}")
         if not args.approved:
             sys.exit("refusing --apply without --approved \"<who, when>\" (DEC-07: the tech director approves)")
         try:

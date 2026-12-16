@@ -8,8 +8,8 @@ Python 3 standard library only unless noted. Run from the repository root.
 | `contract/run.py` | API contract checks and the shared fixtures for qa2's mock (backlog §3; see `contract/README.md`) | only with `--write` |
 | `stubs/*.py` | Razorpay, SMS and GA Measurement Protocol stub servers on 9109/9119/9129 (see `stubs/README.md`) | no |
 | `cleanup-test-data.py` | lists test data on a shared stack (dry run); `--apply` only with DEC-07 approval (runbook `docs/runbooks/test-data-cleanup.md`, QA1-C) | only with `--apply` |
-| `seed-demo.py` | seeds the demo accounts and listings (local, CI, staging only; never production) | yes |
-| `demo-billing.py` | walks the paid-plan journey end to end against the mock gateway | yes |
+| `seed-demo.py` | seeds the demo accounts and listings, and the SEO and placement fixtures (QA1-D) | yes (local; `--allow-remote` for staging; never production) |
+| `demo-billing.py` | walks the paid-plan journey end to end against the mock gateway (QA1-D) | yes (local; `--allow-remote` for staging; never production) |
 | `load-test.js` | k6 load profile (k6 is not installed here) | no |
 | `env.sh` | `source` it to put JDK 21 on the path (be1 owns it) | — |
 
@@ -42,6 +42,39 @@ python3 scripts/smoke-api.py --list                           # checks and the t
 - Signed-in reads use the demo accounts on localhost, else `NIVAS_CONTRACT_{SEEKER,OWNER}_EMAIL` / `_PASSWORD`.
 - Budgets: a run makes about 6 searches (the shared limit is 60 a minute per IP), no OTP and no anonymous
   enquiry. `--edge-key` (or `NIVAS_INTERNAL_API_KEY`) adds the edge-key half of the click-intake check.
+
+## Demo data and fixtures (`seed-demo.py`, `demo-billing.py`, QA1-D)
+
+```sh
+python3 scripts/seed-demo.py                                              # demo catalogue on localhost
+python3 scripts/seed-demo.py --fixtures-only --seo-fixtures --placement-fixtures
+python3 scripts/seed-demo.py --fixtures-only --lifecycle-jobs             # ADMIN job triggers (T-27)
+python3 scripts/demo-billing.py                                           # paid-plan walkthrough
+```
+
+- Both refuse a non-local `--base-url` without `--allow-remote`, and any URL on `$NIVAS_PROD_HOST`, before the
+  first request. Checkout needs `NIVAS_PAID_PLANS_ENABLED=true` on monetization; a 409 `paid_plans_disabled`
+  stops with that hint. Both read the gateway order id at the top level or in the `gateway` block (BE2-19).
+- Fixtures belong to `fixture-owner@nivas.demo` (OWNER) and `fixture-agent@nivas.demo` (AGENT), each on
+  LISTING_25. Titles are built from each listing's own fields and pincodes are per city. A re-run finds every
+  fixture by its exact title and creates nothing. Ids, refs, slugs and statuses go to `--fixtures-out`
+  (default `$NIVAS_RUN_DIR/fixtures.json`), with `goneRef` (S10) for `--gone-ref` and `emptyRegistryCity`.
+  - `--seo-fixtures`: S1–S8 rent and sale per seller type in Bengaluru and Mumbai; S9 moves from Indiranagar to
+    HSR Layout after publish (slug change, redirect); S10 is published, then archived (410).
+  - `--placement-fixtures`: P1–P3 Koramangala 2 BHK rentals (boost scopes `bengaluru`,
+    `bengaluru-koramangala`); V1–V6 the pages viewed in UAT-159 with P1 on CONQUEST (V1 matches; V2 price,
+    V3 bedrooms, V4 sale, V5 Pune, V6 P1's own seller do not); C1–C5 Koramangala 3 BHK comparables; A1 agent listing with RERA (the agency
+    profile is set once `PATCH /auth/me/profile` exists, BE3-16); X1–X2 put the owner at < 3 live listings in
+    Pune against ≥ 3 in Bengaluru.
+  - `--lifecycle-jobs` signs in with `NIVAS_CONTRACT_ADMIN_EMAIL` / `_PASSWORD` and runs the listing expiry,
+    plan expiry, order expiry and weekly digest triggers; 404 means the trigger has not landed yet. Dates are never
+    written with SQL.
+- `demo-billing.py` registers `e2e+demobilling-<runId>-seller@nivas.test`, archives the listings it created at the
+  end (`--keep` leaves them) and appends the account and orders to `$NIVAS_RUN_DIR/test-data-left.jsonl` for
+  `cleanup-test-data.py`. Its verified-badge check follows the catalogue: with no package granting the badge
+  (BE2-07) paying must not make a listing verified.
+- Tests: `python3 -m unittest scripts/contract/tests/test_seed_scripts.py` (an in-process fake API; never the
+  shared stack).
 
 ## Contract ITs (`*ContractIT.java`, QA1-E)
 
