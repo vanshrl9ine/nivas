@@ -1,0 +1,2928 @@
+{
+  "formatVersion": 1,
+  "section": "3.4",
+  "title": "Search, home, similar, sitemap buckets",
+  "ticket": "QA1-B",
+  "generatedBy": "python3 scripts/contract/run.py --build-fixtures",
+  "fixtures": {
+    "search.all": {
+      "shape": "SearchResponse",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=30"
+        },
+        "body": {
+          "results": {
+            "content": [
+              {
+                "id": "19574e64-c30e-413e-8464-0b9e785fc5af",
+                "ref": "k7m2x9qa",
+                "slug": "3-bhk-independent-house-for-sale-in-koramangala-bengaluru",
+                "title": "Sunlit 3 BHK near the metro in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "SALE",
+                "propertyType": "INDEPENDENT_HOUSE",
+                "bedrooms": 3,
+                "price": 15400000,
+                "carpetAreaSqft": 1314,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/k7m2x9qa/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000002",
+                "ref": "p2rnt7km",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Bright 2 BHK with a balcony in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 63500,
+                "carpetAreaSqft": 900,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/p2rnt7km/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000003",
+                "ref": "a9entp4b",
+                "slug": "2-bhk-apartment-for-rent-in-hsr-layout-bengaluru",
+                "title": "Corner 2 BHK close to HSR BDA complex",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hsr-layout",
+                "localityUrlSlug": "hsr-layout",
+                "localityName": "HSR Layout",
+                "sellerType": "AGENT",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 48000,
+                "carpetAreaSqft": 980,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/a9entp4b/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000004",
+                "ref": "x5scr1pt",
+                "slug": "1-bhk-apartment-for-rent-in-hebbal-bengaluru",
+                "title": "Cosy 1 BHK </script><script>alert(1)</script> in Hebbal",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hebbal",
+                "localityUrlSlug": "hebbal",
+                "localityName": "Hebbal",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 1,
+                "price": 26000,
+                "carpetAreaSqft": 520,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/x5scr1pt/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000005",
+                "ref": "0ff1cesp",
+                "slug": "office-space-for-rent-in-koramangala-bengaluru",
+                "title": "Furnished office floor on 80 Feet Road",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "AGENT",
+                "listingType": "RENT",
+                "propertyType": "OFFICE",
+                "bedrooms": null,
+                "price": 180000,
+                "carpetAreaSqft": 2400,
+                "furnishing": null,
+                "coverImageUrl": "https://img.nivas.example/m/0ff1cesp/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000007",
+                "ref": "mb3hkt0v",
+                "slug": "3-bhk-apartment-for-rent-in-bandra-west-mumbai",
+                "title": "Sea-facing 3 BHK in Bandra West",
+                "citySlug": "mumbai",
+                "city": "Mumbai",
+                "localitySlug": "mumbai-bandra-west",
+                "localityUrlSlug": "bandra-west",
+                "localityName": "Bandra West",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 3,
+                "price": 210000,
+                "carpetAreaSqft": 1450,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/mb3hkt0v/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000008",
+                "ref": "q7rnt2kb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Airy 2 BHK on a quiet street in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 42000,
+                "carpetAreaSqft": 850,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/q7rnt2kb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000009",
+                "ref": "w4rnt9hs",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Neat 2 BHK near Koramangala water tank",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 44000,
+                "carpetAreaSqft": 860,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/w4rnt9hs/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000010",
+                "ref": "z8rntsdb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Garden-facing 2 BHK in Koramangala 6th Block",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 40000,
+                "carpetAreaSqft": 830,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/z8rntsdb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000011",
+                "ref": "h3bba12x",
+                "slug": "2-bhk-villa-for-rent-in-hebbal-bengaluru",
+                "title": "Lake-view 2 BHK villa in Hebbal",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hebbal",
+                "localityUrlSlug": "hebbal",
+                "localityName": "Hebbal",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "VILLA",
+                "bedrooms": 2,
+                "price": 91500,
+                "carpetAreaSqft": 1070,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/h3bba12x/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000012",
+                "ref": "r1mrntkv",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Bright 2 BHK near Koramangala metro",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 58000,
+                "carpetAreaSqft": 900,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/r1mrntkv/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              }
+            ],
+            "page": 0,
+            "size": 20,
+            "totalElements": 11,
+            "totalPages": 1,
+            "hasNext": false
+          },
+          "facets": {
+            "localities": [
+              {
+                "key": "bengaluru-koramangala",
+                "urlSlug": "koramangala",
+                "label": "Koramangala",
+                "count": 6
+              },
+              {
+                "key": "bengaluru-hsr-layout",
+                "urlSlug": "hsr-layout",
+                "label": "HSR Layout",
+                "count": 1
+              },
+              {
+                "key": "bengaluru-hebbal",
+                "urlSlug": "hebbal",
+                "label": "Hebbal",
+                "count": 2
+              }
+            ],
+            "bedrooms": [
+              {
+                "key": "2",
+                "label": "2",
+                "count": 7
+              }
+            ]
+          },
+          "priceStats": {
+            "median": 52000
+          },
+          "tookMillis": 12
+        }
+      },
+      "notes": "no filters: every ACTIVE listing, newest first; also the mock's answer to searches no other fixture matches"
+    },
+    "search.rent": {
+      "shape": "SearchResponse",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search",
+        "query": {
+          "listingType": "RENT"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=30"
+        },
+        "body": {
+          "results": {
+            "content": [
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000002",
+                "ref": "p2rnt7km",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Bright 2 BHK with a balcony in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 63500,
+                "carpetAreaSqft": 900,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/p2rnt7km/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000003",
+                "ref": "a9entp4b",
+                "slug": "2-bhk-apartment-for-rent-in-hsr-layout-bengaluru",
+                "title": "Corner 2 BHK close to HSR BDA complex",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hsr-layout",
+                "localityUrlSlug": "hsr-layout",
+                "localityName": "HSR Layout",
+                "sellerType": "AGENT",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 48000,
+                "carpetAreaSqft": 980,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/a9entp4b/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000004",
+                "ref": "x5scr1pt",
+                "slug": "1-bhk-apartment-for-rent-in-hebbal-bengaluru",
+                "title": "Cosy 1 BHK </script><script>alert(1)</script> in Hebbal",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hebbal",
+                "localityUrlSlug": "hebbal",
+                "localityName": "Hebbal",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 1,
+                "price": 26000,
+                "carpetAreaSqft": 520,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/x5scr1pt/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000005",
+                "ref": "0ff1cesp",
+                "slug": "office-space-for-rent-in-koramangala-bengaluru",
+                "title": "Furnished office floor on 80 Feet Road",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "AGENT",
+                "listingType": "RENT",
+                "propertyType": "OFFICE",
+                "bedrooms": null,
+                "price": 180000,
+                "carpetAreaSqft": 2400,
+                "furnishing": null,
+                "coverImageUrl": "https://img.nivas.example/m/0ff1cesp/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000007",
+                "ref": "mb3hkt0v",
+                "slug": "3-bhk-apartment-for-rent-in-bandra-west-mumbai",
+                "title": "Sea-facing 3 BHK in Bandra West",
+                "citySlug": "mumbai",
+                "city": "Mumbai",
+                "localitySlug": "mumbai-bandra-west",
+                "localityUrlSlug": "bandra-west",
+                "localityName": "Bandra West",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 3,
+                "price": 210000,
+                "carpetAreaSqft": 1450,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/mb3hkt0v/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000008",
+                "ref": "q7rnt2kb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Airy 2 BHK on a quiet street in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 42000,
+                "carpetAreaSqft": 850,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/q7rnt2kb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000009",
+                "ref": "w4rnt9hs",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Neat 2 BHK near Koramangala water tank",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 44000,
+                "carpetAreaSqft": 860,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/w4rnt9hs/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000010",
+                "ref": "z8rntsdb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Garden-facing 2 BHK in Koramangala 6th Block",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 40000,
+                "carpetAreaSqft": 830,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/z8rntsdb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000011",
+                "ref": "h3bba12x",
+                "slug": "2-bhk-villa-for-rent-in-hebbal-bengaluru",
+                "title": "Lake-view 2 BHK villa in Hebbal",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hebbal",
+                "localityUrlSlug": "hebbal",
+                "localityName": "Hebbal",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "VILLA",
+                "bedrooms": 2,
+                "price": 91500,
+                "carpetAreaSqft": 1070,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/h3bba12x/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000012",
+                "ref": "r1mrntkv",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Bright 2 BHK near Koramangala metro",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 58000,
+                "carpetAreaSqft": 900,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/r1mrntkv/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              }
+            ],
+            "page": 0,
+            "size": 20,
+            "totalElements": 10,
+            "totalPages": 1,
+            "hasNext": false
+          },
+          "facets": {
+            "localities": [
+              {
+                "key": "bengaluru-koramangala",
+                "urlSlug": "koramangala",
+                "label": "Koramangala",
+                "count": 6
+              },
+              {
+                "key": "bengaluru-hsr-layout",
+                "urlSlug": "hsr-layout",
+                "label": "HSR Layout",
+                "count": 1
+              },
+              {
+                "key": "bengaluru-hebbal",
+                "urlSlug": "hebbal",
+                "label": "Hebbal",
+                "count": 2
+              }
+            ],
+            "bedrooms": [
+              {
+                "key": "2",
+                "label": "2",
+                "count": 7
+              }
+            ]
+          },
+          "priceStats": {
+            "median": 52000
+          },
+          "tookMillis": 12
+        }
+      }
+    },
+    "search.bengaluru": {
+      "shape": "SearchResponse",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search",
+        "query": {
+          "city": "bengaluru"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=30"
+        },
+        "body": {
+          "results": {
+            "content": [
+              {
+                "id": "19574e64-c30e-413e-8464-0b9e785fc5af",
+                "ref": "k7m2x9qa",
+                "slug": "3-bhk-independent-house-for-sale-in-koramangala-bengaluru",
+                "title": "Sunlit 3 BHK near the metro in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "SALE",
+                "propertyType": "INDEPENDENT_HOUSE",
+                "bedrooms": 3,
+                "price": 15400000,
+                "carpetAreaSqft": 1314,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/k7m2x9qa/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000002",
+                "ref": "p2rnt7km",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Bright 2 BHK with a balcony in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 63500,
+                "carpetAreaSqft": 900,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/p2rnt7km/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000003",
+                "ref": "a9entp4b",
+                "slug": "2-bhk-apartment-for-rent-in-hsr-layout-bengaluru",
+                "title": "Corner 2 BHK close to HSR BDA complex",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hsr-layout",
+                "localityUrlSlug": "hsr-layout",
+                "localityName": "HSR Layout",
+                "sellerType": "AGENT",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 48000,
+                "carpetAreaSqft": 980,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/a9entp4b/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000004",
+                "ref": "x5scr1pt",
+                "slug": "1-bhk-apartment-for-rent-in-hebbal-bengaluru",
+                "title": "Cosy 1 BHK </script><script>alert(1)</script> in Hebbal",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hebbal",
+                "localityUrlSlug": "hebbal",
+                "localityName": "Hebbal",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 1,
+                "price": 26000,
+                "carpetAreaSqft": 520,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/x5scr1pt/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000005",
+                "ref": "0ff1cesp",
+                "slug": "office-space-for-rent-in-koramangala-bengaluru",
+                "title": "Furnished office floor on 80 Feet Road",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "AGENT",
+                "listingType": "RENT",
+                "propertyType": "OFFICE",
+                "bedrooms": null,
+                "price": 180000,
+                "carpetAreaSqft": 2400,
+                "furnishing": null,
+                "coverImageUrl": "https://img.nivas.example/m/0ff1cesp/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000008",
+                "ref": "q7rnt2kb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Airy 2 BHK on a quiet street in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 42000,
+                "carpetAreaSqft": 850,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/q7rnt2kb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000009",
+                "ref": "w4rnt9hs",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Neat 2 BHK near Koramangala water tank",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 44000,
+                "carpetAreaSqft": 860,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/w4rnt9hs/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000010",
+                "ref": "z8rntsdb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Garden-facing 2 BHK in Koramangala 6th Block",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 40000,
+                "carpetAreaSqft": 830,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/z8rntsdb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000011",
+                "ref": "h3bba12x",
+                "slug": "2-bhk-villa-for-rent-in-hebbal-bengaluru",
+                "title": "Lake-view 2 BHK villa in Hebbal",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hebbal",
+                "localityUrlSlug": "hebbal",
+                "localityName": "Hebbal",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "VILLA",
+                "bedrooms": 2,
+                "price": 91500,
+                "carpetAreaSqft": 1070,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/h3bba12x/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000012",
+                "ref": "r1mrntkv",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Bright 2 BHK near Koramangala metro",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 58000,
+                "carpetAreaSqft": 900,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/r1mrntkv/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              }
+            ],
+            "page": 0,
+            "size": 20,
+            "totalElements": 10,
+            "totalPages": 1,
+            "hasNext": false
+          },
+          "facets": {
+            "localities": [
+              {
+                "key": "bengaluru-koramangala",
+                "urlSlug": "koramangala",
+                "label": "Koramangala",
+                "count": 6
+              },
+              {
+                "key": "bengaluru-hsr-layout",
+                "urlSlug": "hsr-layout",
+                "label": "HSR Layout",
+                "count": 1
+              },
+              {
+                "key": "bengaluru-hebbal",
+                "urlSlug": "hebbal",
+                "label": "Hebbal",
+                "count": 2
+              }
+            ],
+            "bedrooms": [
+              {
+                "key": "2",
+                "label": "2",
+                "count": 7
+              }
+            ]
+          },
+          "priceStats": {
+            "median": 52000
+          },
+          "tookMillis": 12
+        }
+      }
+    },
+    "search.bengaluru.rent.by-name": {
+      "shape": "SearchResponse",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search",
+        "query": {
+          "city": "Bengaluru",
+          "listingType": "RENT"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=30"
+        },
+        "body": {
+          "results": {
+            "content": [
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000002",
+                "ref": "p2rnt7km",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Bright 2 BHK with a balcony in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 63500,
+                "carpetAreaSqft": 900,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/p2rnt7km/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000003",
+                "ref": "a9entp4b",
+                "slug": "2-bhk-apartment-for-rent-in-hsr-layout-bengaluru",
+                "title": "Corner 2 BHK close to HSR BDA complex",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hsr-layout",
+                "localityUrlSlug": "hsr-layout",
+                "localityName": "HSR Layout",
+                "sellerType": "AGENT",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 48000,
+                "carpetAreaSqft": 980,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/a9entp4b/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000004",
+                "ref": "x5scr1pt",
+                "slug": "1-bhk-apartment-for-rent-in-hebbal-bengaluru",
+                "title": "Cosy 1 BHK </script><script>alert(1)</script> in Hebbal",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hebbal",
+                "localityUrlSlug": "hebbal",
+                "localityName": "Hebbal",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 1,
+                "price": 26000,
+                "carpetAreaSqft": 520,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/x5scr1pt/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000008",
+                "ref": "q7rnt2kb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Airy 2 BHK on a quiet street in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 42000,
+                "carpetAreaSqft": 850,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/q7rnt2kb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000009",
+                "ref": "w4rnt9hs",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Neat 2 BHK near Koramangala water tank",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 44000,
+                "carpetAreaSqft": 860,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/w4rnt9hs/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000010",
+                "ref": "z8rntsdb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Garden-facing 2 BHK in Koramangala 6th Block",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 40000,
+                "carpetAreaSqft": 830,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/z8rntsdb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000011",
+                "ref": "h3bba12x",
+                "slug": "2-bhk-villa-for-rent-in-hebbal-bengaluru",
+                "title": "Lake-view 2 BHK villa in Hebbal",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hebbal",
+                "localityUrlSlug": "hebbal",
+                "localityName": "Hebbal",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "VILLA",
+                "bedrooms": 2,
+                "price": 91500,
+                "carpetAreaSqft": 1070,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/h3bba12x/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000012",
+                "ref": "r1mrntkv",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Bright 2 BHK near Koramangala metro",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 58000,
+                "carpetAreaSqft": 900,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/r1mrntkv/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              }
+            ],
+            "page": 0,
+            "size": 20,
+            "totalElements": 8,
+            "totalPages": 1,
+            "hasNext": false
+          },
+          "facets": {
+            "localities": [
+              {
+                "key": "bengaluru-koramangala",
+                "urlSlug": "koramangala",
+                "label": "Koramangala",
+                "count": 6
+              },
+              {
+                "key": "bengaluru-hsr-layout",
+                "urlSlug": "hsr-layout",
+                "label": "HSR Layout",
+                "count": 1
+              },
+              {
+                "key": "bengaluru-hebbal",
+                "urlSlug": "hebbal",
+                "label": "Hebbal",
+                "count": 2
+              }
+            ],
+            "bedrooms": [
+              {
+                "key": "2",
+                "label": "2",
+                "count": 7
+              }
+            ]
+          },
+          "priceStats": {
+            "median": 52000
+          },
+          "tookMillis": 12
+        }
+      },
+      "notes": "city accepts the slug or the name (same results)"
+    },
+    "search.bengaluru.rent": {
+      "shape": "SearchResponse",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search",
+        "query": {
+          "city": "bengaluru",
+          "listingType": "RENT"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=30"
+        },
+        "body": {
+          "results": {
+            "content": [
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000002",
+                "ref": "p2rnt7km",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Bright 2 BHK with a balcony in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 63500,
+                "carpetAreaSqft": 900,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/p2rnt7km/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000003",
+                "ref": "a9entp4b",
+                "slug": "2-bhk-apartment-for-rent-in-hsr-layout-bengaluru",
+                "title": "Corner 2 BHK close to HSR BDA complex",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hsr-layout",
+                "localityUrlSlug": "hsr-layout",
+                "localityName": "HSR Layout",
+                "sellerType": "AGENT",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 48000,
+                "carpetAreaSqft": 980,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/a9entp4b/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000004",
+                "ref": "x5scr1pt",
+                "slug": "1-bhk-apartment-for-rent-in-hebbal-bengaluru",
+                "title": "Cosy 1 BHK </script><script>alert(1)</script> in Hebbal",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hebbal",
+                "localityUrlSlug": "hebbal",
+                "localityName": "Hebbal",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 1,
+                "price": 26000,
+                "carpetAreaSqft": 520,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/x5scr1pt/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000008",
+                "ref": "q7rnt2kb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Airy 2 BHK on a quiet street in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 42000,
+                "carpetAreaSqft": 850,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/q7rnt2kb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000009",
+                "ref": "w4rnt9hs",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Neat 2 BHK near Koramangala water tank",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 44000,
+                "carpetAreaSqft": 860,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/w4rnt9hs/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000010",
+                "ref": "z8rntsdb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Garden-facing 2 BHK in Koramangala 6th Block",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 40000,
+                "carpetAreaSqft": 830,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/z8rntsdb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000011",
+                "ref": "h3bba12x",
+                "slug": "2-bhk-villa-for-rent-in-hebbal-bengaluru",
+                "title": "Lake-view 2 BHK villa in Hebbal",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hebbal",
+                "localityUrlSlug": "hebbal",
+                "localityName": "Hebbal",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "VILLA",
+                "bedrooms": 2,
+                "price": 91500,
+                "carpetAreaSqft": 1070,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/h3bba12x/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000012",
+                "ref": "r1mrntkv",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Bright 2 BHK near Koramangala metro",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 58000,
+                "carpetAreaSqft": 900,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/r1mrntkv/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              }
+            ],
+            "page": 0,
+            "size": 20,
+            "totalElements": 8,
+            "totalPages": 1,
+            "hasNext": false
+          },
+          "facets": {
+            "localities": [
+              {
+                "key": "bengaluru-koramangala",
+                "urlSlug": "koramangala",
+                "label": "Koramangala",
+                "count": 6
+              },
+              {
+                "key": "bengaluru-hsr-layout",
+                "urlSlug": "hsr-layout",
+                "label": "HSR Layout",
+                "count": 1
+              },
+              {
+                "key": "bengaluru-hebbal",
+                "urlSlug": "hebbal",
+                "label": "Hebbal",
+                "count": 2
+              }
+            ],
+            "bedrooms": [
+              {
+                "key": "2",
+                "label": "2",
+                "count": 7
+              }
+            ]
+          },
+          "priceStats": {
+            "median": 52000
+          },
+          "tookMillis": 12
+        }
+      }
+    },
+    "search.bengaluru.rent.signed-in": {
+      "shape": "SearchResponse",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search",
+        "query": {
+          "city": "bengaluru",
+          "listingType": "RENT"
+        },
+        "auth": "U"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "results": {
+            "content": [
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000002",
+                "ref": "p2rnt7km",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Bright 2 BHK with a balcony in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 63500,
+                "carpetAreaSqft": 900,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/p2rnt7km/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000003",
+                "ref": "a9entp4b",
+                "slug": "2-bhk-apartment-for-rent-in-hsr-layout-bengaluru",
+                "title": "Corner 2 BHK close to HSR BDA complex",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hsr-layout",
+                "localityUrlSlug": "hsr-layout",
+                "localityName": "HSR Layout",
+                "sellerType": "AGENT",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 48000,
+                "carpetAreaSqft": 980,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/a9entp4b/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000004",
+                "ref": "x5scr1pt",
+                "slug": "1-bhk-apartment-for-rent-in-hebbal-bengaluru",
+                "title": "Cosy 1 BHK </script><script>alert(1)</script> in Hebbal",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hebbal",
+                "localityUrlSlug": "hebbal",
+                "localityName": "Hebbal",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 1,
+                "price": 26000,
+                "carpetAreaSqft": 520,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/x5scr1pt/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000008",
+                "ref": "q7rnt2kb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Airy 2 BHK on a quiet street in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 42000,
+                "carpetAreaSqft": 850,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/q7rnt2kb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000009",
+                "ref": "w4rnt9hs",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Neat 2 BHK near Koramangala water tank",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 44000,
+                "carpetAreaSqft": 860,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/w4rnt9hs/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000010",
+                "ref": "z8rntsdb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Garden-facing 2 BHK in Koramangala 6th Block",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 40000,
+                "carpetAreaSqft": 830,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/z8rntsdb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000011",
+                "ref": "h3bba12x",
+                "slug": "2-bhk-villa-for-rent-in-hebbal-bengaluru",
+                "title": "Lake-view 2 BHK villa in Hebbal",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hebbal",
+                "localityUrlSlug": "hebbal",
+                "localityName": "Hebbal",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "VILLA",
+                "bedrooms": 2,
+                "price": 91500,
+                "carpetAreaSqft": 1070,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/h3bba12x/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000012",
+                "ref": "r1mrntkv",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Bright 2 BHK near Koramangala metro",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 58000,
+                "carpetAreaSqft": 900,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/r1mrntkv/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              }
+            ],
+            "page": 0,
+            "size": 20,
+            "totalElements": 8,
+            "totalPages": 1,
+            "hasNext": false
+          },
+          "facets": {
+            "localities": [
+              {
+                "key": "bengaluru-koramangala",
+                "urlSlug": "koramangala",
+                "label": "Koramangala",
+                "count": 6
+              },
+              {
+                "key": "bengaluru-hsr-layout",
+                "urlSlug": "hsr-layout",
+                "label": "HSR Layout",
+                "count": 1
+              },
+              {
+                "key": "bengaluru-hebbal",
+                "urlSlug": "hebbal",
+                "label": "Hebbal",
+                "count": 2
+              }
+            ],
+            "bedrooms": [
+              {
+                "key": "2",
+                "label": "2",
+                "count": 7
+              }
+            ]
+          },
+          "priceStats": {
+            "median": 52000
+          },
+          "tookMillis": 12
+        }
+      }
+    },
+    "search.koramangala.2bhk": {
+      "shape": "SearchResponse",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search",
+        "query": {
+          "city": "bengaluru",
+          "listingType": "RENT",
+          "localitySlugs": "bengaluru-koramangala",
+          "bedrooms": 2
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=30"
+        },
+        "body": {
+          "results": {
+            "content": [
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000002",
+                "ref": "p2rnt7km",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Bright 2 BHK with a balcony in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 63500,
+                "carpetAreaSqft": 900,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/p2rnt7km/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000008",
+                "ref": "q7rnt2kb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Airy 2 BHK on a quiet street in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 42000,
+                "carpetAreaSqft": 850,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/q7rnt2kb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000009",
+                "ref": "w4rnt9hs",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Neat 2 BHK near Koramangala water tank",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 44000,
+                "carpetAreaSqft": 860,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/w4rnt9hs/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000010",
+                "ref": "z8rntsdb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Garden-facing 2 BHK in Koramangala 6th Block",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 40000,
+                "carpetAreaSqft": 830,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/z8rntsdb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000012",
+                "ref": "r1mrntkv",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Bright 2 BHK near Koramangala metro",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 58000,
+                "carpetAreaSqft": 900,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/r1mrntkv/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              }
+            ],
+            "page": 0,
+            "size": 20,
+            "totalElements": 5,
+            "totalPages": 1,
+            "hasNext": false
+          },
+          "facets": {
+            "localities": [
+              {
+                "key": "bengaluru-koramangala",
+                "urlSlug": "koramangala",
+                "label": "Koramangala",
+                "count": 6
+              },
+              {
+                "key": "bengaluru-hsr-layout",
+                "urlSlug": "hsr-layout",
+                "label": "HSR Layout",
+                "count": 1
+              },
+              {
+                "key": "bengaluru-hebbal",
+                "urlSlug": "hebbal",
+                "label": "Hebbal",
+                "count": 2
+              }
+            ],
+            "bedrooms": [
+              {
+                "key": "2",
+                "label": "2",
+                "count": 7
+              }
+            ]
+          },
+          "priceStats": {
+            "median": 52000
+          },
+          "tookMillis": 12
+        }
+      }
+    },
+    "search.thin-locality": {
+      "shape": "SearchResponse",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search",
+        "query": {
+          "city": "bengaluru",
+          "localitySlugs": "bengaluru-hebbal"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=30"
+        },
+        "body": {
+          "results": {
+            "content": [
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000004",
+                "ref": "x5scr1pt",
+                "slug": "1-bhk-apartment-for-rent-in-hebbal-bengaluru",
+                "title": "Cosy 1 BHK </script><script>alert(1)</script> in Hebbal",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hebbal",
+                "localityUrlSlug": "hebbal",
+                "localityName": "Hebbal",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 1,
+                "price": 26000,
+                "carpetAreaSqft": 520,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/x5scr1pt/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000011",
+                "ref": "h3bba12x",
+                "slug": "2-bhk-villa-for-rent-in-hebbal-bengaluru",
+                "title": "Lake-view 2 BHK villa in Hebbal",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hebbal",
+                "localityUrlSlug": "hebbal",
+                "localityName": "Hebbal",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "VILLA",
+                "bedrooms": 2,
+                "price": 91500,
+                "carpetAreaSqft": 1070,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/h3bba12x/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              }
+            ],
+            "page": 0,
+            "size": 20,
+            "totalElements": 2,
+            "totalPages": 1,
+            "hasNext": false
+          },
+          "facets": {
+            "localities": [
+              {
+                "key": "bengaluru-hebbal",
+                "urlSlug": "hebbal",
+                "label": "Hebbal",
+                "count": 2
+              }
+            ],
+            "bedrooms": [
+              {
+                "key": "2",
+                "label": "2",
+                "count": 7
+              }
+            ]
+          },
+          "priceStats": {
+            "median": 52000
+          },
+          "tookMillis": 12
+        }
+      },
+      "state": "THIN_LOCALITY"
+    },
+    "search.by-owner": {
+      "shape": "SearchResponse",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search",
+        "query": {
+          "city": "bengaluru",
+          "listingType": "RENT",
+          "sellerType": "OWNER"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=30"
+        },
+        "body": {
+          "results": {
+            "content": [
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000002",
+                "ref": "p2rnt7km",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Bright 2 BHK with a balcony in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 63500,
+                "carpetAreaSqft": 900,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/p2rnt7km/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000008",
+                "ref": "q7rnt2kb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Airy 2 BHK on a quiet street in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 42000,
+                "carpetAreaSqft": 850,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/q7rnt2kb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000009",
+                "ref": "w4rnt9hs",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Neat 2 BHK near Koramangala water tank",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 44000,
+                "carpetAreaSqft": 860,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/w4rnt9hs/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000010",
+                "ref": "z8rntsdb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Garden-facing 2 BHK in Koramangala 6th Block",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 40000,
+                "carpetAreaSqft": 830,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/z8rntsdb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000012",
+                "ref": "r1mrntkv",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Bright 2 BHK near Koramangala metro",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 58000,
+                "carpetAreaSqft": 900,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/r1mrntkv/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              },
+              {
+                "id": "5f1e0000-0000-4000-8000-000000000011",
+                "ref": "h3bba12x",
+                "slug": "2-bhk-villa-for-rent-in-hebbal-bengaluru",
+                "title": "Lake-view 2 BHK villa in Hebbal",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hebbal",
+                "localityUrlSlug": "hebbal",
+                "localityName": "Hebbal",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "VILLA",
+                "bedrooms": 2,
+                "price": 91500,
+                "carpetAreaSqft": 1070,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/h3bba12x/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              }
+            ],
+            "page": 0,
+            "size": 20,
+            "totalElements": 6,
+            "totalPages": 1,
+            "hasNext": false
+          },
+          "facets": {
+            "localities": [
+              {
+                "key": "bengaluru-koramangala",
+                "urlSlug": "koramangala",
+                "label": "Koramangala",
+                "count": 6
+              },
+              {
+                "key": "bengaluru-hsr-layout",
+                "urlSlug": "hsr-layout",
+                "label": "HSR Layout",
+                "count": 1
+              },
+              {
+                "key": "bengaluru-hebbal",
+                "urlSlug": "hebbal",
+                "label": "Hebbal",
+                "count": 2
+              }
+            ],
+            "bedrooms": [
+              {
+                "key": "2",
+                "label": "2",
+                "count": 7
+              }
+            ]
+          },
+          "priceStats": {
+            "median": 52000
+          },
+          "tookMillis": 12
+        }
+      }
+    },
+    "search.empty-city": {
+      "shape": "SearchResponse",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search",
+        "query": {
+          "city": "jaipur",
+          "size": 0
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=30"
+        },
+        "body": {
+          "results": {
+            "content": [],
+            "page": 0,
+            "size": 20,
+            "totalElements": 0,
+            "totalPages": 1,
+            "hasNext": false
+          },
+          "facets": {
+            "localities": [],
+            "bedrooms": [
+              {
+                "key": "2",
+                "label": "2",
+                "count": 7
+              }
+            ]
+          },
+          "priceStats": {
+            "median": 52000
+          },
+          "tookMillis": 12
+        }
+      },
+      "state": "REGISTRY_CITY_NO_LISTINGS"
+    },
+    "search.result-window": {
+      "shape": "problem:result_window_exceeded:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search",
+        "query": {
+          "page": 10000,
+          "size": 1
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "Results past 10,000 are not available",
+          "code": "result_window_exceeded",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "search.min-over-max": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search",
+        "query": {
+          "minPrice": 50000,
+          "maxPrice": 10000
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "minPrice is above maxPrice",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "search.negative-bedrooms": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search",
+        "query": {
+          "bedrooms": -1
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "bedrooms must be 0 or more",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "home.city": {
+      "shape": "HomeCity",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/home/bengaluru"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60, s-maxage=300"
+        },
+        "body": {
+          "city": {
+            "slug": "bengaluru",
+            "name": "Bengaluru"
+          },
+          "takeover": false,
+          "sections": [
+            {
+              "id": "recent",
+              "title": "Recently listed in Bengaluru",
+              "kind": "ORGANIC",
+              "listings": [
+                {
+                  "id": "5f1e0000-0000-4000-8000-000000000002",
+                  "ref": "p2rnt7km",
+                  "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                  "title": "Bright 2 BHK with a balcony in Koramangala",
+                  "citySlug": "bengaluru",
+                  "city": "Bengaluru",
+                  "localitySlug": "bengaluru-koramangala",
+                  "localityUrlSlug": "koramangala",
+                  "localityName": "Koramangala",
+                  "sellerType": "OWNER",
+                  "listingType": "RENT",
+                  "propertyType": "APARTMENT",
+                  "bedrooms": 2,
+                  "price": 63500,
+                  "carpetAreaSqft": 900,
+                  "furnishing": "SEMI_FURNISHED",
+                  "coverImageUrl": "https://img.nivas.example/m/p2rnt7km/640.jpg",
+                  "verified": false,
+                  "viewCount": 0,
+                  "publishedAt": "2026-12-10T09:00:00Z"
+                },
+                {
+                  "id": "19574e64-c30e-413e-8464-0b9e785fc5af",
+                  "ref": "k7m2x9qa",
+                  "slug": "3-bhk-independent-house-for-sale-in-koramangala-bengaluru",
+                  "title": "Sunlit 3 BHK near the metro in Koramangala",
+                  "citySlug": "bengaluru",
+                  "city": "Bengaluru",
+                  "localitySlug": "bengaluru-koramangala",
+                  "localityUrlSlug": "koramangala",
+                  "localityName": "Koramangala",
+                  "sellerType": "OWNER",
+                  "listingType": "SALE",
+                  "propertyType": "INDEPENDENT_HOUSE",
+                  "bedrooms": 3,
+                  "price": 15400000,
+                  "carpetAreaSqft": 1314,
+                  "furnishing": "SEMI_FURNISHED",
+                  "coverImageUrl": "https://img.nivas.example/m/k7m2x9qa/640.jpg",
+                  "verified": false,
+                  "viewCount": 0,
+                  "publishedAt": "2026-12-10T09:00:00Z"
+                },
+                {
+                  "id": "5f1e0000-0000-4000-8000-000000000003",
+                  "ref": "a9entp4b",
+                  "slug": "2-bhk-apartment-for-rent-in-hsr-layout-bengaluru",
+                  "title": "Corner 2 BHK close to HSR BDA complex",
+                  "citySlug": "bengaluru",
+                  "city": "Bengaluru",
+                  "localitySlug": "bengaluru-hsr-layout",
+                  "localityUrlSlug": "hsr-layout",
+                  "localityName": "HSR Layout",
+                  "sellerType": "AGENT",
+                  "listingType": "RENT",
+                  "propertyType": "APARTMENT",
+                  "bedrooms": 2,
+                  "price": 48000,
+                  "carpetAreaSqft": 980,
+                  "furnishing": "SEMI_FURNISHED",
+                  "coverImageUrl": "https://img.nivas.example/m/a9entp4b/640.jpg",
+                  "verified": false,
+                  "viewCount": 0,
+                  "publishedAt": "2026-12-10T09:00:00Z"
+                },
+                {
+                  "id": "5f1e0000-0000-4000-8000-000000000008",
+                  "ref": "q7rnt2kb",
+                  "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                  "title": "Airy 2 BHK on a quiet street in Koramangala",
+                  "citySlug": "bengaluru",
+                  "city": "Bengaluru",
+                  "localitySlug": "bengaluru-koramangala",
+                  "localityUrlSlug": "koramangala",
+                  "localityName": "Koramangala",
+                  "sellerType": "OWNER",
+                  "listingType": "RENT",
+                  "propertyType": "APARTMENT",
+                  "bedrooms": 2,
+                  "price": 42000,
+                  "carpetAreaSqft": 850,
+                  "furnishing": "SEMI_FURNISHED",
+                  "coverImageUrl": "https://img.nivas.example/m/q7rnt2kb/640.jpg",
+                  "verified": false,
+                  "viewCount": 0,
+                  "publishedAt": "2026-12-10T09:00:00Z"
+                },
+                {
+                  "id": "5f1e0000-0000-4000-8000-000000000009",
+                  "ref": "w4rnt9hs",
+                  "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                  "title": "Neat 2 BHK near Koramangala water tank",
+                  "citySlug": "bengaluru",
+                  "city": "Bengaluru",
+                  "localitySlug": "bengaluru-koramangala",
+                  "localityUrlSlug": "koramangala",
+                  "localityName": "Koramangala",
+                  "sellerType": "OWNER",
+                  "listingType": "RENT",
+                  "propertyType": "APARTMENT",
+                  "bedrooms": 2,
+                  "price": 44000,
+                  "carpetAreaSqft": 860,
+                  "furnishing": "SEMI_FURNISHED",
+                  "coverImageUrl": "https://img.nivas.example/m/w4rnt9hs/640.jpg",
+                  "verified": false,
+                  "viewCount": 0,
+                  "publishedAt": "2026-12-10T09:00:00Z"
+                },
+                {
+                  "id": "5f1e0000-0000-4000-8000-000000000012",
+                  "ref": "r1mrntkv",
+                  "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                  "title": "Bright 2 BHK near Koramangala metro",
+                  "citySlug": "bengaluru",
+                  "city": "Bengaluru",
+                  "localitySlug": "bengaluru-koramangala",
+                  "localityUrlSlug": "koramangala",
+                  "localityName": "Koramangala",
+                  "sellerType": "OWNER",
+                  "listingType": "RENT",
+                  "propertyType": "APARTMENT",
+                  "bedrooms": 2,
+                  "price": 58000,
+                  "carpetAreaSqft": 900,
+                  "furnishing": "SEMI_FURNISHED",
+                  "coverImageUrl": "https://img.nivas.example/m/r1mrntkv/640.jpg",
+                  "verified": false,
+                  "viewCount": 0,
+                  "publishedAt": "2026-12-10T09:00:00Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "notes": "trending omitted below NIVAS_TRENDING_MIN_LISTINGS (T-18); recent takes its place"
+    },
+    "home.city.alias": {
+      "shape": "HomeCity",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/home/BANGALORE"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60, s-maxage=300"
+        },
+        "body": {
+          "city": {
+            "slug": "bengaluru",
+            "name": "Bengaluru"
+          },
+          "takeover": false,
+          "sections": [
+            {
+              "id": "recent",
+              "title": "Recently listed in Bengaluru",
+              "kind": "ORGANIC",
+              "listings": [
+                {
+                  "id": "5f1e0000-0000-4000-8000-000000000002",
+                  "ref": "p2rnt7km",
+                  "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                  "title": "Bright 2 BHK with a balcony in Koramangala",
+                  "citySlug": "bengaluru",
+                  "city": "Bengaluru",
+                  "localitySlug": "bengaluru-koramangala",
+                  "localityUrlSlug": "koramangala",
+                  "localityName": "Koramangala",
+                  "sellerType": "OWNER",
+                  "listingType": "RENT",
+                  "propertyType": "APARTMENT",
+                  "bedrooms": 2,
+                  "price": 63500,
+                  "carpetAreaSqft": 900,
+                  "furnishing": "SEMI_FURNISHED",
+                  "coverImageUrl": "https://img.nivas.example/m/p2rnt7km/640.jpg",
+                  "verified": false,
+                  "viewCount": 0,
+                  "publishedAt": "2026-12-10T09:00:00Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "notes": "aliases and any letter case answer with the canonical city"
+    },
+    "home.city.takeover": {
+      "shape": "HomeCity",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/home/mumbai"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60, s-maxage=300"
+        },
+        "body": {
+          "city": {
+            "slug": "mumbai",
+            "name": "Mumbai"
+          },
+          "takeover": true,
+          "sections": [
+            {
+              "id": "takeover",
+              "title": "Featured in Mumbai",
+              "kind": "PROMOTED",
+              "listings": [
+                {
+                  "id": "5f1e0000-0000-4000-8000-000000000007",
+                  "ref": "mb3hkt0v",
+                  "slug": "3-bhk-apartment-for-rent-in-bandra-west-mumbai",
+                  "title": "Sea-facing 3 BHK in Bandra West",
+                  "citySlug": "mumbai",
+                  "city": "Mumbai",
+                  "localitySlug": "mumbai-bandra-west",
+                  "localityUrlSlug": "bandra-west",
+                  "localityName": "Bandra West",
+                  "sellerType": "OWNER",
+                  "listingType": "RENT",
+                  "propertyType": "APARTMENT",
+                  "bedrooms": 3,
+                  "price": 210000,
+                  "carpetAreaSqft": 1450,
+                  "furnishing": "SEMI_FURNISHED",
+                  "coverImageUrl": "https://img.nivas.example/m/mb3hkt0v/640.jpg",
+                  "verified": false,
+                  "viewCount": 0,
+                  "publishedAt": "2026-12-10T09:00:00Z",
+                  "promotion": {
+                    "surface": "CITY_HOME_HERO",
+                    "position": 1,
+                    "creativeSlot": "city_home_hero_1",
+                    "placementId": "7a110000-0000-4000-8000-000000000008",
+                    "impressionToken": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA4IiwicyI6IkNJVFlfSE9NRV9IRVJPIiwibCI6IjVmMWUwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwNyIsImsiOiJtdW1iYWkiLCJuIjoxLCJjIjoiV0VCIiwiaWF0IjoxNzk3NDMzMjAwLCJleHAiOjE3OTc1MTk2MDB9.aI7aVnWk8GRr5k_L7hT6mx0--b1M-UVA5BUc4VAZF_w"
+                  }
+                }
+              ]
+            },
+            {
+              "id": "also-here",
+              "title": "Also available in Mumbai",
+              "kind": "ORGANIC",
+              "listings": []
+            }
+          ]
+        }
+      },
+      "state": "TAKEOVER_CITY",
+      "notes": "impressionToken signed with the dev promotion secret"
+    },
+    "home.city.empty": {
+      "shape": "HomeCity",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/home/jaipur"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60, s-maxage=300"
+        },
+        "body": {
+          "city": {
+            "slug": "jaipur",
+            "name": "Jaipur"
+          },
+          "takeover": false,
+          "sections": [
+            {
+              "id": "recent",
+              "title": "Recently listed in Jaipur",
+              "kind": "ORGANIC",
+              "listings": []
+            }
+          ]
+        }
+      },
+      "state": "REGISTRY_CITY_NO_LISTINGS"
+    },
+    "home.city.unknown": {
+      "shape": "problem:city_not_found:404",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/home/zz-nowhere"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "detail": "No city called zz-nowhere",
+          "code": "city_not_found",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "state": "UNKNOWN_CITY"
+    },
+    "home.national": {
+      "shape": "Home",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/home"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60, s-maxage=300"
+        },
+        "body": {
+          "city": null,
+          "takeover": false,
+          "sections": [
+            {
+              "id": "recent",
+              "title": "Recently listed",
+              "kind": "ORGANIC",
+              "listings": [
+                {
+                  "id": "5f1e0000-0000-4000-8000-000000000002",
+                  "ref": "p2rnt7km",
+                  "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                  "title": "Bright 2 BHK with a balcony in Koramangala",
+                  "citySlug": "bengaluru",
+                  "city": "Bengaluru",
+                  "localitySlug": "bengaluru-koramangala",
+                  "localityUrlSlug": "koramangala",
+                  "localityName": "Koramangala",
+                  "sellerType": "OWNER",
+                  "listingType": "RENT",
+                  "propertyType": "APARTMENT",
+                  "bedrooms": 2,
+                  "price": 63500,
+                  "carpetAreaSqft": 900,
+                  "furnishing": "SEMI_FURNISHED",
+                  "coverImageUrl": "https://img.nivas.example/m/p2rnt7km/640.jpg",
+                  "verified": false,
+                  "viewCount": 0,
+                  "publishedAt": "2026-12-10T09:00:00Z"
+                },
+                {
+                  "id": "5f1e0000-0000-4000-8000-000000000007",
+                  "ref": "mb3hkt0v",
+                  "slug": "3-bhk-apartment-for-rent-in-bandra-west-mumbai",
+                  "title": "Sea-facing 3 BHK in Bandra West",
+                  "citySlug": "mumbai",
+                  "city": "Mumbai",
+                  "localitySlug": "mumbai-bandra-west",
+                  "localityUrlSlug": "bandra-west",
+                  "localityName": "Bandra West",
+                  "sellerType": "OWNER",
+                  "listingType": "RENT",
+                  "propertyType": "APARTMENT",
+                  "bedrooms": 3,
+                  "price": 210000,
+                  "carpetAreaSqft": 1450,
+                  "furnishing": "SEMI_FURNISHED",
+                  "coverImageUrl": "https://img.nivas.example/m/mb3hkt0v/640.jpg",
+                  "verified": false,
+                  "viewCount": 0,
+                  "publishedAt": "2026-12-10T09:00:00Z"
+                },
+                {
+                  "id": "19574e64-c30e-413e-8464-0b9e785fc5af",
+                  "ref": "k7m2x9qa",
+                  "slug": "3-bhk-independent-house-for-sale-in-koramangala-bengaluru",
+                  "title": "Sunlit 3 BHK near the metro in Koramangala",
+                  "citySlug": "bengaluru",
+                  "city": "Bengaluru",
+                  "localitySlug": "bengaluru-koramangala",
+                  "localityUrlSlug": "koramangala",
+                  "localityName": "Koramangala",
+                  "sellerType": "OWNER",
+                  "listingType": "SALE",
+                  "propertyType": "INDEPENDENT_HOUSE",
+                  "bedrooms": 3,
+                  "price": 15400000,
+                  "carpetAreaSqft": 1314,
+                  "furnishing": "SEMI_FURNISHED",
+                  "coverImageUrl": "https://img.nivas.example/m/k7m2x9qa/640.jpg",
+                  "verified": false,
+                  "viewCount": 0,
+                  "publishedAt": "2026-12-10T09:00:00Z"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "search.trending": {
+      "shape": "PropertySummaryList",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/trending",
+        "query": {
+          "city": "bengaluru"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60, s-maxage=300"
+        },
+        "body": [
+          {
+            "id": "5f1e0000-0000-4000-8000-000000000002",
+            "ref": "p2rnt7km",
+            "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+            "title": "Bright 2 BHK with a balcony in Koramangala",
+            "citySlug": "bengaluru",
+            "city": "Bengaluru",
+            "localitySlug": "bengaluru-koramangala",
+            "localityUrlSlug": "koramangala",
+            "localityName": "Koramangala",
+            "sellerType": "OWNER",
+            "listingType": "RENT",
+            "propertyType": "APARTMENT",
+            "bedrooms": 2,
+            "price": 63500,
+            "carpetAreaSqft": 900,
+            "furnishing": "SEMI_FURNISHED",
+            "coverImageUrl": "https://img.nivas.example/m/p2rnt7km/640.jpg",
+            "verified": false,
+            "viewCount": 0,
+            "publishedAt": "2026-12-10T09:00:00Z"
+          },
+          {
+            "id": "5f1e0000-0000-4000-8000-000000000008",
+            "ref": "q7rnt2kb",
+            "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+            "title": "Airy 2 BHK on a quiet street in Koramangala",
+            "citySlug": "bengaluru",
+            "city": "Bengaluru",
+            "localitySlug": "bengaluru-koramangala",
+            "localityUrlSlug": "koramangala",
+            "localityName": "Koramangala",
+            "sellerType": "OWNER",
+            "listingType": "RENT",
+            "propertyType": "APARTMENT",
+            "bedrooms": 2,
+            "price": 42000,
+            "carpetAreaSqft": 850,
+            "furnishing": "SEMI_FURNISHED",
+            "coverImageUrl": "https://img.nivas.example/m/q7rnt2kb/640.jpg",
+            "verified": false,
+            "viewCount": 0,
+            "publishedAt": "2026-12-10T09:00:00Z"
+          }
+        ]
+      }
+    },
+    "similar": {
+      "shape": "PropertySummaryList",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/properties/5f1e0000-0000-4000-8000-000000000002/similar",
+        "query": {
+          "size": 8
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=300"
+        },
+        "body": [
+          {
+            "id": "5f1e0000-0000-4000-8000-000000000008",
+            "ref": "q7rnt2kb",
+            "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+            "title": "Airy 2 BHK on a quiet street in Koramangala",
+            "citySlug": "bengaluru",
+            "city": "Bengaluru",
+            "localitySlug": "bengaluru-koramangala",
+            "localityUrlSlug": "koramangala",
+            "localityName": "Koramangala",
+            "sellerType": "OWNER",
+            "listingType": "RENT",
+            "propertyType": "APARTMENT",
+            "bedrooms": 2,
+            "price": 42000,
+            "carpetAreaSqft": 850,
+            "furnishing": "SEMI_FURNISHED",
+            "coverImageUrl": "https://img.nivas.example/m/q7rnt2kb/640.jpg",
+            "verified": false,
+            "viewCount": 0,
+            "publishedAt": "2026-12-10T09:00:00Z"
+          },
+          {
+            "id": "5f1e0000-0000-4000-8000-000000000009",
+            "ref": "w4rnt9hs",
+            "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+            "title": "Neat 2 BHK near Koramangala water tank",
+            "citySlug": "bengaluru",
+            "city": "Bengaluru",
+            "localitySlug": "bengaluru-koramangala",
+            "localityUrlSlug": "koramangala",
+            "localityName": "Koramangala",
+            "sellerType": "OWNER",
+            "listingType": "RENT",
+            "propertyType": "APARTMENT",
+            "bedrooms": 2,
+            "price": 44000,
+            "carpetAreaSqft": 860,
+            "furnishing": "SEMI_FURNISHED",
+            "coverImageUrl": "https://img.nivas.example/m/w4rnt9hs/640.jpg",
+            "verified": false,
+            "viewCount": 0,
+            "publishedAt": "2026-12-10T09:00:00Z"
+          },
+          {
+            "id": "5f1e0000-0000-4000-8000-000000000010",
+            "ref": "z8rntsdb",
+            "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+            "title": "Garden-facing 2 BHK in Koramangala 6th Block",
+            "citySlug": "bengaluru",
+            "city": "Bengaluru",
+            "localitySlug": "bengaluru-koramangala",
+            "localityUrlSlug": "koramangala",
+            "localityName": "Koramangala",
+            "sellerType": "OWNER",
+            "listingType": "RENT",
+            "propertyType": "APARTMENT",
+            "bedrooms": 2,
+            "price": 40000,
+            "carpetAreaSqft": 830,
+            "furnishing": "SEMI_FURNISHED",
+            "coverImageUrl": "https://img.nivas.example/m/z8rntsdb/640.jpg",
+            "verified": false,
+            "viewCount": 0,
+            "publishedAt": "2026-12-10T09:00:00Z"
+          },
+          {
+            "id": "5f1e0000-0000-4000-8000-000000000012",
+            "ref": "r1mrntkv",
+            "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+            "title": "Bright 2 BHK near Koramangala metro",
+            "citySlug": "bengaluru",
+            "city": "Bengaluru",
+            "localitySlug": "bengaluru-koramangala",
+            "localityUrlSlug": "koramangala",
+            "localityName": "Koramangala",
+            "sellerType": "OWNER",
+            "listingType": "RENT",
+            "propertyType": "APARTMENT",
+            "bedrooms": 2,
+            "price": 58000,
+            "carpetAreaSqft": 900,
+            "furnishing": "SEMI_FURNISHED",
+            "coverImageUrl": "https://img.nivas.example/m/r1mrntkv/640.jpg",
+            "verified": false,
+            "viewCount": 0,
+            "publishedAt": "2026-12-10T09:00:00Z"
+          },
+          {
+            "id": "5f1e0000-0000-4000-8000-000000000003",
+            "ref": "a9entp4b",
+            "slug": "2-bhk-apartment-for-rent-in-hsr-layout-bengaluru",
+            "title": "Corner 2 BHK close to HSR BDA complex",
+            "citySlug": "bengaluru",
+            "city": "Bengaluru",
+            "localitySlug": "bengaluru-hsr-layout",
+            "localityUrlSlug": "hsr-layout",
+            "localityName": "HSR Layout",
+            "sellerType": "AGENT",
+            "listingType": "RENT",
+            "propertyType": "APARTMENT",
+            "bedrooms": 2,
+            "price": 48000,
+            "carpetAreaSqft": 980,
+            "furnishing": "SEMI_FURNISHED",
+            "coverImageUrl": "https://img.nivas.example/m/a9entp4b/640.jpg",
+            "verified": false,
+            "viewCount": 0,
+            "publishedAt": "2026-12-10T09:00:00Z"
+          },
+          {
+            "id": "5f1e0000-0000-4000-8000-000000000011",
+            "ref": "h3bba12x",
+            "slug": "2-bhk-villa-for-rent-in-hebbal-bengaluru",
+            "title": "Lake-view 2 BHK villa in Hebbal",
+            "citySlug": "bengaluru",
+            "city": "Bengaluru",
+            "localitySlug": "bengaluru-hebbal",
+            "localityUrlSlug": "hebbal",
+            "localityName": "Hebbal",
+            "sellerType": "OWNER",
+            "listingType": "RENT",
+            "propertyType": "VILLA",
+            "bedrooms": 2,
+            "price": 91500,
+            "carpetAreaSqft": 1070,
+            "furnishing": "SEMI_FURNISHED",
+            "coverImageUrl": "https://img.nivas.example/m/h3bba12x/640.jpg",
+            "verified": false,
+            "viewCount": 0,
+            "publishedAt": "2026-12-10T09:00:00Z"
+          }
+        ]
+      }
+    },
+    "similar.unknown": {
+      "shape": "PropertySummaryList",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/properties/00000000-0000-4000-8000-000000000000/similar",
+        "query": {
+          "size": 8
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=300"
+        },
+        "body": []
+      },
+      "notes": "unknown id -> []"
+    },
+    "similar.not-active": {
+      "shape": "PropertySummaryList",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/properties/5f1e0000-0000-4000-8000-000000000006/similar",
+        "query": {
+          "size": 8
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=300"
+        },
+        "body": []
+      },
+      "notes": "non-ACTIVE id -> []"
+    },
+    "similar.size-too-big": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/properties/5f1e0000-0000-4000-8000-000000000002/similar",
+        "query": {
+          "size": 13
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "size must be at most 12",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "sitemap.buckets": {
+      "shape": "SitemapBuckets",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/seo/sitemap/buckets"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=900"
+        },
+        "body": {
+          "buckets": [
+            {
+              "listingType": "RENT",
+              "propertyType": "APARTMENT",
+              "bedrooms": 2,
+              "sellerType": "OWNER",
+              "citySlug": "bengaluru",
+              "localitySlug": "bengaluru-koramangala",
+              "localityUrlSlug": "koramangala",
+              "count": 5,
+              "minPrice": 40000,
+              "lastModified": "2026-12-16T14:06:43Z"
+            },
+            {
+              "listingType": "RENT",
+              "propertyType": "APARTMENT",
+              "bedrooms": 2,
+              "sellerType": "OWNER",
+              "citySlug": "bengaluru",
+              "localitySlug": null,
+              "localityUrlSlug": null,
+              "count": 6,
+              "minPrice": 40000,
+              "lastModified": "2026-12-16T14:06:43Z"
+            },
+            {
+              "listingType": "RENT",
+              "propertyType": "OFFICE",
+              "bedrooms": null,
+              "sellerType": "AGENT",
+              "citySlug": "bengaluru",
+              "localitySlug": "bengaluru-koramangala",
+              "localityUrlSlug": "koramangala",
+              "count": 1,
+              "minPrice": 180000,
+              "lastModified": "2026-12-16T14:06:43Z"
+            }
+          ],
+          "after": null
+        }
+      }
+    }
+  }
+}

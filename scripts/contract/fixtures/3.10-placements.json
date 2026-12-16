@@ -1,0 +1,905 @@
+{
+  "formatVersion": 1,
+  "section": "3.10",
+  "title": "Promoted placements: serving and counting",
+  "ticket": "QA1-H",
+  "generatedBy": "python3 scripts/contract/run.py --build-fixtures",
+  "fixtures": {
+    "promoted.search": {
+      "shape": "PromotedServe",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/promoted",
+        "query": {
+          "surfaces": "LOCALITY_TOP,SEARCH_TOP,SEARCH_SIDEBAR",
+          "listingType": "RENT",
+          "city": "bengaluru",
+          "localitySlugs": "bengaluru-koramangala",
+          "bedrooms": 2,
+          "maxPrice": 45000,
+          "sellerType": "OWNER"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "context": {
+            "citySlug": "bengaluru",
+            "localitySlug": "bengaluru-koramangala",
+            "listingType": "RENT"
+          },
+          "top": [
+            {
+              "surface": "LOCALITY_TOP",
+              "position": 1,
+              "creativeSlot": "locality_top_1",
+              "placementId": "7a110000-0000-4000-8000-000000000002",
+              "impressionToken": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAyIiwicyI6IkxPQ0FMSVRZX1RPUCIsImwiOiI1ZjFlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDgiLCJrIjoiYmVuZ2FsdXJ1LWtvcmFtYW5nYWxhIiwibiI6MSwiYyI6IldFQiIsImlhdCI6MTc5NzQzMzIwMCwiZXhwIjoxNzk3NTE5NjAwfQ.vRNlwmeEHFaiUhpemznh6p_x6ODTul0bcSEWGKJ8cR4",
+              "listing": {
+                "id": "5f1e0000-0000-4000-8000-000000000008",
+                "ref": "q7rnt2kb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Airy 2 BHK on a quiet street in Koramangala",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 42000,
+                "carpetAreaSqft": 850,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/q7rnt2kb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              }
+            },
+            {
+              "surface": "SEARCH_TOP",
+              "position": 2,
+              "creativeSlot": "search_top_2",
+              "placementId": "7a110000-0000-4000-8000-000000000003",
+              "impressionToken": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAzIiwicyI6IlNFQVJDSF9UT1AiLCJsIjoiNWYxZTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA5IiwiayI6ImJlbmdhbHVydSIsIm4iOjIsImMiOiJXRUIiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTc5NzUxOTYwMH0.lvKZl8HGXMY7Y3BqD9jXnMAQFyB35ULlKiKo_dD8ruc",
+              "listing": {
+                "id": "5f1e0000-0000-4000-8000-000000000009",
+                "ref": "w4rnt9hs",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Neat 2 BHK near Koramangala water tank",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 44000,
+                "carpetAreaSqft": 860,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/w4rnt9hs/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              }
+            }
+          ],
+          "sidebar": [
+            {
+              "surface": "SEARCH_SIDEBAR",
+              "position": 1,
+              "creativeSlot": "search_sidebar_1",
+              "placementId": "7a110000-0000-4000-8000-000000000004",
+              "impressionToken": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA0IiwicyI6IlNFQVJDSF9TSURFQkFSIiwibCI6IjVmMWUwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAxMCIsImsiOiJiZW5nYWx1cnUiLCJuIjoxLCJjIjoiV0VCIiwiaWF0IjoxNzk3NDMzMjAwLCJleHAiOjE3OTc1MTk2MDB9.dp3bcYISPb12nBExAfKrIz4fE6Eu-zKxtCY5Sp0k2_M",
+              "listing": {
+                "id": "5f1e0000-0000-4000-8000-000000000010",
+                "ref": "z8rntsdb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Garden-facing 2 BHK in Koramangala 6th Block",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 40000,
+                "carpetAreaSqft": 830,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/z8rntsdb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              }
+            }
+          ],
+          "rail": []
+        }
+      }
+    },
+    "promoted.city": {
+      "shape": "PromotedServe",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/promoted",
+        "query": {
+          "surfaces": "SEARCH_TOP,SEARCH_SIDEBAR",
+          "listingType": "RENT",
+          "city": "bengaluru"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "context": {
+            "citySlug": "bengaluru",
+            "localitySlug": null,
+            "listingType": "RENT"
+          },
+          "top": [
+            {
+              "surface": "SEARCH_TOP",
+              "position": 1,
+              "creativeSlot": "search_top_1",
+              "placementId": "7a110000-0000-4000-8000-000000000003",
+              "impressionToken": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAzIiwicyI6IlNFQVJDSF9UT1AiLCJsIjoiNWYxZTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA5IiwiayI6ImJlbmdhbHVydSIsIm4iOjEsImMiOiJXRUIiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTc5NzUxOTYwMH0.am9FlfrV9Y5NM5_4xaludRJMBGzOqoZabGQy1iJYNFo",
+              "listing": {
+                "id": "5f1e0000-0000-4000-8000-000000000009",
+                "ref": "w4rnt9hs",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Neat 2 BHK near Koramangala water tank",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 44000,
+                "carpetAreaSqft": 860,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/w4rnt9hs/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              }
+            }
+          ],
+          "sidebar": [
+            {
+              "surface": "SEARCH_SIDEBAR",
+              "position": 1,
+              "creativeSlot": "search_sidebar_1",
+              "placementId": "7a110000-0000-4000-8000-000000000004",
+              "impressionToken": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA0IiwicyI6IlNFQVJDSF9TSURFQkFSIiwibCI6IjVmMWUwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAxMCIsImsiOiJiZW5nYWx1cnUiLCJuIjoxLCJjIjoiV0VCIiwiaWF0IjoxNzk3NDMzMjAwLCJleHAiOjE3OTc1MTk2MDB9.dp3bcYISPb12nBExAfKrIz4fE6Eu-zKxtCY5Sp0k2_M",
+              "listing": {
+                "id": "5f1e0000-0000-4000-8000-000000000010",
+                "ref": "z8rntsdb",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Garden-facing 2 BHK in Koramangala 6th Block",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 40000,
+                "carpetAreaSqft": 830,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/z8rntsdb/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              }
+            }
+          ],
+          "rail": []
+        }
+      },
+      "notes": "city-wide search: no LOCALITY_TOP"
+    },
+    "promoted.empty": {
+      "shape": "PromotedServe",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/promoted",
+        "query": {
+          "surfaces": "SEARCH_TOP,SEARCH_SIDEBAR",
+          "listingType": "RENT",
+          "city": "pune"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "context": {
+            "citySlug": "pune",
+            "localitySlug": null,
+            "listingType": "RENT"
+          },
+          "top": [],
+          "sidebar": [],
+          "rail": []
+        }
+      },
+      "state": "PROMOTED_EMPTY"
+    },
+    "promoted.fail-open": {
+      "shape": "PromotedServe",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/promoted",
+        "query": {
+          "surfaces": "SEARCH_TOP",
+          "listingType": "RENT",
+          "city": "bengaluru"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=10"
+        },
+        "body": {
+          "context": {
+            "citySlug": "bengaluru",
+            "localitySlug": null,
+            "listingType": "RENT"
+          },
+          "top": [],
+          "sidebar": [],
+          "rail": []
+        }
+      },
+      "state": "PROMOTED_FAIL_OPEN",
+      "notes": "monetization timed out (300 ms): empty arrays, max-age=10"
+    },
+    "promoted.similar-rail": {
+      "shape": "PromotedServe",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/promoted",
+        "query": {
+          "surfaces": "SIMILAR_RAIL",
+          "forListing": "5f1e0000-0000-4000-8000-000000000002"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "context": {
+            "citySlug": "bengaluru",
+            "localitySlug": null,
+            "listingType": "RENT"
+          },
+          "top": [],
+          "sidebar": [],
+          "rail": [
+            {
+              "surface": "SIMILAR_RAIL",
+              "position": 1,
+              "creativeSlot": "similar_rail_1",
+              "placementId": "7a110000-0000-4000-8000-000000000005",
+              "impressionToken": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA1IiwicyI6IlNJTUlMQVJfUkFJTCIsImwiOiI1ZjFlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMTIiLCJrIjoiYmVuZ2FsdXJ1IiwibiI6MSwiYyI6IldFQiIsImlhdCI6MTc5NzQzMzIwMCwiZXhwIjoxNzk3NTE5NjAwfQ.vc0oJ_ZX4iBtshQXivMyfm8yU5JxrMSPlnds02SXKQA",
+              "listing": {
+                "id": "5f1e0000-0000-4000-8000-000000000012",
+                "ref": "r1mrntkv",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Bright 2 BHK near Koramangala metro",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 58000,
+                "carpetAreaSqft": 900,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/r1mrntkv/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              }
+            },
+            {
+              "surface": "SIMILAR_RAIL",
+              "position": 2,
+              "creativeSlot": "similar_rail_2",
+              "placementId": "7a110000-0000-4000-8000-000000000006",
+              "impressionToken": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA2IiwicyI6IlNJTUlMQVJfUkFJTCIsImwiOiI1ZjFlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDMiLCJrIjoiYmVuZ2FsdXJ1IiwibiI6MiwiYyI6IldFQiIsImlhdCI6MTc5NzQzMzIwMCwiZXhwIjoxNzk3NTE5NjAwfQ.nbPrnv-kdeVU3aPnN8RczhXZ560KdGE1Pt09rKVodVU",
+              "listing": {
+                "id": "5f1e0000-0000-4000-8000-000000000003",
+                "ref": "a9entp4b",
+                "slug": "2-bhk-apartment-for-rent-in-hsr-layout-bengaluru",
+                "title": "Corner 2 BHK close to HSR BDA complex",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-hsr-layout",
+                "localityUrlSlug": "hsr-layout",
+                "localityName": "HSR Layout",
+                "sellerType": "AGENT",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 48000,
+                "carpetAreaSqft": 980,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/a9entp4b/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "promoted.similar-rail.office": {
+      "shape": "PromotedServe",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/promoted",
+        "query": {
+          "surfaces": "SIMILAR_RAIL",
+          "forListing": "5f1e0000-0000-4000-8000-000000000005"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "context": {
+            "citySlug": "bengaluru",
+            "localitySlug": null,
+            "listingType": "RENT"
+          },
+          "top": [],
+          "sidebar": [],
+          "rail": []
+        }
+      },
+      "notes": "empty for OFFICE/SHOP, non-ACTIVE or conquestOptOut"
+    },
+    "promoted.invalid.no-surfaces": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/promoted",
+        "query": {
+          "city": "bengaluru"
+        },
+        "absent": [
+          "surfaces"
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "surfaces is required",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "promoted.invalid.alert-email": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/promoted",
+        "query": {
+          "surfaces": "ALERT_EMAIL",
+          "city": "bengaluru"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "ALERT_EMAIL is not served here",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "promoted.invalid.city-home": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/promoted",
+        "query": {
+          "surfaces": "CITY_HOME_HERO",
+          "city": "bengaluru"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "CITY_HOME_HERO is not served here",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "promoted.invalid.similar-without-listing": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/promoted",
+        "query": {
+          "surfaces": "SIMILAR_RAIL"
+        },
+        "absent": [
+          "forListing"
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "SIMILAR_RAIL needs forListing",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "promoted.invalid.similar-mixed": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/promoted",
+        "query": {
+          "surfaces": "SIMILAR_RAIL,SEARCH_TOP",
+          "forListing": "00000000-0000-4000-8000-000000000000",
+          "city": "bengaluru"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "SIMILAR_RAIL cannot be mixed",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "promoted.invalid.list-without-city": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/promoted",
+        "query": {
+          "surfaces": "SEARCH_TOP",
+          "listingType": "RENT"
+        },
+        "absent": [
+          "city"
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "city is required",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "promoted.invalid.min-over-max": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/promoted",
+        "query": {
+          "surfaces": "SEARCH_TOP",
+          "city": "bengaluru",
+          "minPrice": 50000,
+          "maxPrice": 1000
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "minPrice is above maxPrice",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "internal.promoted": {
+      "shape": "InternalPromotedResponse",
+      "request": {
+        "method": "POST",
+        "path": "/internal/search/promoted",
+        "body": {
+          "surfaces": [
+            "ALERT_EMAIL"
+          ],
+          "criteria": {
+            "city": "bengaluru",
+            "listingType": "RENT",
+            "bedrooms": 2
+          },
+          "excludeListingIds": [
+            "5f1e0000-0000-4000-8000-000000000002"
+          ],
+          "excludeOwnerId": "5ee40000-0000-4000-8000-000000000001"
+        },
+        "auth": "service"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "alert": [
+            {
+              "surface": "ALERT_EMAIL",
+              "position": 1,
+              "creativeSlot": "alert_email_1",
+              "placementId": "7a110000-0000-4000-8000-000000000007",
+              "emailToken": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA3IiwicyI6IkFMRVJUX0VNQUlMIiwibCI6IjVmMWUwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAxMiIsImsiOiIiLCJuIjoxLCJjIjoiRU1BSUwiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTgwMDAyNTIwMH0.yKu21GLat4dMcxPMmb0DIxwt9x9G6UmcDk-odyaTipk",
+              "inAppToken": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA3IiwicyI6IkFMRVJUX0VNQUlMIiwibCI6IjVmMWUwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAxMiIsImsiOiIiLCJuIjoxLCJjIjoiSU5BUFAiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTc5NzUxOTYwMH0.Y51PTmrNFci6XYad8g-8Hq7AeH3Tmsn2zW6AJxJUN2k",
+              "listing": {
+                "id": "5f1e0000-0000-4000-8000-000000000012",
+                "ref": "r1mrntkv",
+                "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                "title": "Bright 2 BHK near Koramangala metro",
+                "citySlug": "bengaluru",
+                "city": "Bengaluru",
+                "localitySlug": "bengaluru-koramangala",
+                "localityUrlSlug": "koramangala",
+                "localityName": "Koramangala",
+                "sellerType": "OWNER",
+                "listingType": "RENT",
+                "propertyType": "APARTMENT",
+                "bedrooms": 2,
+                "price": 58000,
+                "carpetAreaSqft": 900,
+                "furnishing": "SEMI_FURNISHED",
+                "coverImageUrl": "https://img.nivas.example/m/r1mrntkv/640.jpg",
+                "verified": false,
+                "viewCount": 0,
+                "publishedAt": "2026-12-10T09:00:00Z"
+              }
+            }
+          ]
+        }
+      },
+      "requestShape": "InternalPromotedRequest"
+    },
+    "internal.promoted.empty": {
+      "shape": "InternalPromotedResponse",
+      "request": {
+        "method": "POST",
+        "path": "/internal/search/promoted",
+        "auth": "service"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "alert": []
+        }
+      },
+      "notes": "the alert goes out without a sponsor"
+    },
+    "internal.placements.live": {
+      "shape": "LivePlacements",
+      "request": {
+        "method": "GET",
+        "path": "/internal/placements/live",
+        "query": {
+          "surface": "SEARCH_TOP",
+          "scope": "bengaluru"
+        },
+        "auth": "service"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "surface": "SEARCH_TOP",
+          "scope": "bengaluru",
+          "listingIds": [
+            "5f1e0000-0000-4000-8000-000000000009"
+          ],
+          "placements": [
+            {
+              "placementId": "7a110000-0000-4000-8000-000000000003",
+              "listingId": "5f1e0000-0000-4000-8000-000000000009",
+              "slotIndex": 1,
+              "endsOn": "2027-01-15"
+            }
+          ],
+          "takenOver": false
+        }
+      }
+    },
+    "promotion-events.accepted": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/analytics/promotion-events",
+        "body": {
+          "pageViewId": "6f1d2c3b-4a59-4e68-9d7c-8b9a0f1e2d3c",
+          "events": [
+            {
+              "token": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAyIiwicyI6IkxPQ0FMSVRZX1RPUCIsImwiOiI1ZjFlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDgiLCJrIjoiYmVuZ2FsdXJ1LWtvcmFtYW5nYWxhIiwibiI6MSwiYyI6IldFQiIsImlhdCI6MTc5NzQzMzIwMCwiZXhwIjoxNzk3NTE5NjAwfQ.vRNlwmeEHFaiUhpemznh6p_x6ODTul0bcSEWGKJ8cR4",
+              "type": "IMPRESSION"
+            },
+            {
+              "token": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAzIiwicyI6IlNFQVJDSF9UT1AiLCJsIjoiNWYxZTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA5IiwiayI6ImJlbmdhbHVydSIsIm4iOjIsImMiOiJXRUIiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTc5NzUxOTYwMH0.lvKZl8HGXMY7Y3BqD9jXnMAQFyB35ULlKiKo_dD8ruc",
+              "type": "IMPRESSION"
+            },
+            {
+              "token": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAyIiwicyI6IkxPQ0FMSVRZX1RPUCIsImwiOiI1ZjFlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDgiLCJrIjoiYmVuZ2FsdXJ1LWtvcmFtYW5nYWxhIiwibiI6MSwiYyI6IldFQiIsImlhdCI6MTc5NzQzMzIwMCwiZXhwIjoxNzk3NTE5NjAwfQ.vRNlwmeEHFaiUhpemznh6p_x6ODTul0bcSEWGKJ8cR4",
+              "type": "CLICK"
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {},
+        "body": null
+      },
+      "requestShape": "PromotionEventsRequest"
+    },
+    "promotion-events.invalid_token": {
+      "shape": "problem:invalid_token:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/analytics/promotion-events",
+        "body": {
+          "pageViewId": "6f1d2c3b-4a59-4e68-9d7c-8b9a0f1e2d3c",
+          "events": [
+            {
+              "token": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAyIiwicyI6IkxPQ0FMSVRZX1RPUCIsImwiOiI1ZjFlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDgiLCJrIjoiYmVuZ2FsdXJ1LWtvcmFtYW5nYWxhIiwibiI6MSwiYyI6IldFQiIsImlhdCI6MTc5NzQzMzIwMCwiZXhwIjoxNzk3NTE5NjAwfQ.ARNlwmeEHFaiUhpemznh6p_x6ODTul0bcSEWGKJ8cR4",
+              "type": "IMPRESSION"
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "A token is not valid",
+          "code": "invalid_token",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "notes": "forged, expired or another purpose: nothing in the batch counted"
+    },
+    "promotion-events.invalid_parameter": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/analytics/promotion-events"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "At most 10 events",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "notes": "more than 10 events or a malformed pageViewId"
+    },
+    "promotion-clicks.live": {
+      "shape": "PromotionClickLive",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/analytics/promotion-clicks",
+        "body": {
+          "token": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA3IiwicyI6IkFMRVJUX0VNQUlMIiwibCI6IjVmMWUwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAxMiIsImsiOiIiLCJuIjoxLCJjIjoiRU1BSUwiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTgwMDAyNTIwMH0.yKu21GLat4dMcxPMmb0DIxwt9x9G6UmcDk-odyaTipk",
+          "userAgent": "Mozilla/5.0",
+          "secFetchUser": "?1",
+          "method": "GET"
+        },
+        "auth": "edge"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "state": "LIVE",
+          "ref": "q7rnt2kb",
+          "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+          "citySlug": "bengaluru"
+        }
+      },
+      "requestShape": "PromotionClickRequest"
+    },
+    "promotion-clicks.gone": {
+      "shape": "PromotionClickGone",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/analytics/promotion-clicks",
+        "auth": "edge"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "state": "GONE",
+          "citySlug": "bengaluru"
+        }
+      }
+    },
+    "promotion-clicks.invalid_token": {
+      "shape": "problem:invalid_token:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/analytics/promotion-clicks",
+        "auth": "edge"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "This link is not valid",
+          "code": "invalid_token",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "notes": "the web still redirects to /",
+      "scenario": "promotion-clicks.invalid_token"
+    },
+    "internal.analytics.stats": {
+      "shape": "PlacementStats",
+      "request": {
+        "method": "GET",
+        "path": "/internal/analytics/placements/stats",
+        "query": {
+          "ids": "7a110000-0000-4000-8000-000000000002",
+          "from": "2026-12-15",
+          "to": "2026-12-16"
+        },
+        "auth": "service"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": [
+          {
+            "placementId": "7a110000-0000-4000-8000-000000000002",
+            "days": [
+              {
+                "day": "2026-12-15",
+                "impressions": 120,
+                "clicks": 7,
+                "leads": 1,
+                "eligible": true
+              },
+              {
+                "day": "2026-12-16",
+                "impressions": 98,
+                "clicks": 4,
+                "leads": 0,
+                "eligible": true
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "examples": {
+    "tokens": {
+      "secretEnv": "NIVAS_PROMOTION_TOKEN_SECRET",
+      "secretSource": "dev default (contains dev-only); override with the env var or scripts/env.sh",
+      "iat": 1797433200,
+      "webValid": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAyIiwicyI6IkxPQ0FMSVRZX1RPUCIsImwiOiI1ZjFlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDgiLCJrIjoiYmVuZ2FsdXJ1LWtvcmFtYW5nYWxhIiwibiI6MSwiYyI6IldFQiIsImlhdCI6MTc5NzQzMzIwMCwiZXhwIjoxNzk3NTE5NjAwfQ.vRNlwmeEHFaiUhpemznh6p_x6ODTul0bcSEWGKJ8cR4",
+      "webExpired": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAyIiwicyI6IkxPQ0FMSVRZX1RPUCIsImwiOiI1ZjFlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDgiLCJrIjoiYmVuZ2FsdXJ1LWtvcmFtYW5nYWxhIiwibiI6MSwiYyI6IldFQiIsImlhdCI6MTc5NzI2MDQwMCwiZXhwIjoxNzk3MzQ2ODAwfQ.HElvtCEbvQ_pV5Ytih2qhG5kb4zTbaKxi_hNt02lybY",
+      "forgedSignature": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAyIiwicyI6IkxPQ0FMSVRZX1RPUCIsImwiOiI1ZjFlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDgiLCJrIjoiYmVuZ2FsdXJ1LWtvcmFtYW5nYWxhIiwibiI6MSwiYyI6IldFQiIsImlhdCI6MTc5NzQzMzIwMCwiZXhwIjoxNzk3NTE5NjAwfQ.ARNlwmeEHFaiUhpemznh6p_x6ODTul0bcSEWGKJ8cR4",
+      "wrongSecret": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAyIiwicyI6IkxPQ0FMSVRZX1RPUCIsImwiOiI1ZjFlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDgiLCJrIjoiYmVuZ2FsdXJ1LWtvcmFtYW5nYWxhIiwibiI6MSwiYyI6IldFQiIsImlhdCI6MTc5NzQzMzIwMCwiZXhwIjoxNzk3NTE5NjAwfQ.pbxHe4J-R4aOSzXpWobYpoSZZfKLPniIPnpwIn9RPg8",
+      "wrongPurpose": "v1.eyJ1IjoidW5zdWIiLCJzIjoiU0VBUkNIIiwiaWQiOiI1YTdlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTgxMjk4NTIwMH0.wdNe8TsBS84_29hF1aaMUnfAOToU8RuD6l5YPi9eISo",
+      "email": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA3IiwicyI6IkFMRVJUX0VNQUlMIiwibCI6IjVmMWUwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAxMiIsImsiOiIiLCJuIjoxLCJjIjoiRU1BSUwiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTgwMDAyNTIwMH0.yKu21GLat4dMcxPMmb0DIxwt9x9G6UmcDk-odyaTipk",
+      "inApp": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA3IiwicyI6IkFMRVJUX0VNQUlMIiwibCI6IjVmMWUwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAxMiIsImsiOiIiLCJuIjoxLCJjIjoiSU5BUFAiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTc5NzUxOTYwMH0.Y51PTmrNFci6XYad8g-8Hq7AeH3Tmsn2zW6AJxJUN2k",
+      "note": "tokens use iat 2026-12-16T15:00:00Z, so WEB/INAPP ones have expired by the time anything runs; use `python3 scripts/contract/run.py --mint-promo ...` for fresh ones"
+    }
+  }
+}

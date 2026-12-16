@@ -1,0 +1,350 @@
+{
+  "formatVersion": 1,
+  "section": "3.17",
+  "title": "Internal messaging: OTP, SMS, email, templates",
+  "ticket": "QA1-H",
+  "generatedBy": "python3 scripts/contract/run.py --build-fixtures",
+  "fixtures": {
+    "internal.otp": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/internal/notifications/otp",
+        "body": {
+          "purpose": "SIGN_IN",
+          "channel": "SMS",
+          "address": "+919000000004",
+          "code": "123456",
+          "dedupeKey": "otp-6f1d2c3b"
+        },
+        "auth": "service"
+      },
+      "response": {
+        "status": 202,
+        "headers": {},
+        "body": null
+      },
+      "requestShape": "OtpSendRequest"
+    },
+    "internal.otp.sms_unavailable": {
+      "shape": "problem:sms_unavailable:503",
+      "request": {
+        "method": "POST",
+        "path": "/internal/notifications/otp",
+        "auth": "service"
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Service Unavailable",
+          "status": 503,
+          "detail": "SMS is not available",
+          "code": "sms_unavailable",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "notes": "otp-service stores the code and counts limits only on 202"
+    },
+    "internal.otp.destination_limited": {
+      "shape": "problem:destination_limited:429",
+      "request": {
+        "method": "POST",
+        "path": "/internal/notifications/otp",
+        "auth": "service"
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Too Many Requests",
+          "status": 429,
+          "detail": "Too many codes to this number",
+          "code": "destination_limited",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "internal.otp.destination_limited"
+    }
+  },
+  "examples": {
+    "templates": [
+      {
+        "id": "otp.sign_in",
+        "producer": "otp (BE3-07)",
+        "channels": [
+          "SMS",
+          "EMAIL",
+          "WHATSAPP"
+        ],
+        "category": "TRANSACTIONAL"
+      },
+      {
+        "id": "otp.verify_phone",
+        "producer": "otp (BE3-07)",
+        "channels": [
+          "SMS",
+          "EMAIL",
+          "WHATSAPP"
+        ],
+        "category": "TRANSACTIONAL"
+      },
+      {
+        "id": "otp.lead_contact",
+        "producer": "otp (BE3-07)",
+        "channels": [
+          "SMS",
+          "EMAIL",
+          "WHATSAPP"
+        ],
+        "category": "TRANSACTIONAL"
+      },
+      {
+        "id": "auth.password_reset_email",
+        "producer": "identity (BE3-02)",
+        "channels": [
+          "EMAIL"
+        ],
+        "category": "TRANSACTIONAL"
+      },
+      {
+        "id": "auth.password_reset_sms",
+        "producer": "identity (BE3-02)",
+        "channels": [
+          "SMS"
+        ],
+        "category": "TRANSACTIONAL"
+      },
+      {
+        "id": "auth.email_verify",
+        "producer": "identity (BE3-16)",
+        "channels": [
+          "EMAIL"
+        ],
+        "category": "TRANSACTIONAL"
+      },
+      {
+        "id": "auth.welcome",
+        "producer": "identity (BE3-16)",
+        "channels": [
+          "EMAIL"
+        ],
+        "category": "TRANSACTIONAL"
+      },
+      {
+        "id": "auth.password_changed",
+        "producer": "identity (BE3-16)",
+        "channels": [
+          "EMAIL"
+        ],
+        "category": "SECURITY"
+      },
+      {
+        "id": "auth.contact_changed",
+        "producer": "identity (BE3-16)",
+        "channels": [
+          "EMAIL"
+        ],
+        "category": "SECURITY"
+      },
+      {
+        "id": "lead.new",
+        "producer": "lead (BE3-04)",
+        "channels": [
+          "IN_APP",
+          "EMAIL",
+          "SMS",
+          "WHATSAPP"
+        ],
+        "category": "TRANSACTIONAL"
+      },
+      {
+        "id": "lead.contact_revealed",
+        "producer": "lead (BE3-04)",
+        "channels": [
+          "IN_APP",
+          "EMAIL",
+          "SMS",
+          "WHATSAPP"
+        ],
+        "category": "TRANSACTIONAL"
+      },
+      {
+        "id": "lead.enquiry_sent",
+        "producer": "lead (BE3-17)",
+        "channels": [
+          "IN_APP",
+          "EMAIL"
+        ],
+        "category": "TRANSACTIONAL"
+      },
+      {
+        "id": "saved_search.alert",
+        "producer": "engagement (BE3-10)",
+        "channels": [
+          "IN_APP",
+          "EMAIL"
+        ],
+        "category": "ALERTS"
+      },
+      {
+        "id": "shortlist.price_drop",
+        "producer": "engagement (BE3-19)",
+        "channels": [
+          "IN_APP",
+          "EMAIL"
+        ],
+        "category": "ALERTS"
+      },
+      {
+        "id": "listing.live",
+        "producer": "listing (BE1-19)",
+        "channels": [
+          "IN_APP",
+          "EMAIL"
+        ],
+        "category": "LISTING_UPDATES"
+      },
+      {
+        "id": "listing.expiring",
+        "producer": "listing (BE1-19)",
+        "channels": [
+          "IN_APP",
+          "EMAIL"
+        ],
+        "category": "LISTING_UPDATES"
+      },
+      {
+        "id": "listing.expired",
+        "producer": "listing (BE1-19)",
+        "channels": [
+          "IN_APP",
+          "EMAIL"
+        ],
+        "category": "LISTING_UPDATES"
+      },
+      {
+        "id": "moderation.takedown",
+        "producer": "listing (BE1-15)",
+        "channels": [
+          "IN_APP",
+          "EMAIL"
+        ],
+        "category": "TRANSACTIONAL"
+      },
+      {
+        "id": "moderation.report_outcome",
+        "producer": "listing (BE1-15)",
+        "channels": [
+          "IN_APP"
+        ],
+        "category": "TRANSACTIONAL"
+      },
+      {
+        "id": "moderation.report_received",
+        "producer": "listing (BE1-11)",
+        "channels": [
+          "IN_APP"
+        ],
+        "category": "TRANSACTIONAL"
+      },
+      {
+        "id": "billing.receipt",
+        "producer": "monetization (BE2-19)",
+        "channels": [
+          "EMAIL",
+          "IN_APP"
+        ],
+        "category": "TRANSACTIONAL"
+      },
+      {
+        "id": "billing.plan_expiring",
+        "producer": "monetization (BE2-22)",
+        "channels": [
+          "EMAIL",
+          "IN_APP"
+        ],
+        "category": "LISTING_UPDATES"
+      },
+      {
+        "id": "billing.quota_reached",
+        "producer": "monetization (BE2-22)",
+        "channels": [
+          "EMAIL",
+          "IN_APP"
+        ],
+        "category": "LISTING_UPDATES"
+      },
+      {
+        "id": "billing.boost_started",
+        "producer": "monetization (BE2-22)",
+        "channels": [
+          "EMAIL",
+          "IN_APP"
+        ],
+        "category": "LISTING_UPDATES"
+      },
+      {
+        "id": "billing.boost_ended",
+        "producer": "monetization (BE2-22)",
+        "channels": [
+          "EMAIL",
+          "IN_APP"
+        ],
+        "category": "LISTING_UPDATES"
+      },
+      {
+        "id": "billing.refund_issued",
+        "producer": "monetization (BE2-19)",
+        "channels": [
+          "EMAIL",
+          "IN_APP"
+        ],
+        "category": "TRANSACTIONAL"
+      },
+      {
+        "id": "seller.weekly_digest",
+        "producer": "analytics (BE2-28)",
+        "channels": [
+          "EMAIL"
+        ],
+        "category": "LISTING_UPDATES"
+      }
+    ],
+    "templateAliases": {
+      "saved-search.alert": "saved_search.alert"
+    },
+    "smsProviderRequest": {
+      "method": "POST",
+      "path": "/v1/Accounts/qa1-dev-sid/Sms/send.json",
+      "auth": "basic",
+      "form": {
+        "From": "NIVASI",
+        "To": "+919000000004",
+        "Body": "123456 is your Nivas sign-in code. It expires in 10 minutes.",
+        "DltEntityId": "1101000000000000001",
+        "DltTemplateId": "1107000000000000001",
+        "StatusCallback": "http://localhost:8080/api/v1/notifications/sms/status?t=v1.eyJ1Ijoic21zY2IifQ.c2ln"
+      },
+      "note": "Exotel-shaped; base URL NIVAS_SMS_BASE_URL (the QA1-I stub on :9119 locally). Fake number and ids."
+    },
+    "alertEmailHeaders": {
+      "From": "Nivas <alerts@nivas.example>",
+      "Message-ID": "<de11e000-0000-4000-8000-000000000001@nivas.example>",
+      "Content-Type": "multipart/alternative; boundary=qa1",
+      "List-Unsubscribe": "<http://localhost:3000/alerts/unsubscribe/one-click?t=v1.x.y>, <mailto:unsubscribe@nivas.example>",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"
+    },
+    "transactionalEmailHeaders": {
+      "From": "Nivas <hello@nivas.example>",
+      "Message-ID": "<de11e000-0000-4000-8000-000000000002@nivas.example>",
+      "Content-Type": "multipart/alternative; boundary=qa1"
+    }
+  }
+}
