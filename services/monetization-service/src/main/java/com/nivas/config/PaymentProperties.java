@@ -33,5 +33,15 @@ public record PaymentProperties(
         String keySecret,
 
         /** How long an unpaid order holds its coupon redemption before being swept. */
-        @NotNull @DefaultValue("30m") Duration orderTtl) {
+        @NotNull @DefaultValue("30m") Duration orderTtl,
+
+        /**
+         * The paid-plans switch ({@code NIVAS_PAID_PLANS_ENABLED}, DEC-04). Off
+         * by default: until a real gateway has passed UAT, checkout of any
+         * priced package answers 409 {@code paid_plans_disabled}. The free
+         * plan is unaffected. Local compose, the demo stack and the ITs turn
+         * it on with the mock gateway; the production guard refuses it on
+         * with the mock anywhere but local and test.
+         */
+        @DefaultValue("false") boolean paidPlansEnabled) {
 }

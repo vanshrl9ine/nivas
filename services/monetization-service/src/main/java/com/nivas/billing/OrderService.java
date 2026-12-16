@@ -81,6 +81,7 @@ public class OrderService {
     private final InvoiceService invoiceService;
     private final InvoiceRepository invoiceRepository;
     private final OutboxRecorder outbox;
+    private final SaleGate saleGate;
     private final Clock clock;
 
     private final Counter paidCounter;
@@ -91,7 +92,8 @@ public class OrderService {
     public OrderService(PaymentOrderRepository orderRepository, PaymentEventRecorder eventRecorder,
             ListingLookup listings, PaymentGateway gateway, BillingService billingService,
             PlacementService placementService, CouponService couponService, InvoiceService invoiceService,
-            InvoiceRepository invoiceRepository, OutboxRecorder outbox, Clock clock, MeterRegistry meterRegistry) {
+            InvoiceRepository invoiceRepository, OutboxRecorder outbox, SaleGate saleGate, Clock clock,
+            MeterRegistry meterRegistry) {
         this.orderRepository = orderRepository;
         this.eventRecorder = eventRecorder;
         this.listings = listings;
@@ -102,6 +104,7 @@ public class OrderService {
         this.invoiceService = invoiceService;
         this.invoiceRepository = invoiceRepository;
         this.outbox = outbox;
+        this.saleGate = saleGate;
         this.clock = clock;
 
         this.paidCounter = Counter.builder("nivas.payments.fulfilled")
@@ -127,6 +130,11 @@ public class OrderService {
     @Transactional
     public CheckoutResponse checkout(UUID userId, CheckoutRequest request) {
         SalesPackage salesPackage = billingService.requirePackage(request.packageCode());
+
+        // Before anything else: a package whose surface is not delivered, or a
+        // priced one while paid plans are off, is not for sale at all, whoever
+        // asks and for whichever listing (PL-10, DEC-04).
+        saleGate.requireBuyable(salesPackage);
 
         if (salesPackage.isFree()) {
             throw new BadRequestException(

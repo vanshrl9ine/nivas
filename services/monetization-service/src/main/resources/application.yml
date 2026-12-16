@@ -73,6 +73,17 @@ nivas:
     gateway: ${NIVAS_PAYMENT_GATEWAY:mock}
     webhook-secret: ${NIVAS_WEBHOOK_SECRET:dev-only-webhook-secret-change-me}
     order-ttl: 30m
+    # DEC-04: paid plans stay off until a real gateway has passed UAT. While
+    # off, checkout of a priced package is 409 paid_plans_disabled; the free
+    # plan is unaffected. Local compose, the demo stack and the ITs set it true.
+    paid-plans-enabled: ${NIVAS_PAID_PLANS_ENABLED:false}
+  # The surface delivery gate (PL-10, DEC-12). A package is on sale only when
+  # every surface it books is in this list; ALERT_EMAIL also needs real email
+  # (smtp). Serving and counting ignore it. Add a surface only after its UAT
+  # passes; one that misses the cycle stays out and its package stays off sale.
+  placements:
+    surfaces-live: ${NIVAS_PLACEMENT_SURFACES_LIVE:CITY_HOME_HERO,CITY_HOME_FEATURED,NATIONAL_HOME_HERO}
+    email-provider: ${NIVAS_EMAIL_PROVIDER:logging}
   billing:
     # The seller of record's state. A buyer in the same state is charged
     # CGST + SGST; anyone else IGST.

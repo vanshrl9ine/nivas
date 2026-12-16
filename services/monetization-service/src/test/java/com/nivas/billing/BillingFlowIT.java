@@ -298,8 +298,10 @@ class BillingFlowIT {
         publishListing(listing, owner, 1, PropertyStatus.ACTIVE, "Ownerville");
         await().atMost(Duration.ofSeconds(30)).until(() -> listingStatus(listing) != null);
 
+        // A boost that is on sale under the default delivery gate, so the
+        // refusal is about ownership and not about the package (PlacementGateIT).
         var response = post("/api/v1/checkout", UUID.randomUUID(), Role.OWNER,
-                Map.of("packageCode", "BOOST_SEARCH", "propertyId", listing.toString()));
+                Map.of("packageCode", "BOOST_CITY_HOME", "propertyId", listing.toString()));
         assertThat(response.getStatusCode().value()).isEqualTo(403);
     }
 
