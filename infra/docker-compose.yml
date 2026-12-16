@@ -317,6 +317,8 @@ services:
       NIVAS_REDIS_HOST: "redis"
       NIVAS_JWKS_URI: "http://identity-service:8081/.well-known/jwks.json"
       NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
+      # The price outlier check reads search-service's price stats (BE1-18).
+      NIVAS_SEARCH_URL: "http://search-service:8083"
       NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/listing"
       # Passed through only when set (shell or --env-file); unset keeps the service default.
       NIVAS_ENV: ${NIVAS_ENV:-local}

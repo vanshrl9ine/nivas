@@ -114,6 +114,11 @@ public final class PropertyDtos {
              * out on create: false; on update: unchanged.
              */
             Boolean conquestOptOut,
+            /**
+             * Warnings the seller has seen and confirmed (F-26): {@code PRICE_OUTLIER}
+             * publishes an outlier price and flags it for review.
+             */
+            @Size(max = 5) List<@Size(max = 32) String> confirmWarnings,
 
             /** Defaults to READY_TO_MOVE when a seller does not say. */
             PossessionStatus possessionStatus,

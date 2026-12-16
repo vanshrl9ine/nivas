@@ -34,6 +34,17 @@ public class ListingFlags {
                 propertyId, code, detail, Timestamp.from(at));
     }
 
+    /** Raises {@code code} unless the listing already has it open (BE1-18). */
+    public void raiseOnce(UUID propertyId, String code, String detail, Instant at) {
+        jdbc.update("""
+                INSERT INTO listing_flags (property_id, code, detail, created_at)
+                SELECT ?, ?, ?, ?
+                WHERE NOT EXISTS (SELECT 1 FROM listing_flags
+                                  WHERE property_id = ? AND code = ? AND resolved_at IS NULL)
+                """, propertyId, code, detail == null || detail.length() <= 240 ? detail : detail.substring(0, 240),
+                Timestamp.from(at), propertyId, code);
+    }
+
     public void acknowledge(UUID propertyId, Instant at) {
         jdbc.update("UPDATE listing_flags SET acknowledged_at = ? WHERE property_id = ? AND resolved_at IS NULL "
                 + "AND acknowledged_at IS NULL", Timestamp.from(at), propertyId);
