@@ -119,6 +119,21 @@ class GatewayRoutingTest {
         assertThat(response.body()).contains("\"code\":\"not_found\"");
     }
 
+    /** PM-20: the browser's own viewer id reaches the services, and a cross-origin page may send it. */
+    @Test
+    void viewerIdIsAllowedAndPassedThrough() throws Exception {
+        String viewer = "2f1c6a5e-8f43-4d55-9d3e-0b8d6a3e1f11";
+        HttpResponse<String> response = send("GET", "/api/v1/properties/11111111-1111-1111-1111-111111111111",
+                Map.of("X-Viewer-Id", viewer));
+        assertThat(response.body().split("\\|", -1)[4]).isEqualTo(viewer);
+
+        HttpResponse<String> preflight = send("OPTIONS", "/api/v1/properties/11111111-1111-1111-1111-111111111111",
+                Map.of("Origin", "http://localhost:3000", "Access-Control-Request-Method", "GET",
+                        "Access-Control-Request-Headers", "x-viewer-id"));
+        assertThat(preflight.headers().firstValue("Access-Control-Allow-Headers"))
+                .hasValueSatisfying(allowed -> assertThat(allowed.toLowerCase()).contains("x-viewer-id"));
+    }
+
     @Test
     void clientCannotSpoofItsAddress() throws Exception {
         HttpResponse<String> response = send("GET", "/api/v1/search",
@@ -162,14 +177,15 @@ class GatewayRoutingTest {
         return client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    /** Answers {@code name|x-forwarded-for|x-request-id|origin}. */
+    /** Answers {@code name|x-forwarded-for|x-request-id|origin|x-viewer-id}. */
     private static HttpServer stub(String name) {
         try {
             HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
             server.createContext("/", exchange -> {
                 var h = exchange.getRequestHeaders();
                 String body = String.join("|", name, value(h.getFirst("X-Forwarded-For")),
-                        value(h.getFirst("X-Request-Id")), value(h.getFirst("Origin")));
+                        value(h.getFirst("X-Request-Id")), value(h.getFirst("Origin")),
+                        value(h.getFirst("X-Viewer-Id")));
                 byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                 exchange.sendResponseHeaders(200, bytes.length);
                 exchange.getResponseBody().write(bytes);
