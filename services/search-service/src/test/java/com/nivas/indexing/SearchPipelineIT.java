@@ -424,8 +424,7 @@ class SearchPipelineIT {
     }
 
     /**
-     * DEC-45 (awaiting the tech director's ruling): a size above 12 is capped,
-     * not refused. Kept apart so a contrary ruling changes only this test.
+     * DEC-60 (the ruling on DEC-45): a size above 12 is capped, not refused.
      */
     @Test
     void similarSizeAboveTwelveIsCapped() {

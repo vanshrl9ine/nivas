@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import com.nivas.common.SignedTokens;
 
-/** How long each channel's promotion token stays countable (§A4.7, DEC-41). */
+/** How long each channel's promotion token stays countable (§A4.7, DEC-59). */
 class PromotionTokensTest {
 
     private static final Instant NOW = Instant.parse("2026-12-16T10:00:00Z");
@@ -32,8 +32,7 @@ class PromotionTokensTest {
     }
 
     /**
-     * DEC-41, a contract deviation awaiting the tech director's ruling (§A4.7
-     * says 24 h). Kept apart so a contrary ruling changes only this test.
+     * DEC-59 (the ruling on DEC-41): INAPP tokens last 30 days, like EMAIL.
      */
     @Test
     void anInAppTokenLastsAsLongAsTheEmails() {

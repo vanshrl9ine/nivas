@@ -98,11 +98,9 @@ public class DiscoveryController {
      * (F-05). Below 1, {@code size} is {@code invalid_parameter}. An unknown or no
      * longer live listing answers {@code []}.
      *
-     * <p>Above 12, {@code size} is capped rather than refused (DEC-45, a contract
-     * deviation awaiting the tech director's ruling; qa1's fixture expects 400).
-     * This parameter is the only place that decides it: to refuse instead, add
-     * {@code @Max(PropertyDiscoveryService.MAX_SIMILAR)} next to {@code @Min(1)};
-     * the only test to change is {@code SearchPipelineIT.similarSizeAboveTwelveIsCapped}.
+     * <p>Above 12, {@code size} is capped rather than refused; below 1 or not a
+     * number it is 400 {@code invalid_parameter} (DEC-60, the tech director's
+     * ruling on DEC-45).
      */
     @GetMapping("/properties/{propertyId}/similar")
     @Operation(summary = "Live listings comparable to this one in the same city, by text, distance and price")
