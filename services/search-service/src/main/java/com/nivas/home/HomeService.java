@@ -21,11 +21,14 @@ import com.nivas.home.dto.HomeDtos.HomePage;
 import com.nivas.home.dto.HomeDtos.HomeSection;
 import com.nivas.places.PlacesClient;
 import com.nivas.placement.PlacementClient;
+import com.nivas.promoted.PromotedSurface;
+import com.nivas.promoted.PromotionTokens;
 import com.nivas.search.PropertyDiscoveryService;
 import com.nivas.search.PropertyQueryBuilder;
 import com.nivas.search.PropertySummaryMapper;
 import com.nivas.search.document.PropertyDocument;
 import com.nivas.search.dto.SearchDtos.PropertySummary;
+import com.nivas.search.dto.SearchDtos.Promotion;
 import com.nivas.web.SearchApiException;
 
 import co.elastic.clients.elasticsearch._types.FieldValue;
@@ -49,9 +52,12 @@ public class HomeService {
     private final ElasticsearchOperations operations;
     private final PlacesClient places;
     private final PropertyQueryBuilder queryBuilder;
+    private final PromotionTokens tokens;
 
     public HomeService(PlacementClient placements, PropertyDiscoveryService discoveryService,
-            ElasticsearchOperations operations, PlacesClient places, PropertyQueryBuilder queryBuilder) {
+            ElasticsearchOperations operations, PlacesClient places, PropertyQueryBuilder queryBuilder,
+            PromotionTokens tokens) {
+        this.tokens = tokens;
         this.placements = placements;
         this.discoveryService = discoveryService;
         this.operations = operations;
@@ -69,8 +75,8 @@ public class HomeService {
     public HomePage national() {
         List<HomeSection> sections = new ArrayList<>();
 
-        List<PropertySummary> hero = byIds(
-                placements.live(PlacementClient.NATIONAL_HOME_HERO, null).listingIds());
+        List<PropertySummary> hero = promoted(PlacementClient.NATIONAL_HOME_HERO, "",
+                placements.live(PlacementClient.NATIONAL_HOME_HERO, null));
         if (!hero.isEmpty()) {
             sections.add(new HomeSection("hero", "Featured across India", "PROMOTED", hero));
         }
@@ -116,7 +122,7 @@ public class HomeService {
 
         List<HomeSection> sections = new ArrayList<>();
 
-        List<PropertySummary> hero = byIds(heroSlots.listingIds());
+        List<PropertySummary> hero = promoted(PlacementClient.CITY_HOME_HERO, slug, heroSlots);
 
         if (takenOver && !hero.isEmpty()) {
             sections.add(new HomeSection("takeover",
@@ -134,8 +140,8 @@ public class HomeService {
             sections.add(new HomeSection("hero", "Featured in " + label, "PROMOTED", hero));
         }
 
-        List<PropertySummary> featured = byIds(
-                placements.live(PlacementClient.CITY_HOME_FEATURED, slug).listingIds());
+        List<PropertySummary> featured = promoted(PlacementClient.CITY_HOME_FEATURED, slug,
+                placements.live(PlacementClient.CITY_HOME_FEATURED, slug));
         if (!featured.isEmpty()) {
             sections.add(new HomeSection("featured", "Promoted in " + label, "PROMOTED", featured));
         }
@@ -154,6 +160,34 @@ public class HomeService {
     }
 
     // -- helpers -------------------------------------------------------------
+
+    /**
+     * The live listings of a home surface, each with its {@code promotion}
+     * block (BE2-15, §3.4): surface, position in the section, creative slot,
+     * placement id and a WEB {@code promo} token, so the web counts home
+     * impressions through the same beacon as every other paid card. A listing
+     * monetization did not name a placement for (an older monetization) is
+     * still shown, without a block, and so is never counted.
+     */
+    private List<PropertySummary> promoted(String surface, String scopeKey, PlacementClient.LivePlacements slots) {
+        List<PropertySummary> listings = byIds(slots.listingIds());
+        if (listings.isEmpty()) {
+            return listings;
+        }
+        Map<String, PlacementClient.LivePlacement> byListing = new java.util.HashMap<>();
+        slots.placements().forEach(p -> byListing.putIfAbsent(p.listingId().toString(), p));
+
+        List<PropertySummary> out = new ArrayList<>(listings.size());
+        for (PropertySummary listing : listings) {
+            int position = out.size() + 1;
+            PlacementClient.LivePlacement placement = byListing.get(listing.id());
+            out.add(placement == null ? listing : listing.withPromotion(new Promotion(surface, position,
+                    PromotedSurface.creativeSlot(surface, position), placement.placementId().toString(),
+                    tokens.sign(placement.placementId(), surface, placement.listingId(), scopeKey, position,
+                            PromotionTokens.Channel.WEB))));
+        }
+        return out;
+    }
 
     /** Hydrates listing ids from the index, preserving the order given. */
     private List<PropertySummary> byIds(List<UUID> ids) {

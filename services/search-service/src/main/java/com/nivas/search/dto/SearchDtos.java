@@ -324,7 +324,42 @@ public final class SearchDtos {
             Instant publishedAt,
             /** Kilometres from the requested point; null unless the search had one. */
             Double distanceKm,
-            Double score) {
+            Double score,
+            /**
+             * Set only on a paid card on the home pages (BE2-15, §3.4); left out
+             * of the JSON everywhere else, so organic responses do not change.
+             */
+            @com.fasterxml.jackson.annotation.JsonInclude(
+                    com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Promotion promotion) {
+
+        public PropertySummary(String id, String ref, String slug, String title, String citySlug, String city,
+                String localitySlug, String localityUrlSlug, String localityName, String sellerType,
+                String listingType, String propertyType, BigDecimal price, BigDecimal pricePerSqft, Short bedrooms,
+                Short bathrooms, Integer carpetAreaSqft, Integer areaSqft, String furnishing, Double latitude,
+                Double longitude, Boolean verified, String possessionStatus, BigDecimal priceDropPercent,
+                Integer imageCount, String coverImageUrl, Long viewCount, Instant publishedAt, Double distanceKm,
+                Double score) {
+            this(id, ref, slug, title, citySlug, city, localitySlug, localityUrlSlug, localityName, sellerType,
+                    listingType, propertyType, price, pricePerSqft, bedrooms, bathrooms, carpetAreaSqft, areaSqft,
+                    furnishing, latitude, longitude, verified, possessionStatus, priceDropPercent, imageCount,
+                    coverImageUrl, viewCount, publishedAt, distanceKm, score, null);
+        }
+
+        public PropertySummary withPromotion(Promotion value) {
+            return new PropertySummary(id, ref, slug, title, citySlug, city, localitySlug, localityUrlSlug,
+                    localityName, sellerType, listingType, propertyType, price, pricePerSqft, bedrooms, bathrooms,
+                    carpetAreaSqft, areaSqft, furnishing, latitude, longitude, verified, possessionStatus,
+                    priceDropPercent, imageCount, coverImageUrl, viewCount, publishedAt, distanceKm, score, value);
+        }
+    }
+
+    /**
+     * What makes a card a paid one, for counting (§3.10/§3.11): the surface and
+     * slot it was shown in and a signed {@code promo} token naming the
+     * placement. Carries nothing about the seller or the viewer.
+     */
+    public record Promotion(String surface, int position, String creativeSlot, String placementId,
+            String impressionToken) {
     }
 
     /**
