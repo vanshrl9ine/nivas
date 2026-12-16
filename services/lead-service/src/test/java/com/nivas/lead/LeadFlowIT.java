@@ -190,11 +190,22 @@ class LeadFlowIT {
                 WHERE payload -> 'payload' ->> 'leadId' = ?
                    OR payload -> 'payload' -> 'params' ->> 'leadId' = ?
                 ORDER BY id""", leadId, leadId);
-        assertThat(outbox).hasSize(4);
+        assertThat(outbox).hasSize(6);
         assertThat(outbox.get(0))
                 .containsEntry("topic", Topics.LEAD)
                 .containsEntry("event_type", EventTypes.LEAD_CREATED)
                 .containsEntry("aggregate_id", listingId.toString());
+        // BE3-17: the signed-in seeker's receipt, in the app and by email: nothing about the seller, not even
+        // the seller's own title.
+        assertThat(outbox.subList(4, 6)).extracting(row -> (String) row.get("payload")).satisfiesExactly(
+                inApp -> assertThat(inApp).contains("\"channel\": \"IN_APP\"",
+                        "\"dedupeKey\": \"lead:" + leadId + ":enquiry_sent\""),
+                email -> assertThat(email).contains("\"channel\": \"EMAIL\"",
+                        "\"dedupeKey\": \"lead:" + leadId + ":enquiry_sent:email\""));
+        assertThat(outbox.subList(4, 6)).allSatisfy(row -> assertThat((String) row.get("payload"))
+                .contains("\"template\": \"lead.enquiry_sent\"", "\"recipientId\": \"" + seekerId + "\"",
+                        "\"city\": \"Bengaluru\"")
+                .doesNotContain(ownerId.toString(), "2BHK in Indiranagar", "leadPhone", "asha@example.test"));
         assertThat((String) outbox.get(0).get("payload"))
                 .contains(ownerId.toString(), seekerId.toString(), "2BHK in Indiranagar")
                 // Contact details stay in lead-service.

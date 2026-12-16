@@ -198,6 +198,7 @@ public class LeadService {
                 .attributed(LeadEvent.Source.ENQUIRY, phoneVerified, PromotionTokens.check(request.promotionToken()));
         Lead saved = leadRepository.saveAndFlush(lead);
         events.created(saved);
+        events.enquirySent(saved);
         log.info("Lead {} captured for listing {}", saved.getId(), listing.getId());
         return new Accepted(saved, true, false);
     }

@@ -85,6 +85,43 @@ class LeadEventsTest {
                                 "lead:" + lead.getId() + ":revealed:sms"));
     }
 
+    /** BE3-17: the signed-in seeker's receipt names the place, never the seller or the seller's title. */
+    @Test
+    void aSignedInSeekerGetsAReceiptInTheAppAndByEmail() {
+        Lead lead = lead("Meera", "+919812300001", "Hello");
+        when(lead.getListing().getLocalityName()).thenReturn("Baner");
+        when(lead.getListing().getRef()).thenReturn("NVB4NER01");
+
+        events.enquirySent(lead);
+
+        ArgumentCaptor<Object> requests = ArgumentCaptor.forClass(Object.class);
+        verify(outbox, times(2)).record(eq(Topics.NOTIFICATION), anyString(), eq(lead.getId().toString()),
+                anyLong(), requests.capture());
+        assertThat(requests.getAllValues()).map(NotificationRequested.class::cast)
+                .extracting(NotificationRequested::channel, NotificationRequested::dedupeKey)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("IN_APP", "lead:" + lead.getId() + ":enquiry_sent"),
+                        org.assertj.core.groups.Tuple.tuple("EMAIL", "lead:" + lead.getId() + ":enquiry_sent:email"));
+        assertThat(requests.getAllValues()).map(NotificationRequested.class::cast).allSatisfy(request -> {
+            assertThat(request.template()).isEqualTo("lead.enquiry_sent");
+            assertThat(request.recipientId()).isEqualTo(lead.getSeekerId());
+            assertThat(request.params()).containsEntry("listingTitle", "Home in Baner").containsEntry("city", "Pune")
+                    .containsEntry("ref", "NVB4NER01").containsEntry("url", "/properties/NVB4NER01")
+                    .doesNotContainKeys("leadName", "leadPhone", "message")
+                    .doesNotContainValue("2 BHK in Baner").doesNotContainValue(owner.toString());
+        });
+    }
+
+    @Test
+    void anAnonymousEnquiryHasNoOneToSendAReceiptTo() {
+        ListingRef listing = mock(ListingRef.class);
+        Lead lead = new Lead(listing, null, "Meera", "m@example.test", "+919812300001", "Hi", null, null, "k");
+
+        events.enquirySent(lead);
+
+        org.mockito.Mockito.verifyNoInteractions(outbox);
+    }
+
     @Test
     void aBuyerWithoutANameOrPhoneIsStillAnnounced() {
         Map<String, String> params = LeadEvents.sellerAlertParams(lead("  ", null, " "));
