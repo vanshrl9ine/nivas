@@ -560,6 +560,10 @@ public class PropertyService {
                     ? com.nivas.contracts.listing.AddressVisibility.PUBLIC
                     : com.nivas.contracts.listing.AddressVisibility.PRIVATE);
         }
+        // F-46 (BE1-22): left out means unchanged, and today's behaviour on a new listing.
+        property.setContactSettings(
+                request.contactPreference() != null ? request.contactPreference() : property.getContactPreference(),
+                request.conquestOptOut() != null ? request.conquestOptOut() : property.isConquestOptOut());
 
         Set<Amenity> amenities = request.amenities() == null ? EnumSet.noneOf(Amenity.class) : request.amenities();
         property.replaceAmenities(amenities);

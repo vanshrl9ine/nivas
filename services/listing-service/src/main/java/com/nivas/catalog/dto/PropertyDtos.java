@@ -104,6 +104,16 @@ public final class PropertyDtos {
              * update: unchanged.
              */
             AddressVisibility addressVisibility,
+            /**
+             * F-46: ENQUIRY_ONLY sellers never have their number revealed. Left
+             * out on create: PHONE_AND_ENQUIRY; on update: unchanged.
+             */
+            ContactPreference contactPreference,
+            /**
+             * F-46: no competitors' promoted homes on this listing's page. Left
+             * out on create: false; on update: unchanged.
+             */
+            Boolean conquestOptOut,
 
             /** Defaults to READY_TO_MOVE when a seller does not say. */
             PossessionStatus possessionStatus,

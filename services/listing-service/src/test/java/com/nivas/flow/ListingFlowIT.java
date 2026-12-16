@@ -910,6 +910,41 @@ class ListingFlowIT {
         assertThat(goLive(UUID.fromString(created.get("id").asString())).getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
+    /** BE1-22 (F-46, UAT-239 listing part): enquiries-only and the conquest opt-out travel everywhere. */
+    @Test
+    void contactSettingsReachTheDetailTheSnapshotAndTheContactLookup() {
+        UUID id = create();
+        JsonNode created = http.get().uri("/api/v1/properties/{id}/manage", id).header("Authorization", ownerToken)
+                .retrieve().body(JsonNode.class);
+        assertThat(created.get("contactPreference").asString()).isEqualTo("PHONE_AND_ENQUIRY");
+        assertThat(created.get("conquestOptOut").asBoolean()).isFalse();
+        assertThat(goLive(id).getStatusCode()).isEqualTo(HttpStatus.OK);
+        String ref = jdbc.queryForObject("SELECT public_ref FROM properties WHERE id = ?", String.class, id);
+
+        JsonNode updated = put(id, Map.of("contactPreference", "ENQUIRY_ONLY", "conquestOptOut", true));
+        assertThat(updated.get("contactPreference").asString()).isEqualTo("ENQUIRY_ONLY");
+        assertThat(updated.get("conquestOptOut").asBoolean()).isTrue();
+        JsonNode snapshot = latestSnapshot(id);
+        assertThat(snapshot.get("contactPreference").asString()).isEqualTo("ENQUIRY_ONLY");
+        assertThat(snapshot.get("conquestOptOut").asBoolean()).isTrue();
+        assertThat(http.get().uri("/api/v1/seo/listings/{ref}", ref).retrieve().body(JsonNode.class)
+                .get("contactPreference").asString()).isEqualTo("ENQUIRY_ONLY");
+        assertThat(http.get().uri("/internal/listings/{id}/contact", id)
+                .header("Authorization", TestTokens.bearer(TestTokens.service("lead-service")))
+                .retrieve().body(JsonNode.class).get("contactPreference").asString()).isEqualTo("ENQUIRY_ONLY");
+
+        // Leaving them out of a later edit keeps them; an unknown value is refused.
+        JsonNode kept = put(id, Map.of("title", "Bright 2 BHK near the metro, newly painted"));
+        assertThat(kept.get("contactPreference").asString()).isEqualTo("ENQUIRY_ONLY");
+        assertThat(kept.get("conquestOptOut").asBoolean()).isTrue();
+        var unknown = http.put().uri("/api/v1/properties/{id}", id).header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), Map.of("contactPreference", "PIGEON")))
+                .retrieve().toEntity(JsonNode.class);
+        assertThat(unknown.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(put(id, Map.of("contactPreference", "PHONE_AND_ENQUIRY", "conquestOptOut", false))
+                .get("contactPreference").asString()).isEqualTo("PHONE_AND_ENQUIRY");
+    }
+
     private org.springframework.http.ResponseEntity<Void> beacon(UUID id, String viewerId, String userAgent,
             String token) {
         var request = http.post().uri("/api/v1/properties/{id}/views", id).header("X-Viewer-Id", viewerId)
