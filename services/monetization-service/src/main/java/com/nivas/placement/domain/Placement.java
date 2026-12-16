@@ -89,6 +89,13 @@ public class Placement extends AuditableEntity {
     @Column(name = "moved_from")
     private UUID movedFrom;
 
+    /**
+     * The first day not delivered because the listing is held for review
+     * (DEC-96); null when not paused. The placement keeps its slot meanwhile.
+     */
+    @Column(name = "paused_from")
+    private LocalDate pausedFrom;
+
     /** Why a placement was released early. */
     public enum ReleaseReason {
         /** Its listing stopped being ACTIVE. */
@@ -138,6 +145,39 @@ public class Placement extends AuditableEntity {
         this.status = PlacementStatus.MOVED;
         this.movedOn = day;
         return true;
+    }
+
+    /**
+     * Pauses delivery from {@code day} while the listing is held (DEC-96). An
+     * ACTIVE placement only; one already paused keeps its first held day.
+     *
+     * @return whether this call paused it
+     */
+    public boolean pause(LocalDate day) {
+        if (status != PlacementStatus.ACTIVE || pausedFrom != null) {
+            return false;
+        }
+        this.pausedFrom = day;
+        return true;
+    }
+
+    /** Ends a pause (restore, release, move). */
+    public void endPause() {
+        this.pausedFrom = null;
+    }
+
+    public LocalDate getPausedFrom() {
+        return pausedFrom;
+    }
+
+    /** Booked days in [{@code from}, {@code until}) within the period. */
+    public int daysBetween(LocalDate from, LocalDate until) {
+        if (startsOn == null || endsOn == null || from == null || until == null) {
+            return 0;
+        }
+        LocalDate start = from.isAfter(startsOn) ? from : startsOn;
+        LocalDate end = until.isBefore(endsOn) ? until : endsOn;
+        return start.isBefore(end) ? (int) java.time.temporal.ChronoUnit.DAYS.between(start, end) : 0;
     }
 
     /** The first day not run, when it was released or moved before its end; null otherwise. */

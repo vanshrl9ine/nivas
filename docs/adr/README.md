@@ -17,3 +17,5 @@ usually a decision nobody actually made.
 | [0006](0006-placement-slots.md) | Promotion is slot inventory, enforced by an exclusion constraint |
 | [0007](0007-payments-and-webhooks.md) | Payments: a gateway port, and the webhook as the only source of truth |
 | [0008](0008-microservices.md) | Splitting the monolith into services: database per service, events that carry state, verified tokens everywhere |
+| [0009](0009-promoted-placement-serving-and-counting.md) | Promoted placements: monetization sells, search serves with the organic query as a filter, analytics counts with signed tokens and no personal data |
+| [0010](0010-vendor-adapters-and-media-storage.md) | Vendor adapters behind ports, off by default and refused in production as stand-ins; photos through presigned upload and server-side re-encoding |

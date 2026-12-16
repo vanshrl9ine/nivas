@@ -47,6 +47,11 @@ management:
     health:
       probes:
         enabled: true
+      group:
+        readiness:
+          # "payments: enabled|disabled" only; never a gateway, key or secret (§A5.0).
+          include: readinessState,payments
+          show-details: always
   metrics:
     tags:
       application: ${spring.application.name}

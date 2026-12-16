@@ -58,6 +58,99 @@ fallback. The index is still derived: `POST /api/v1/admin/index/rebuild` on
 search pages every listing out of `listing-service` into a fresh index and swaps
 an alias, so it can be thrown away and rebuilt at any time.
 
+## Service map
+
+| Service | Port | Owns (data and behaviour) | Database | Publishes | Consumes |
+| --- | --- | --- | --- | --- | --- |
+| gateway | 8080 | Routing, CORS, edge rate limits, edge trust | — (Redis) | — | — |
+| identity | 8081 | Accounts, sign-in, tokens and JWKS, password reset, email verification, admin audit, account deletion | `identity` | `nivas.user.v1`, `nivas.notification.v1` | — |
+| listing | 8082 | Listings and their lifecycle, places registry, SEO and sitemap feed, reports and moderation, photo uploads, view counts | `listing` | `nivas.listing.v1`, `nivas.listing-views.v1`, `nivas.notification.v1` | user, billing (entitlements) |
+| search | 8083 | Search, home sections, trending, map search, price stats, promoted serving | — (Elasticsearch, derived) | — | listing, listing-views |
+| lead | 8084 | Enquiries, contact reveals, seller CRM | `lead` | `nivas.lead.v1`, `nivas.notification.v1` | user, listing |
+| engagement | 8085 | Shortlist, saved searches and alerts, price drops, locality reviews | `engagement` | `nivas.notification.v1` | listing, listing-views, user |
+| monetization | 8086 | Packages, checkout, orders, payments, invoices and credit notes, entitlements, placement inventory | `monetization` | `nivas.billing.v1`, `nivas.notification.v1` | listing |
+| analytics | 8087 | Seller statistics, promotion counting, lead attribution, the weekly digest | `analytics` | `nivas.notification.v1` (digest) | listing, listing-views, lead, promotion |
+| notification | 8088 | In-app inbox, email, SMS, preferences, OTP delivery | `notification` | `nivas.promotion.v1` (email impressions) | notification, user |
+| otp | 8089 | One-time codes: generate, rate limit, verify | — (Redis) | — | — |
+
+Ports are the `NIVAS_PORT` defaults. Each service owns its database and its
+Flyway history; no service reads another's tables.
+
+## Internal calls
+
+`/internal/**` is closed at the gateway (404) and, in every service, needs a
+service token (client credentials from identity, `NIVAS_CLIENT_SECRET` and
+`NIVAS_TOKEN_URI`) rather than a user token. Every call has a timeout, and the
+caller degrades as listed.
+
+| Caller → callee | Call | Used for | When the callee fails |
+| --- | --- | --- | --- |
+| search → listing | `GET /internal/places` | Cities, localities, aliases for search and SEO buckets (BE2-02) | Cached copy, stale on error |
+| search → listing | `GET /internal/localities` | Locality directory | Cached copy |
+| search → listing | `GET /internal/listings/snapshots` | Index rebuild, paged | Rebuild fails; the live alias is untouched |
+| search → monetization | `GET /internal/placements/live?surface&scope` | Promoted serving and home pages | 300 ms timeout and circuit breaker; slots empty |
+| engagement → search | `POST /internal/search` | Matching homes for saved-search alerts | Alert run retried next cycle |
+| engagement → search | `POST /internal/search/promoted` | The alert's sponsored home (ALERT_EMAIL) | Alert goes out without the sponsor |
+| engagement → listing | `GET /internal/listings/{id}`, `GET /internal/localities/{slug}` | Replica miss; locality reviews | Falls back to the replica, or 503 |
+| lead → listing | `GET /internal/listings/{id}/contact` | Owner, status, contact preference and address for a reveal (§3.13) | Reveal 503 `temporarily_unavailable` (fails closed) |
+| lead → listing | `GET /internal/listings/{id}` | Replica miss on an enquiry | 503 |
+| listing → search | `GET /internal/search/price-stats` | F-26 price outlier check | Check skipped |
+| monetization → listing | `GET /internal/listings/{id}` | A boost bought seconds after publishing, before the replica caught up | Checkout 409 or 503 |
+| monetization → analytics | `GET /internal/analytics/placements/stats` | The seller's placement report | "Figures temporarily unavailable" |
+| identity → otp, lead → otp | `POST /internal/otp/send`, `POST /internal/otp/verify` | Sign-in, phone verification, lead OTP | 503 `sms_unavailable` |
+| otp → notification | `POST /internal/notifications/otp` | Synchronous OTP send (§A5.2) | 503 `sms_unavailable`; no code stored |
+| operator → identity | `POST /internal/users/republish` | Replica backfill (launch runbook) | Re-run |
+| operator → monetization | `GET /internal/placements/by-listing/{id}` | Placements panel in seller analytics | Panel empty |
+
+Not internal, but server-to-server: the website's `/r/[token]` route calls
+`POST /api/v1/analytics/promotion-clicks` with the edge key (edge-only write,
+below).
+
+## Events and topics
+
+Every event goes out through the outbox of the service that owns the change
+(view beacons excepted: they go straight to Kafka, as a lost view is
+acceptable) and is consumed through an inbox table (exactly-once effect). Keys preserve
+per-aggregate order; consumers ignore unknown fields (`EventCodec`,
+`FAIL_ON_UNKNOWN_PROPERTIES=false`) and older versions. Poison messages go to
+`<topic>.DLT`.
+
+| Topic | Key | Events | Producer | Consumers |
+| --- | --- | --- | --- | --- |
+| `nivas.listing.v1` | listing id | `listing.changed` (`ListingSnapshot`, the public projection: a PRIVATE address has no street line and 2-dp coordinates) | listing | search, lead, engagement, monetization, analytics |
+| `nivas.listing-views.v1` | listing id | `listing.viewed` | listing | search (trending), analytics, engagement (recently viewed) |
+| `nivas.user.v1` | user id | `user.registered`, `user.updated` (`UserChanged`, including `enabled` and `emailVerified`) | identity | listing, lead, engagement, notification |
+| `nivas.lead.v1` | lead id | `lead.created`, `lead.updated` (`LeadEvent`, with `source` ENQUIRY or CONTACT_REVEAL, `phoneVerified`, `promotionToken`) | lead | analytics |
+| `nivas.billing.v1` | user id | `billing.order-paid`, `billing.entitlement-changed` | monetization | listing (quota) |
+| `nivas.notification.v1` | recipient id | `notification.requested` (commands: template id, channel, params, dedupe key) | identity, listing, lead, engagement, monetization, analytics | notification |
+| `nivas.promotion.v1` | placement id | `promotion.recorded` (`PromotionEvent`: IMPRESSION or CLICK; WEB, INAPP, EMAIL) | notification (email impressions) | analytics |
+
+Create `nivas.promotion.v1` before launch where the cluster does not auto-create
+topics (launch-ops OPS-4).
+
+## Migrations per service
+
+Each service runs Flyway on start-up over `classpath:db/messaging` (the shared
+outbox and inbox, `V0_1`) and its own `classpath:db/migration`. Applied
+migrations are never edited (DEC-93); a fix that must run before an applied one
+gets an intermediate number (`V1_1`, `V7_2`). One owner per service writes its
+migrations.
+
+| Service | Migrations (round 1 → round 2) |
+| --- | --- |
+| listing | V1 schema · V2 localities · V3 entitlement versions · V4 deferrable image positions · V5 expiry reminders · V6 cities, place slugs, aliases · V7 public ref, listing number, closed time · V7_1 ref backfill (Java) · V7_2 seller profile fields · V7_3 sitemap index · V8 verified reset · V9 reports · V10 media uploads · V11 moderation · V12 privacy and RERA (`address_visibility`, `contact_preference`, `conquest_opt_out`, PIN prefixes) · V13 Jaipur · V13_1 server-side GA `listing_published` |
+| monetization | V1 schema · V2 refunds · V3 entitlement versions · V4 verified-only webhook event ids · V5 launch catalogue · V6 scope keys to slugs · V7 placement release and credit notes · V8 checkout idempotency · V9 gateway order fields and expiry · V10 placement moves · V11 billing details and GST · V12 billing notices · V13 GA purchases · V14 order closure and admin audit · V15 review-hold pauses |
+| analytics | V1 schema · V2 lead versions · V3 promotion counts (`promotion_seen`, `placement_daily`) · V4 listing status days · V5 weekly digest |
+| lead | V1 schema · V2 scoped idempotency keys · V3 user contacts · V4 contact reveals · V5 lead source and attribution · V6 enquiry notes · V7 listing ref for display |
+| identity | V1 schema · V2 password reset · V3 admin audit · V4 account deletion · V5 email verification and profile |
+| notification | V1 schema · V2 SMS provider status · V3 DEAD deliveries · V4 notification preferences |
+| engagement | V1 schema · V1_1 rename NONE frequencies · V2 alert frequency and channels · V3 alert sponsor exposures · V4 alert lease · V5 listing slug · V6 shortlist price alerts |
+
+search, otp and the gateway have no database. The search index is rebuilt from
+listing (`docs/runbooks/search-reindex.md`); round-1 data needs the one-off
+steps in `docs/runbooks/launch-backfill.md`. Deploy lead-service with a
+stop-start over its V5 (launch-ops OPS-6).
+
 ## The edge
 
 The gateway is the only public entry point. **Deploy the services so that they
@@ -73,6 +166,8 @@ removes any client-sent copy before routing.
 | Client address | Any client `X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `X-Forwarded-Host/Proto/Port` is replaced with the address the gateway saw. With `NIVAS_ENV=production` the `production` profile sets `server.forward-headers-strategy=native` and trusts `X-Forwarded-For` only from `NIVAS_LB_CIDR_REGEX` (required there), so users behind the load balancer do not share one bucket. |
 | Edge rate limit | 600 requests per minute per client IP (`NIVAS_EDGE_PERMITS`), fixed window in Redis, fails open. |
 | Trusted server-side rendering | The website's server sends `X-Nivas-Edge-Key: $NIVAS_INTERNAL_API_KEY`. When it equals the gateway's `NIVAS_EDGE_TRUSTED_KEY` (constant-time compare of SHA-256 digests), the request uses one shared bucket of `NIVAS_EDGE_TRUSTED_PERMITS` (30,000 per minute) and the service receives `X-Nivas-Edge-Trusted: true`; `RateLimitSubject` then returns `edge:trusted`, which `RateLimiter` never limits (anonymous per-IP service limits do not apply). The key is always stripped; a client-sent `X-Nivas-Edge-Trusted` is always dropped; a wrong key is simply untrusted and never logged. Unset key: feature off. |
+| Edge-only writes (DEC-88) | The edge key never lifts write limits, except for a fixed in-code allowlist (`EdgeFilter.EDGE_ONLY_WRITES`) of writes only the website's server makes: today only `POST /api/v1/analytics/promotion-clicks`. With the right key such a write is forwarded with `X-Nivas-Edge-Trusted: true` and gets its own bucket, keyed on the visitor address the web server forwards in `X-Nivas-Client-Ip` (honoured only with the key and only as a plain IP literal), `NIVAS_EDGE_CLICK_PERMITS` per minute (30); without that header all such clicks share `NIVAS_EDGE_CLICK_GLOBAL_PERMITS` (300). `X-Nivas-Client-Ip` is always stripped. A leaked key is bounded by analytics counting one click per signed token per 10 minutes. |
+| Service trust | `/internal/**` → 404 at the edge; inside, a service token is required (internal calls above). Services never trust identity headers: each validates the bearer token against identity's JWKS. |
 | Metrics | Actuator runs on `management.server.port` (`NIVAS_MANAGEMENT_PORT`, default 8180), which is never published. Prometheus scrapes the gateway there. The public port answers only `GET /actuator/health` with `{"status":"UP"}`. |
 
 ## Local stack
@@ -138,22 +233,25 @@ endpoints fail closed), a `dev-only`/`change-me` value refuses start-up, and
 `nivas.tokens.required-purposes` (per service) refuses start-up when a needed
 secret is missing.
 
-Production variables (all services take `NIVAS_ENV=production`; secrets come
-from the secret store, never from files in this repository):
+Every variable a service reads (all services also take `NIVAS_ENV`; secrets
+come from the secret store, never from files in this repository). The adapter
+and launch-switch variables of backlog §3.18 all default to off; the vendor
+variables have no production default:
 
 | Service | Variables |
 | --- | --- |
-| gateway | `NIVAS_ALLOWED_ORIGINS`, `NIVAS_EDGE_TRUSTED_KEY` (= web `NIVAS_INTERNAL_API_KEY`), `NIVAS_EDGE_TRUSTED_PERMITS`, `NIVAS_EDGE_PERMITS`, `NIVAS_LB_CIDR_REGEX`, `NIVAS_MANAGEMENT_PORT`, service URLs `NIVAS_<SERVICE>_URL` |
-| identity | `NIVAS_SIGNING_KEY`, `NIVAS_SIGNING_KEY_ID`, `NIVAS_CLIENT_<SERVICE>` (`{bcrypt}` hashes), `NIVAS_ADMIN_EMAILS` (optional) |
+| every service | `NIVAS_PORT`; with a database `NIVAS_DB_URL`, `NIVAS_DB_USER`, `NIVAS_DB_PASSWORD`; with Kafka `NIVAS_KAFKA_SERVERS`; with Redis `NIVAS_REDIS_HOST`, `NIVAS_REDIS_PORT`; `NIVAS_ALLOWED_ORIGINS` (CORS) |
+| gateway | `NIVAS_ALLOWED_ORIGINS`, `NIVAS_EDGE_TRUSTED_KEY` (= web `NIVAS_INTERNAL_API_KEY`), `NIVAS_EDGE_TRUSTED_PERMITS`, `NIVAS_EDGE_PERMITS`, `NIVAS_EDGE_CLICK_PERMITS`, `NIVAS_EDGE_CLICK_GLOBAL_PERMITS`, `NIVAS_LB_CIDR_REGEX`, `NIVAS_MANAGEMENT_PORT`, service URLs `NIVAS_<SERVICE>_URL` (`IDENTITY`, `LISTING`, `SEARCH`, `LEAD`, `ENGAGEMENT`, `MONETIZATION`, `ANALYTICS`, `NOTIFICATION`) |
+| identity | `NIVAS_SIGNING_KEY`, `NIVAS_SIGNING_KEY_ID`, `NIVAS_CLIENT_<SERVICE>` (`{bcrypt}` hashes), `NIVAS_ADMIN_EMAILS` (optional), `NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL` (true), `NIVAS_OTP_URL`, `NIVAS_LOGIN_FAILURES_PER_ACCOUNT` (10), `NIVAS_LOGIN_FAILURES_PER_IP` (50), `NIVAS_REGISTER_PER_IP_HOUR` (20) |
 | every service calling another | `NIVAS_CLIENT_SECRET`, `NIVAS_TOKEN_URI`, `NIVAS_JWKS_URI` |
 | otp | `NIVAS_OTP_PEPPER` |
-| listing | `NIVAS_MEDIA_UPLOADS_ENABLED`, `NIVAS_MEDIA_S3_ENDPOINT/REGION/PATH_STYLE/ACCESS_KEY/SECRET_KEY`, `NIVAS_MEDIA_BUCKET_UPLOADS`, `NIVAS_MEDIA_BUCKET_PUBLIC`, `NIVAS_MEDIA_BASE_URL`, `NIVAS_MEDIA_ORPHAN_TTL`, `NIVAS_IMAGE_URL_HOSTS`, `NIVAS_RERA_REQUIRED_STATES`, `NIVAS_REPORT_ACK_SLA`, `NIVAS_GA_MP_ENABLED`, `NIVAS_GA_MEASUREMENT_ID`, `NIVAS_GA_API_SECRET`, `NIVAS_GA_MP_BASE_URL` |
-| search | `NIVAS_PROMOTION_TOKEN_SECRET` (+ `_PREVIOUS`), `NIVAS_TRENDING_MIN_VIEWS`, `NIVAS_TRENDING_MIN_LISTINGS` |
-| analytics | `NIVAS_PROMOTION_TOKEN_SECRET` (+ `_PREVIOUS`) |
-| lead | `NIVAS_LEAD_VERIFY_SECRET` (+ `_PREVIOUS`), `NIVAS_LEAD_OTP_REQUIRED` |
-| engagement | `NIVAS_UNSUBSCRIBE_TOKEN_SECRET` (+ `_PREVIOUS`), `NIVAS_ALERT_DIGEST_CRON` |
-| notification | `NIVAS_SITE_URL`, `NIVAS_POSTAL_ADDRESS`, `NIVAS_UNSUBSCRIBE_TOKEN_SECRET`, `NIVAS_SMS_CALLBACK_SECRET` (+ `_PREVIOUS`), `NIVAS_EMAIL_PROVIDER`, `NIVAS_SMTP_HOST/PORT/USERNAME/PASSWORD/STARTTLS`, `NIVAS_EMAIL_FROM`, `NIVAS_EMAIL_REPLY_TO`, `NIVAS_NOTIFY_MAX_ATTEMPTS`, `NIVAS_SMS_PROVIDER`, `NIVAS_SMS_BASE_URL`, `NIVAS_SMS_ACCOUNT_SID`, `NIVAS_SMS_API_KEY`, `NIVAS_SMS_API_TOKEN`, `NIVAS_SMS_SENDER_ID`, `NIVAS_SMS_DLT_ENTITY_ID`, `NIVAS_SMS_DLT_TEMPLATE_IDS`, `NIVAS_SMS_DAILY_CAP`, `NIVAS_WHATSAPP_ENABLED`, `NIVAS_WHATSAPP_API_BASE`, `NIVAS_WHATSAPP_PHONE_NUMBER_ID`, `NIVAS_WHATSAPP_TOKEN`, `NIVAS_WHATSAPP_APP_SECRET`, `NIVAS_WHATSAPP_TEMPLATES` |
-| monetization | `NIVAS_PAYMENT_GATEWAY`, `NIVAS_RAZORPAY_KEY_ID/KEY_SECRET/WEBHOOK_SECRET/BASE_URL`, `NIVAS_WEBHOOK_SECRET`, `NIVAS_PAID_PLANS_ENABLED`, `NIVAS_PLACEMENT_SURFACES_LIVE`, `NIVAS_EMAIL_PROVIDER`, `NIVAS_ORDER_PENDING_TTL`, `NIVAS_GSTIN`, `NIVAS_GST_STATE_CODE`, `NIVAS_LEGAL_NAME`, `NIVAS_REGISTERED_ADDRESS`, `NIVAS_GA_MP_ENABLED`, `NIVAS_GA_MEASUREMENT_ID`, `NIVAS_GA_API_SECRET`, `NIVAS_GA_MP_BASE_URL` |
+| listing | `NIVAS_MEDIA_UPLOADS_ENABLED`, `NIVAS_MEDIA_S3_ENDPOINT/PRESIGN_ENDPOINT/REGION/PATH_STYLE/ACCESS_KEY/SECRET_KEY`, `NIVAS_MEDIA_BUCKET_UPLOADS`, `NIVAS_MEDIA_BUCKET_PUBLIC`, `NIVAS_MEDIA_BASE_URL`, `NIVAS_MEDIA_ORPHAN_TTL`, `NIVAS_IMAGE_URL_HOSTS`, `NIVAS_RERA_REQUIRED_STATES`, `NIVAS_REPORT_ACK_SLA`, `NIVAS_GA_MP_ENABLED`, `NIVAS_GA_MEASUREMENT_ID`, `NIVAS_GA_API_SECRET`, `NIVAS_GA_MP_BASE_URL` |
+| search | `NIVAS_ES_URIS`, `NIVAS_LISTING_URL`, `NIVAS_MONETIZATION_URL`, `NIVAS_PROMOTION_TOKEN_SECRET` (+ `_PREVIOUS`), `NIVAS_TRENDING_MIN_VIEWS` (20), `NIVAS_TRENDING_MIN_LISTINGS` (4), `NIVAS_PROMOTED_TIMEOUT` (PT0.3S), `NIVAS_PROMOTED_PLACEMENT_CACHE_TTL` (PT30S), `NIVAS_PLACES_REFRESH` (PT5M) |
+| analytics | `NIVAS_PROMOTION_TOKEN_SECRET` (+ `_PREVIOUS`), `NIVAS_PROMOTION_IP_EVENTS_PER_MINUTE` (120), `NIVAS_WEEKLY_DIGEST_ENABLED` (true), `NIVAS_WEEKLY_DIGEST_CRON` (Monday 09:00 IST) |
+| lead | `NIVAS_LISTING_URL`, `NIVAS_OTP_URL`, `NIVAS_LEAD_VERIFY_SECRET` (+ `_PREVIOUS`), `NIVAS_LEAD_OTP_REQUIRED` (false), `NIVAS_SMS_PROVIDER` (read to tell whether phone OTP can work) |
+| engagement | `NIVAS_LISTING_URL`, `NIVAS_SEARCH_URL`, `NIVAS_UNSUBSCRIBE_TOKEN_SECRET` (+ `_PREVIOUS`), `NIVAS_ALERT_DIGEST_CRON` (daily 08:00 IST), `NIVAS_ALERT_WEEKLY_DAY` (MONDAY) |
+| notification | `NIVAS_SITE_URL`, `NIVAS_PUBLIC_API_URL` (unsubscribe and SMS callback links), `NIVAS_POSTAL_ADDRESS`, `NIVAS_UNSUBSCRIBE_TOKEN_SECRET`, `NIVAS_SMS_CALLBACK_SECRET` (+ `_PREVIOUS`), `NIVAS_LOG_OTP_CODES` (false; refused in production), `NIVAS_EMAIL_PROVIDER`, `NIVAS_SMTP_HOST/PORT/USERNAME/PASSWORD/STARTTLS/AUTH`, `NIVAS_EMAIL_FROM`, `NIVAS_EMAIL_REPLY_TO`, `NIVAS_NOTIFY_MAX_ATTEMPTS`, `NIVAS_SMS_PROVIDER`, `NIVAS_SMS_BASE_URL`, `NIVAS_SMS_ACCOUNT_SID`, `NIVAS_SMS_API_KEY`, `NIVAS_SMS_API_TOKEN`, `NIVAS_SMS_SENDER_ID`, `NIVAS_SMS_DLT_ENTITY_ID`, `NIVAS_SMS_DLT_TEMPLATE_IDS`, `NIVAS_SMS_DAILY_CAP`, `NIVAS_WHATSAPP_ENABLED`, `NIVAS_WHATSAPP_API_BASE`, `NIVAS_WHATSAPP_PHONE_NUMBER_ID`, `NIVAS_WHATSAPP_TOKEN`, `NIVAS_WHATSAPP_APP_SECRET`, `NIVAS_WHATSAPP_TEMPLATES` |
+| monetization | `NIVAS_LISTING_URL`, `NIVAS_ANALYTICS_URL`, `NIVAS_PAYMENT_GATEWAY` (`nivas.payments.gateway`), `NIVAS_RAZORPAY_KEY_ID/KEY_SECRET/WEBHOOK_SECRET/BASE_URL/CONNECT_TIMEOUT/READ_TIMEOUT`, `NIVAS_WEBHOOK_SECRET`, `NIVAS_WEBHOOK_MAX_BYTES` (64 KB), `NIVAS_REJECTED_WEBHOOKS_PER_MINUTE` (30), `NIVAS_PAID_PLANS_ENABLED`, `NIVAS_PLACEMENT_SURFACES_LIVE`, `NIVAS_EMAIL_PROVIDER`, `NIVAS_ORDER_PENDING_TTL` (PT30M), `NIVAS_ORDER_EXPIRY_INTERVAL` (PT1M), `NIVAS_ORDER_RECONCILE_AFTER` (PT2M), `NIVAS_ORDER_RECONCILE_INTERVAL` (PT5M), `NIVAS_GSTIN`, `NIVAS_GST_STATE_CODE`, `NIVAS_LEGAL_NAME`, `NIVAS_REGISTERED_ADDRESS`, `NIVAS_GA_MP_ENABLED`, `NIVAS_GA_MEASUREMENT_ID`, `NIVAS_GA_API_SECRET`, `NIVAS_GA_MP_BASE_URL` |
 
 ## The write path
 
@@ -271,6 +369,99 @@ is the ETag (`W/"places-v{n}"`) of `/api/v1/places/*` and `/api/v1/localities*`,
 which are `public, max-age=3600`, and the `version` of `/internal/places`
 (service token; read by search-service, with an additive `aliases` array).
 Listing writes validate `city` through the same directory.
+
+## Privacy rules
+
+These hold in every service and on the web; a change that weakens one needs a
+new decision.
+
+- **No seller phone in any public payload** (DEC-01). Listing, search, SEO and
+  snapshot payloads never carry a seller's phone or email. A number is revealed
+  only by `POST /properties/{id}/contact-reveal`, only to a signed-in user with
+  an OTP-verified phone, rate-limited, and every reveal is recorded as a lead.
+- **Only a verified number is ever revealed** (DEC-64). A seller whose current
+  phone is not OTP-verified is treated as having no phone: 403
+  `seller_enquiries_only`, no lead, no quota taken, and the address and WhatsApp
+  link are withheld with it. Enquiries stay open to every seller. A seller who
+  chose ENQUIRY_ONLY (F-46) is never revealed either.
+- **No phone number disguised as a RERA id** (DEC-82, DEC-82a). A RERA id is
+  shown and accepted only if it has a letter and a digit, uses letters, digits,
+  `/`, `-` and spaces, is 5–40 characters, and no run of neighbouring digit
+  groups reads as an Indian mobile number. The web and listing-service apply the
+  identical rule (API 400 `invalid_parameter`).
+- **The snapshot is the public projection.** With `addressVisibility=PRIVATE`
+  the street line is null and coordinates are rounded to 2 dp in every event and
+  public read; only the reveal (`/internal/listings/{id}/contact`, fails closed)
+  hands the address to a verified seeker.
+- **No personal data in URLs, logs, analytics or JSON-LD.** IDs in URLs are
+  random refs; logs mask addresses and never carry OTP codes, tokens, API keys
+  or presigned URLs; GA events (web and server-side) carry ids and categories,
+  never names, phones or emails; the server-side GA senders send only GA's own
+  client id, and only when the browser sent it with analytics consent.
+  Promotion counts hold a random page-view id for 48 h and nothing else about
+  the viewer.
+
+## Payments lifecycle
+
+monetization owns orders end to end ([ADR 0007](adr/0007-payments-and-webhooks.md),
+tech-design §A5.3, DEC-92).
+
+```
+PENDING ──captured──▶ PAID
+   │ └─declined / amount mismatch─▶ FAILED ──captured──▶ PAID
+   │                                  │ └─retry─▶ CANCELLED ("retried"; one retry per order)
+   ├─ TTL (NIVAS_ORDER_PENDING_TTL) ─▶ EXPIRED ◀─ TTL ─┘
+   └─ buyer cancels ─▶ CANCELLED
+```
+
+- **Only a verified webhook or a server-side reconciliation marks an order
+  paid.** Webhook event ids are claimed in the webhook's own transaction;
+  reconciliation asks the gateway about PENDING orders after 2 minutes, and
+  about orders closed unpaid within the last 24 h, at most hourly each.
+- **A capture that cannot be honoured is refunded, never stranded:** on an
+  EXPIRED, CANCELLED or retried order, when the slots sold while the buyer was
+  paying, or when the listing is no longer live (`listing_closed`, DEC-92 d).
+- **Coupons:** a declined or mismatched payment keeps its coupon use; the use is
+  released when the order expires or is cancelled, and moves to the new order on
+  a retry.
+- **On PAID,** in one transaction: entitlements or placements, a GST invoice,
+  `order.paid` and `entitlement.changed` on `nivas.billing.v1`, the buyer's
+  notices (IN_APP and EMAIL), and the server-side GA purchase when consented.
+- **Placements after payment** (DEC-55 as amended by DEC-96): a closed listing
+  releases its placements with a pro-rata credit note; a review hold pauses
+  them (slot kept, not served) and the held days are credited when the hold
+  ends; the end date never moves. An admin cancel requires a reason and is
+  written to `admin_audit`.
+- Paid plans are off (`NIVAS_PAID_PLANS_ENABLED=false`, 409
+  `paid_plans_disabled`) and each surface is off sale
+  (`NIVAS_PLACEMENT_SURFACES_LIVE`) until its UAT rows pass.
+
+## Launch runbook order
+
+1. **Secrets and vendors** in the production secret store (launch-ops OPS-2,
+   backlog §14): token and client secrets, SMTP (with SPF, DKIM and DMARC), SMS
+   provider and DLT ids, Razorpay live keys and webhook secret, S3 credentials
+   and buckets, the edge key. The production guard refuses to start without
+   them.
+2. **Kafka topics**, including `nivas.promotion.v1` if the cluster does not
+   auto-create (OPS-4).
+3. **Deploy and migrate**: every service applies its own migrations on start;
+   lead-service with a stop-start over V5 (OPS-6). A fresh production database
+   gets no demo or UAT data (DEC-07).
+4. **Backfill replicas and the index** (OPS-3): listing snapshot republish
+   (`docs/runbooks/launch-backfill.md`), user republish
+   (`POST /internal/users/republish`), wait for consumers to catch up, then the
+   search rebuild (`docs/runbooks/search-reindex.md`).
+5. **Smoke**: QA1-M read-only production smoke after every deploy; readiness
+   shows which adapters are enabled.
+6. **Switch features on one at a time**, each after its UAT rows pass on
+   staging: email (`NIVAS_EMAIL_PROVIDER=smtp`), SMS, photo uploads, paid plans
+   (`NIVAS_PAID_PLANS_ENABLED`, then `NEXT_PUBLIC_PAID_PLANS` after UAT-237),
+   then each placement surface into `NIVAS_PLACEMENT_SURFACES_LIVE` (OPS-5).
+   Server-side GA (`NIVAS_GA_MP_ENABLED`) once the GA4 property and its
+   conversions exist.
+7. **SEO and analytics last**: production domain, Search Console and sitemap
+   submission, GA4 settings (OPS-1).
 
 ## Where each store earns its place
 
