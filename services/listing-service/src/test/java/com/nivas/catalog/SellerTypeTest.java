@@ -67,4 +67,35 @@ class SellerTypeTest {
         assertThat(com.nivas.seller.SellerSummary.of(nameless).displayName()).isEqualTo("Agent");
         assertThat(com.nivas.seller.SellerSummary.of(null).displayName()).isEqualTo("Owner");
     }
+
+    @Test
+    @DisplayName("a phone number or an email typed as a name is never published")
+    void contactDetailsInTheNameAreDropped() {
+        assertThat(com.nivas.seller.SellerSummary.displayName("9876543210 Sharma", SellerType.OWNER))
+                .isEqualTo("Sharma");
+        assertThat(com.nivas.seller.SellerSummary.displayName("9876543210", SellerType.OWNER)).isEqualTo("Owner");
+        assertThat(com.nivas.seller.SellerSummary.displayName("priya@gmail.com", SellerType.AGENT))
+                .isEqualTo("Agent");
+        assertThat(com.nivas.seller.SellerSummary.displayName("Priya 98765 43210 Sharma", SellerType.OWNER))
+                .isEqualTo("Priya S.");
+        assertThat(com.nivas.seller.SellerSummary.displayName("Priya call:9876543210", SellerType.OWNER))
+                .isEqualTo("Priya");
+        assertThat(com.nivas.seller.SellerSummary.displayName("+91-98765-43210 a@b.in", SellerType.OWNER))
+                .isEqualTo("Owner");
+        // Unicode digits count as digits too.
+        assertThat(com.nivas.seller.SellerSummary.displayName("Ravi \u0669\u0668\u0667", SellerType.OWNER))
+                .isEqualTo("Ravi");
+    }
+
+    @Test
+    @DisplayName("an agent's RERA number is shown only when it looks like one")
+    void agentReraNumberMustLookLikeOne() {
+        SellerProfile agent = new SellerProfile(UUID.randomUUID());
+        agent.apply("Ravi Kumar", null, "AGENT", 1, true, "Southside Homes", "call 9876543210", "Karnataka");
+        assertThat(com.nivas.seller.SellerSummary.of(agent).reraNumber()).isNull();
+        agent.apply("Ravi Kumar", null, "AGENT", 2, true, "Southside Homes", "PRM/KA/RERA/1251/309/AG/180209/1",
+                "Karnataka");
+        assertThat(com.nivas.seller.SellerSummary.of(agent).reraNumber())
+                .isEqualTo("PRM/KA/RERA/1251/309/AG/180209/1");
+    }
 }

@@ -5,12 +5,15 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.nivas.catalog.PropertyRepository;
 import com.nivas.catalog.domain.Property;
+import com.nivas.config.CacheNames;
 
 /**
  * Re-emits the current snapshot of every listing through the outbox (B1-W1-4).
@@ -23,6 +26,11 @@ import com.nivas.catalog.domain.Property;
  * nothing looks edited. Runs in batches of {@value #BATCH}, one transaction
  * each, in id order, so a retry after a failure only repeats the work (each
  * repeat is just one more harmless version).
+ *
+ * <p>It also re-checks stored photo links on the way: a pasted link saved
+ * before links lost their query keeps its photo but loses the {@code ?...} and
+ * {@code #...} part (wave-2 privacy gate), so the republished snapshot, and every
+ * page built from it, no longer carries that seller-chosen text.
  */
 @Service
 public class SnapshotRepublisher {
@@ -35,44 +43,62 @@ public class SnapshotRepublisher {
     private final PropertyRepository properties;
     private final ListingSnapshots snapshots;
     private final TransactionTemplate transactions;
+    private final CacheManager caches;
 
     public SnapshotRepublisher(JdbcTemplate jdbc, PropertyRepository properties, ListingSnapshots snapshots,
-            TransactionTemplate transactions) {
+            TransactionTemplate transactions, CacheManager caches) {
         this.jdbc = jdbc;
         this.properties = properties;
         this.snapshots = snapshots;
         this.transactions = transactions;
+        this.caches = caches;
     }
 
     /** @return how many listings were republished */
     public long republishAll() {
         long total = 0;
+        long stripped = 0;
         // Postgres orders uuids as unsigned bytes; the nil uuid is below every id.
         UUID after = new UUID(0, 0);
         while (true) {
             UUID from = after;
-            List<UUID> ids = transactions.execute(status -> batch(from));
-            if (ids == null || ids.isEmpty()) {
+            Batch done = transactions.execute(status -> batch(from));
+            if (done == null || done.ids().isEmpty()) {
                 break;
             }
-            total += ids.size();
-            after = ids.getLast();
+            total += done.ids().size();
+            stripped += done.cleaned().size();
+            Cache details = caches.getCache(CacheNames.PROPERTY_DETAIL);
+            if (details != null) {
+                done.cleaned().forEach(details::evict);
+            }
+            after = done.ids().getLast();
         }
-        log.info("Republished the snapshots of {} listings", total);
+        log.info("Republished the snapshots of {} listings; removed the query from {} photo links", total,
+                stripped);
         return total;
     }
 
-    private List<UUID> batch(UUID after) {
+    /** @param cleaned listings whose photo links lost a query, once per link */
+    private record Batch(List<UUID> ids, List<UUID> cleaned) {
+    }
+
+    private Batch batch(UUID after) {
         List<UUID> ids = jdbc.queryForList("SELECT id FROM properties WHERE id > ? ORDER BY id LIMIT ?", UUID.class,
                 after, BATCH);
         if (ids.isEmpty()) {
-            return ids;
+            return new Batch(ids, List.of());
         }
-        jdbc.update("UPDATE properties SET version = version + 1 WHERE id = ANY (?)",
-                (Object) ids.toArray(UUID[]::new));
+        UUID[] batch = ids.toArray(UUID[]::new);
+        List<UUID> cleaned = jdbc.queryForList("""
+                UPDATE property_images SET url = substring(url FROM '^[^?#]*')
+                WHERE property_id = ANY (?) AND media_id IS NULL AND url ~ '[?#]'
+                RETURNING property_id
+                """, UUID.class, (Object) batch);
+        jdbc.update("UPDATE properties SET version = version + 1 WHERE id = ANY (?)", (Object) batch);
         for (Property property : properties.findAllById(ids)) {
             snapshots.publish(property);
         }
-        return ids;
+        return new Batch(ids, cleaned);
     }
 }

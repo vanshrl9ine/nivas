@@ -347,7 +347,18 @@ class ListingFlowIT {
                 Map.entry(Map.of("pincode", "5600"), "pincode"),
                 Map.entry(Map.of("floorNumber", -5), "floorNumber"),
                 Map.entry(Map.of("totalFloors", 0), "totalFloors"),
-                Map.entry(Map.of("builtUpAreaSqft", 100, "carpetAreaSqft", 2000), "builtUpAreaSqft"));
+                Map.entry(Map.of("builtUpAreaSqft", 100, "carpetAreaSqft", 2000), "builtUpAreaSqft"),
+                // Wave-2 privacy gate: a RERA id is a registration number, never free text.
+                Map.entry(Map.of("reraId", "call 9876543210"), "reraId"),
+                Map.entry(Map.of("reraId", "PRM/KA/RERA/9876543210"), "reraId"),
+                Map.entry(Map.of("reraId", "rera@seller.in"), "reraId"),
+                Map.entry(Map.of("reraId", "123456789"), "reraId"),
+                Map.entry(Map.of("reraId", "P51"), "reraId"),
+                // ...and a pasted photo link carries no seller-chosen query or fragment.
+                Map.entry(Map.of("images", List.of(Map.of("url", "https://cdn.test/1.jpg?c=9876543210"))),
+                        "images[0].url"),
+                Map.entry(Map.of("images", List.of(Map.of("url", "https://cdn.test/1.jpg#a@b.in"))),
+                        "images[0].url"));
         UUID existing = create();
         for (var c : cases) {
             var created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
@@ -360,12 +371,46 @@ class ListingFlowIT {
                         .as(c.toString()).contains(c.getValue());
             }
         }
-        // Plausible values still go through: a basement floor, a PIN code, equal areas.
+        // Plausible values still go through: a basement floor, a PIN code, equal areas, real RERA numbers.
         var fine = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
                 .body(listingBody(List.of("HTTPS://cdn.test/a.jpg"), Map.of("floorNumber", -1, "totalFloors", 4,
-                        "pincode", "560095", "builtUpAreaSqft", 900, "carpetAreaSqft", 900)))
+                        "pincode", "560095", "builtUpAreaSqft", 900, "carpetAreaSqft", 900,
+                        "reraId", "PRM/KA/RERA/1251/309/PR/180209/001539")))
                 .retrieve().toEntity(JsonNode.class);
         assertThat(fine.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(fine.getBody().get("reraId").asString()).isEqualTo("PRM/KA/RERA/1251/309/PR/180209/001539");
+        for (String rera : List.of("P51800012345", "UPRERAPRJ12345", "RAJ-P-2019-1234")) {
+            assertThat(put(existing, Map.of("reraId", rera)).get("reraId").asString()).isEqualTo(rera);
+        }
+        // An empty RERA field means none.
+        assertThat(put(existing, Map.of("reraId", "")).get("reraId").isNull()).isTrue();
+        var withQuery = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg?w=1600"))).retrieve().toEntity(JsonNode.class);
+        assertThat(withQuery.getBody().get("errors").get(0).get("code").asString()).isEqualTo("image_url_has_query");
+    }
+
+    /**
+     * Wave-2 privacy gate: a pasted link stored before the query rule keeps its
+     * photo but loses the seller-chosen query, on the next save and in the
+     * republish job, and the snapshot carries the clean link.
+     */
+    @Test
+    void storedPhotoLinksLoseTheirQuery() {
+        UUID saved = create();
+        UUID untouched = create();
+        jdbc.update("UPDATE property_images SET url = 'https://cdn.test/1.jpg?c=9876543210#me@x.in' "
+                + "WHERE property_id IN (?, ?)", saved, untouched);
+
+        JsonNode resaved = put(saved, Map.of("images",
+                List.of(Map.of("url", "https://cdn.test/1.jpg?c=9876543210#me@x.in"))));
+        assertThat(resaved.get("images").get(0).get("url").asString()).isEqualTo("https://cdn.test/1.jpg");
+
+        String adminToken = TestTokens.bearer(TestTokens.user(UUID.randomUUID(), Role.ADMIN));
+        assertThat(http.post().uri("/api/v1/admin/listings/snapshots/republish").header("Authorization", adminToken)
+                .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(jdbc.queryForList("SELECT url FROM property_images WHERE property_id IN (?, ?)", String.class,
+                saved, untouched)).containsOnly("https://cdn.test/1.jpg");
+        assertThat(latestSnapshot(untouched).toString()).doesNotContain("9876543210").doesNotContain("me@x.in");
     }
 
     /** API-2: concurrent publishes must not take a seller past their plan's limit. */

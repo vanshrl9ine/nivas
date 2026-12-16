@@ -492,7 +492,7 @@ public class PropertyService {
                 city.state(), request.pincode(), request.latitude(), request.longitude());
 
         property.setAvailableFrom(request.availableFrom());
-        property.setReraId(request.reraId());
+        property.setReraId(request.reraId() == null || request.reraId().isBlank() ? null : request.reraId().trim());
         property.updateAttributes(request.possessionStatus(), request.tenantPreference(), request.facing());
 
         Set<Amenity> amenities = request.amenities() == null ? EnumSet.noneOf(Amenity.class) : request.amenities();
