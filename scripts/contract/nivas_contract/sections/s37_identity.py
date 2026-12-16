@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..runner import LiveCheck
+from ..runner import LiveCheck, NotRun
 from ..schema import E164_IN_RE, Bool, Const, Int, Nullable, Obj, Str
 from .common import DATETIME, NO_STORE, UUID, err, fx
 from .data import USER_IDS
@@ -65,9 +65,13 @@ def _fixtures():
         errors=[{"field": "newPassword", "code": "too_short", "message": "Use at least 12 characters"}])
     F["auth.phone.request"] = fx("NoBody", 202, None, method="POST", path=f"{A}/me/phone/request", auth="U",
                                  req={"phone": "+919000000003"})
-    for code, status in [("phone_in_use", 409), ("rate_limited", 429), ("sms_unavailable", 503)]:
+    # Review B3-W1-3: the request step never says whether another account holds the number (202, no code sent);
+    # phone_in_use is answered only at verify, once the caller has proved they hold the handset.
+    for code, status in [("rate_limited", 429), ("sms_unavailable", 503)]:
         F[f"auth.phone.request.{code}"] = err(code, status, code.replace("_", " "), method="POST",
                                               path=f"{A}/me/phone/request", auth="U")
+    F["auth.phone.verify.phone_in_use"] = err("phone_in_use", 409, "This number is on another account",
+                                              method="POST", path=f"{A}/me/phone/verify", auth="U")
     F["auth.phone.verify"] = fx("Me", 200, _me(phoneVerified=True), method="POST", path=f"{A}/me/phone/verify",
                                 auth="U", req={"phone": "+919000000003", "code": "123456"}, private=True)
     F["auth.phone.verify.invalid_code"] = err("invalid_code", 400, "That code is not right", method="POST",
@@ -125,6 +129,22 @@ def c_me(ctx, a):
     a.cache(r, "private, no-store")
 
 
+def c_phone_request_taken(ctx, a):
+    """Review B3-W1-3: asking for a code for a number another account has verified is 202, like any number."""
+    owner = ctx.get("/auth/me", auth="owner").json or {}
+    phone = owner.get("phone") if owner.get("phoneVerified") else None
+    if not phone and ctx.fixture_refs:
+        phone = "+919000000003"  # the fixtures' verified number (auth.me.phone-only)
+    if not phone:
+        raise NotRun("the owner account needs a verified phone")
+    seeker = ctx.get("/auth/me", auth="seeker").json or {}
+    if seeker.get("id") == owner.get("id") and not ctx.fixture_refs:
+        raise NotRun("the owner and seeker accounts must differ")
+    r = ctx.request("POST", "/auth/me/phone/request", auth="seeker", body={"phone": phone})
+    a.status(r, 202)
+    a.that("phone_in_use" not in r.raw, "the request step tells the caller the number is taken")
+
+
 def c_reset_invalid(ctx, a):
     r = ctx.request("POST", "/auth/password/reset", body={"token": "qa1-not-a-token", "newPassword": "qa1-Long-pass-1234"})
     a.problem(r, 400, "invalid_token")
@@ -178,6 +198,8 @@ def c_noindex_everywhere(ctx, a):
 
 CHECKS = [
     LiveCheck("3.7.me-fields", "GET /auth/me adds hasPassword, sellerType, agency fields; private", c_me),
+    LiveCheck("3.7.phone-request-taken", "phone code request for another account's number -> 202 (B3-W1-3)",
+              c_phone_request_taken, writes=True),
     LiveCheck("3.7.password-reset-invalid", "reset with a bad token -> 400 invalid_token", c_reset_invalid),
     LiveCheck("3.7.password-forgot", "forgot password -> 202 {} (consumes the 5/hour budget)", c_forgot, writes=True),
     LiveCheck("3.7.admin-users-seeker", "admin users endpoint as seeker -> 403", c_admin_forbidden),

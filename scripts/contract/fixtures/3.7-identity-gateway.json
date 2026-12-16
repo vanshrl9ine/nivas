@@ -245,28 +245,6 @@
         "body": null
       }
     },
-    "auth.phone.request.phone_in_use": {
-      "shape": "problem:phone_in_use:409",
-      "request": {
-        "method": "POST",
-        "path": "/api/v1/auth/me/phone/request",
-        "auth": "U"
-      },
-      "response": {
-        "status": 409,
-        "headers": {
-          "Content-Type": "application/problem+json"
-        },
-        "body": {
-          "type": "about:blank",
-          "title": "Conflict",
-          "status": 409,
-          "detail": "phone in use",
-          "code": "phone_in_use",
-          "timestamp": "2026-12-16T15:00:00Z"
-        }
-      }
-    },
     "auth.phone.request.rate_limited": {
       "shape": "problem:rate_limited:429",
       "request": {
@@ -287,8 +265,7 @@
           "code": "rate_limited",
           "timestamp": "2026-12-16T15:00:00Z"
         }
-      },
-      "scenario": "auth.phone.request.rate_limited"
+      }
     },
     "auth.phone.request.sms_unavailable": {
       "shape": "problem:sms_unavailable:503",
@@ -312,6 +289,28 @@
         }
       },
       "scenario": "auth.phone.request.sms_unavailable"
+    },
+    "auth.phone.verify.phone_in_use": {
+      "shape": "problem:phone_in_use:409",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/me/phone/verify",
+        "auth": "U"
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Conflict",
+          "status": 409,
+          "detail": "This number is on another account",
+          "code": "phone_in_use",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
     },
     "auth.phone.verify": {
       "shape": "Me",
@@ -367,7 +366,8 @@
           "code": "invalid_code",
           "timestamp": "2026-12-16T15:00:00Z"
         }
-      }
+      },
+      "scenario": "auth.phone.verify.invalid_code"
     },
     "auth.login.rate_limited": {
       "shape": "problem:rate_limited:429",

@@ -54,6 +54,7 @@
   "3.6.crm-lead-fields": "BE3-09",
 
   "3.7.me-fields": "BE3-16",
+  "3.7.phone-request-taken": "B3-W1-3 (be3 73fd50a, not merged yet: 202 instead of 409 phone_in_use)",
   "3.7.password-reset-invalid": "BE3-02",
   "3.7.password-forgot": "BE3-02",
   "3.7.admin-users-seeker": "BE3-04 (+BE1-07 route)",

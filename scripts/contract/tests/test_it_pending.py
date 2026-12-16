@@ -33,7 +33,9 @@ class ItPendingTest(unittest.TestCase):
         self.assertTrue(tests, "no *ContractIT.java found")
         for key, ticket in entries().items():
             with self.subTest(key=key):
-                self.assertRegex(ticket, r"\b(BE|FE|QA)\d-\d\d\b", "the value names the ticket it waits on")
+                # a backlog ticket (BE2-19) or a review finding with its own fix (B1-W1-3)
+                self.assertRegex(ticket, r"\b((BE|FE|QA)\d-\d\d|B\d-W\d-\d+)\b",
+                                 "the value names the ticket it waits on")
                 cls, _, method = key.partition(".")
                 self.assertIn(cls, tests, "unknown test class")
                 if method != "*":
