@@ -112,8 +112,11 @@ public class BillingService {
             publishFreeTier(userId);
         });
 
+        // Concurrent first reads would otherwise race on the one-active index.
         SalesPackage free = requirePackage(FREE_PACKAGE_CODE);
-        return subscriptionRepository.save(new Subscription(userId, free, null, now));
+        subscriptionRepository.insertActiveIfAbsent(userId, free.getId(), now, now.plus(free.duration()));
+        return subscriptionRepository.findByUserIdAndStatus(userId, SubscriptionStatus.ACTIVE)
+                .orElseThrow(() -> new IllegalStateException("No active subscription for " + userId));
     }
 
     /**

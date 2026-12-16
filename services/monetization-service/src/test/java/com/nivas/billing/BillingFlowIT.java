@@ -410,6 +410,23 @@ class BillingFlowIT {
                 .isEqualTo("LISTING_5");
     }
 
+    /** API-7: a dashboard loading several widgets at once on first sign-in. */
+    @Test
+    void firstEntitlementReadsDoNotRace() throws Exception {
+        // A few rounds: one round of a race can pass by luck.
+        for (int round = 0; round < 5; round++) {
+            UUID seller = UUID.randomUUID();
+            List<Callable<ResponseEntity<JsonNode>>> reads = new ArrayList<>();
+            for (int i = 0; i < 8; i++) {
+                reads.add(() -> get("/api/v1/me/entitlements", seller));
+            }
+            assertThat(runTogether(reads)).allSatisfy(r -> assertThat(r.getStatusCode().value())
+                    .as("%s", r.getBody()).isEqualTo(200));
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM subscriptions WHERE user_id = ?", Long.class,
+                    seller)).isEqualTo(1);
+        }
+    }
+
     // -- expiry --------------------------------------------------------------
 
     @Test
