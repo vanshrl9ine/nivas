@@ -197,7 +197,7 @@ class PromotionCountingIT {
         beacon("not-a-uuid", BROWSER, ip, null, event(forged, "IMPRESSION"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("invalid_parameter"));
-        beacon(UUID.randomUUID().toString().replaceFirst("-4", "-1"), BROWSER, ip, null, event(good, "IMPRESSION"))
+        beacon(versionOne(UUID.randomUUID()), BROWSER, ip, null, event(good, "IMPRESSION"))
                 .andExpect(jsonPath("$.code").value("invalid_parameter"));
         beacon(UUID.randomUUID().toString(), BROWSER, ip, null).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("invalid_parameter"));
@@ -604,5 +604,12 @@ class PromotionCountingIT {
         NewTopic promotionTopic() {
             return TopicBuilder.name(Topics.PROMOTION).partitions(1).build();
         }
+    }
+
+    /** The same UUID with its version nibble set to 1 (index 14 of the canonical string), so it is never a v4. */
+    private static String versionOne(UUID uuid) {
+        StringBuilder text = new StringBuilder(uuid.toString());
+        text.setCharAt(14, '1');
+        return text.toString();
     }
 }
