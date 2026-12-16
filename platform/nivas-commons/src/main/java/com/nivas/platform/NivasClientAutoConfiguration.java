@@ -33,7 +33,7 @@ public class NivasClientAutoConfiguration {
     @ConditionalOnProperty(prefix = "nivas.client", name = "id")
     ServiceTokenProvider serviceTokenProvider(RestClient.Builder builder, ServiceClientProperties properties,
             Clock clock) {
-        return new ClientCredentialsTokenProvider(builder, properties.client(), clock);
+        return new ClientCredentialsTokenProvider(builder, properties.client(), properties.http(), clock);
     }
 
     @Bean

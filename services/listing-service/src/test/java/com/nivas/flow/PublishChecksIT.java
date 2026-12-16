@@ -10,6 +10,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
@@ -68,6 +69,8 @@ class PublishChecksIT {
     /** What the stand-in answers: status and body, or a stall past the time budget. */
     static final AtomicReference<String> STATS = new AtomicReference<>();
     static final AtomicReference<Map<String, String>> LAST_QUERY = new AtomicReference<>();
+    static final Set<String> SEARCH_PARAMETERS = Set.of("citySlug", "localitySlug", "listingType", "propertyType",
+            "bedrooms");
     static final HttpServer SEARCH = start();
 
     static HttpServer start() {
@@ -79,16 +82,19 @@ class PublishChecksIT {
                     String[] kv = pair.split("=", 2);
                     query.put(kv[0], kv.length > 1 ? kv[1] : "");
                 }
+                // Exactly the parameters search-service's InternalPriceStatsController reads; anything else is
+                // a contract mismatch it would silently ignore, so the stand-in refuses it.
+                boolean unknown = !SEARCH_PARAMETERS.containsAll(query.keySet());
                 query.put("authorization", String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
                 LAST_QUERY.set(query);
-                String body = STATS.get();
+                String body = unknown ? null : STATS.get();
                 if ("slow".equals(body)) {
                     sleep();
                     body = "{\"count\":6,\"median\":52000,\"p10\":40000,\"p90\":70000}";
                 }
                 byte[] bytes = (body == null ? "{\"code\":\"down\"}" : body).getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().add("Content-Type", "application/json");
-                exchange.sendResponseHeaders(body == null ? 503 : 200, bytes.length);
+                exchange.sendResponseHeaders(unknown ? 400 : body == null ? 503 : 200, bytes.length);
                 exchange.getResponseBody().write(bytes);
                 exchange.close();
             });
@@ -179,6 +185,11 @@ class PublishChecksIT {
         UUID titled = create(owner, Map.of("title", "2 BHK, call 9876543210"));
         assertThat(status(owner, titled, "PENDING_REVIEW").getBody().get("errors").get(0).get("field").asString())
                 .isEqualTo("title");
+        // And photo captions (review B1-W3-6).
+        UUID captioned = create(owner, Map.of("images", List.of(Map.of("url", "https://cdn.test/1.jpg"),
+                Map.of("url", "https://cdn.test/2.jpg", "caption", "Balcony. WhatsApp 98765 43210"))));
+        assertThat(status(owner, captioned, "PENDING_REVIEW").getBody().get("errors").get(0).get("field")
+                .asString()).isEqualTo("images[1].caption");
     }
 
     @Test
@@ -224,6 +235,31 @@ class PublishChecksIT {
                 "PENDING_REVIEW").getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
+    /** Review B1-W3-7: plots have no bedrooms, so their size and the property type tell them apart. */
+    @Test
+    void plotsInOneLayoutAreNotTheSameHome() {
+        User owner = user(Role.OWNER);
+        Map<String, Object> plot = new HashMap<>(Map.of("localityId", koramangala, "listingType", "SALE",
+                "propertyType", "PLOT", "title", "Corner plot in a gated layout", "price", 4500000,
+                "carpetAreaSqft", 1200));
+        plot.put("bedrooms", null);
+        plot.put("bathrooms", null);
+        live(owner, plot);
+
+        Map<String, Object> nextPlot = new HashMap<>(plot);
+        nextPlot.put("carpetAreaSqft", 1500);
+        nextPlot.put("price", 4600000);
+        assertThat(status(owner, create(owner, nextPlot), "PENDING_REVIEW").getStatusCode()).isEqualTo(HttpStatus.OK);
+        Map<String, Object> shop = new HashMap<>(plot);
+        shop.put("propertyType", "SHOP");
+        shop.put("title", "Shop on the layout's main road");
+        assertThat(status(owner, create(owner, shop), "PENDING_REVIEW").getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        var samePlot = status(owner, create(owner, plot), "PENDING_REVIEW");
+        assertThat(samePlot.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(samePlot.getBody().get("errors").get(0).get("code").asString()).isEqualTo("duplicate_own_listing");
+    }
+
     @Test
     void anotherSellersCopiedDescriptionGoesLiveAndIsFlagged() {
         User first = user(Role.OWNER);
@@ -257,7 +293,7 @@ class PublishChecksIT {
         assertThat(warned.getBody().get("warnings").get(0).get("median").asInt()).isEqualTo(52000);
         Map<String, String> asked = LAST_QUERY.get();
         assertThat(asked).containsEntry("citySlug", "bengaluru").containsEntry("localitySlug", "bengaluru-koramangala")
-                .containsEntry("listingType", "RENT").containsEntry("propertyTypes", "APARTMENT")
+                .containsEntry("listingType", "RENT").containsEntry("propertyType", "APARTMENT")
                 .containsEntry("bedrooms", "3");
         assertThat(asked.get("authorization")).startsWith("Bearer ");
 

@@ -3,9 +3,14 @@ package com.nivas.client;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
@@ -20,22 +25,30 @@ import tools.jackson.databind.JsonNode;
  * one per call. The refresh margin keeps a token from expiring in flight.
  *
  * <p>A lock rather than {@code synchronized}: callers run on virtual threads, and
- * blocking I/O inside a monitor would pin the carrier thread.
+ * blocking I/O inside a monitor would pin the carrier thread. The token
+ * endpoint is called with the {@code nivas.http} connect and read timeouts, so a
+ * hung identity-service cannot hold callers (and the lock) indefinitely.
  */
 public class ClientCredentialsTokenProvider implements ServiceTokenProvider {
 
+    private static final Logger log = LoggerFactory.getLogger(ClientCredentialsTokenProvider.class);
     private static final Duration REFRESH_MARGIN = Duration.ofSeconds(30);
 
     private final RestClient restClient;
     private final ServiceClientProperties.Client client;
     private final Clock clock;
     private final ReentrantLock lock = new ReentrantLock();
+    private final AtomicBoolean refreshing = new AtomicBoolean();
 
     private volatile String token;
     private volatile Instant expiresAt = Instant.EPOCH;
 
-    public ClientCredentialsTokenProvider(RestClient.Builder builder, ServiceClientProperties.Client client, Clock clock) {
-        this.restClient = builder.build();
+    public ClientCredentialsTokenProvider(RestClient.Builder builder, ServiceClientProperties.Client client,
+            ServiceClientProperties.Timeouts timeouts, Clock clock) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(timeouts.connectTimeout());
+        factory.setReadTimeout(timeouts.readTimeout());
+        this.restClient = builder.clone().requestFactory(factory).build();
         this.client = client;
         this.clock = clock;
     }
@@ -54,6 +67,36 @@ public class ClientCredentialsTokenProvider implements ServiceTokenProvider {
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * The cached token while it is still valid, starting a background refresh
+     * once it is inside the refresh margin; empty when there is none yet or it
+     * has expired, after starting that refresh. Never blocks.
+     */
+    @Override
+    public Optional<String> tokenIfReady() {
+        String current = token;
+        boolean valid = current != null && clock.instant().isBefore(expiresAt);
+        if (!isFresh()) {
+            refreshInBackground();
+        }
+        return valid ? Optional.of(current) : Optional.empty();
+    }
+
+    private void refreshInBackground() {
+        if (!refreshing.compareAndSet(false, true)) {
+            return;
+        }
+        Thread.ofVirtual().name("service-token-refresh").start(() -> {
+            try {
+                token();
+            } catch (RuntimeException e) {
+                log.warn("Service token refresh failed: {}", e.toString());
+            } finally {
+                refreshing.set(false);
+            }
+        });
     }
 
     /** Drops the cached token, e.g. after a 401 that suggests the key rotated. */

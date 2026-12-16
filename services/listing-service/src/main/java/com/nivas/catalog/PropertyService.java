@@ -333,6 +333,8 @@ public class PropertyService {
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     @CacheEvict(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#property.id")
     public void restore(Property property) {
+        // B1-W3-1: a held or taken-down listing can still be edited by its seller.
+        publishChecks.requireAllowedToRestore(property);
         property.restore(settings.activePeriod(), clock.instant());
         saveAndPublish(property);
     }
