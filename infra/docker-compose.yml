@@ -29,6 +29,10 @@ services:
       POSTGRES_PASSWORD: nivas
       # Deterministic collation so index ordering matches across machines.
       POSTGRES_INITDB_ARGS: "--locale-provider=icu --icu-locale=en-US --encoding=UTF8"
+    # One instance holds every service's database locally, and their Hikari
+    # pools add up to more than the default 100 connections; at 100 the last
+    # services to start can't get a connection at all.
+    command: ["postgres", "-c", "max_connections=250"]
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
