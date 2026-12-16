@@ -21,9 +21,15 @@ import java.util.regex.Pattern;
  * that are neither letters, digits nor currency signs is read as one number,
  * and it is a phone when some neighbouring groups join to a mobile number
  * ({@code [6-9]} and nine digits, optionally after {@code 0} or {@code 91}).
- * Amounts are guarded: a comma-grouped number ({@code 45,00,000}) or a currency
- * sign ends a run, and groups that are all round hundreds ({@code 65000-70000})
- * are a range, not a phone. Areas, PIN codes and years do not start a mobile.
+ * Amounts are guarded: a number grouped the Indian ({@code 45,00,000}) or the
+ * international ({@code 4,500,000}) way, with a three-digit last group, ends a
+ * run unless it follows another digit group (so {@code 98765 43,210} is still
+ * one number); a currency sign ends a run; and groups that are all round
+ * hundreds ({@code 65000-70000}) are a range, not a phone. A six-digit PIN code
+ * or a year from 1900 to 2099 does not start a mobile with the groups after it,
+ * and groups that each look like an area or an amount (three to five digits)
+ * join only across one-character separators and only to exactly ten digits,
+ * except the usual five-and-five split of a mobile.
  */
 public final class ContactDetails {
 
@@ -36,10 +42,18 @@ public final class ContactDetails {
             "3", "four", "4", "five", "5", "six", "6", "seven", "7", "eight", "8", "nine", "9");
     private static final Pattern WORD_DIGIT = Pattern.compile(
             "\\b(?:(double|triple)\\s+)?(zero|one|two|three|four|five|six|seven|eight|nine)\\b");
-    private static final Pattern AMOUNT = Pattern.compile("\\b[0-9]{1,3}(?:,[0-9]{2,3})+\\b");
+    /**
+     * A real Indian or international grouping, not a fragment of a longer number:
+     * nothing digit-like right before it (allowing a short separator) and no
+     * further comma group after it.
+     */
+    private static final Pattern AMOUNT = Pattern.compile("(?<![0-9][^\\p{L}\\p{N}\\p{Sc}]{0,4})(?<![0-9A-Za-z])"
+            + "(?:[0-9]{1,3}(?:,[0-9]{2})*,[0-9]{3}|[0-9]{1,3}(?:,[0-9]{3})+)(?![0-9]|,[0-9])");
     /** Digit groups joined by short gaps that are not letters, digits or currency signs. */
     private static final Pattern DIGIT_RUN = Pattern.compile("[0-9]+(?:[^\\p{L}\\p{N}\\p{Sc}]{1,4}[0-9]+)*");
     private static final Pattern GROUP = Pattern.compile("[0-9]+");
+    private static final Pattern PIN_CODE = Pattern.compile("[1-9][0-9]{5}");
+    private static final Pattern YEAR = Pattern.compile("19[0-9]{2}|20[0-9]{2}");
     private static final Pattern MOBILE = Pattern.compile("(?:0|91)?[6-9][0-9]{9}");
 
     private static final Pattern EMAIL = Pattern.compile("[a-z0-9._%+-]+@[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.[a-z]{2,}");
@@ -122,28 +136,58 @@ public final class ContactDetails {
         Matcher run = DIGIT_RUN.matcher(unamounted);
         while (run.find()) {
             List<String> groups = new ArrayList<>();
+            List<String> separators = new ArrayList<>();
             Matcher group = GROUP.matcher(run.group());
+            int end = -1;
             while (group.find()) {
+                if (end >= 0) {
+                    separators.add(run.group().substring(end, group.start()));
+                }
                 groups.add(group.group());
+                end = group.end();
             }
-            if (spellsMobile(groups)) {
+            if (spellsMobile(groups, separators)) {
                 return true;
             }
         }
         return false;
     }
 
-    /** Whether some neighbouring groups join to a mobile number, unless they are a range of round amounts. */
-    static boolean spellsMobile(List<String> groups) {
+    /**
+     * Whether some neighbouring groups join to a mobile number. {@code separators.get(i)} is the text between
+     * {@code groups.get(i)} and {@code groups.get(i + 1)}.
+     */
+    static boolean spellsMobile(List<String> groups, List<String> separators) {
         for (int from = 0; from < groups.size(); from++) {
+            String first = groups.get(from);
+            boolean opensJoin = !PIN_CODE.matcher(first).matches() && !YEAR.matcher(first).matches();
             StringBuilder joined = new StringBuilder();
             boolean allRound = true;
+            boolean allAreaLike = true;
+            boolean tightSeparators = true;
             for (int to = from; to < groups.size() && joined.length() <= 13; to++) {
+                if (to > from && !opensJoin) {
+                    break;
+                }
                 String g = groups.get(to);
                 joined.append(g);
                 allRound &= g.length() >= 3 && g.endsWith("00");
-                if (joined.length() >= 10 && joined.length() <= 12 && MOBILE.matcher(joined).matches()
-                        && !(allRound && to > from)) {
+                allAreaLike &= g.length() >= 3 && g.length() <= 5;
+                if (to > from) {
+                    tightSeparators &= separators.get(to - 1).length() == 1;
+                }
+                if (joined.length() < 10 || joined.length() > 12 || !MOBILE.matcher(joined).matches()) {
+                    continue;
+                }
+                if (to == from) {
+                    return true;
+                }
+                if (allRound) {
+                    continue; // a range of round amounts
+                }
+                boolean fiveAndFive = to == from + 1 && first.length() == 5 && g.length() == 5;
+                boolean areaList = allAreaLike && !(tightSeparators && joined.length() == 10);
+                if (fiveAndFive || !areaList) {
                     return true;
                 }
             }

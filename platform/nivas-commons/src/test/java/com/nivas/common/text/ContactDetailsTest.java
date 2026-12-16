@@ -30,6 +30,15 @@ class ContactDetailsTest {
             "call 98765​43210",
             "Owner number is 7 0 2 2 8 8 1 1 4 4, call after six",
             "९८७६५४३२१० call",
+            "Call 98,76,54,32,10",
+            "Call 9876,543,210",
+            "Call 98765,43,210",
+            "Call 98,765,43,210",
+            "Call 98765 43,210",
+            "Call 9876 543 210",
+            "Call 987-654-3210",
+            "Call 98765, 43210",
+            "Chennai 600040, call 9876543210",
     })
     void phoneNumbersAreFound(String text) {
         assertThat(ContactDetails.find(text)).as(text).contains(ContactDetails.Kind.PHONE);
@@ -69,6 +78,18 @@ class ContactDetailsTest {
             "Society has a WhatsApp group for residents",
             "Distance: 2.5 km to Silk Board, 1.2 km to Forum Mall",
             "Areas 1100 1250 1400 1600 sqft available",
+            "Anna Nagar, Chennai 600040, 1200 sqft",
+            "Chennai - 600040. 1200 sqft",
+            "Velachery, Chennai 600042, built 2019",
+            "Chennai 600042 2019",
+            "Pincode: 700091 | 1150 sqft | 2 BHK",
+            "Salt Lake, Kolkata 700091, 2021 construction",
+            "Kochi 682024, 1600 sqft",
+            "Kakkanad, Kochi 682030 - 1850 sq ft",
+            "Unit sizes 750 / 950 / 1250 sq ft",
+            "Carpet area options 650, 850, 1100 sqft",
+            "Price range 45,00,000 - 98,50,000",
+            "Rent 68,500 to 72,500 a month",
     })
     void ordinaryListingTextIsNot(String text) {
         assertThat(ContactDetails.find(text)).as(text).isEmpty();
