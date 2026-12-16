@@ -54,6 +54,8 @@ public interface PropertyRepository extends JpaRepository<Property, UUID> {
      * is not an edit, and bumping the version would both invalidate other writers'
      * optimistic locks and trigger a pointless reindex.
      */
+    boolean existsByPublicRef(String publicRef);
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(value = "UPDATE properties SET view_count = view_count + :delta WHERE id = :id", nativeQuery = true)
     int incrementViewCount(@Param("id") UUID id, @Param("delta") long delta);

@@ -195,14 +195,22 @@ public final class PropertyDtos {
             Instant publishedAt,
             Instant expiresAt,
             Instant createdAt,
-            Instant updatedAt) implements Serializable {
+            Instant updatedAt,
+
+            /** Permanent public reference; null only for a listing created before refs, until the backfill. */
+            String ref,
+            /** Computed from structured fields (§3.2); the web URL is {@code /properties/{slug}-{ref}}. */
+            String slug,
+            String citySlug,
+            String localityUrlSlug) implements Serializable {
 
         /**
          * @param seller the local replica of the owner's profile; null when the
          *               user event has not arrived yet, in which case the owner
          *               block carries the id alone rather than failing the read
          */
-        public static PropertyDetailResponse from(Property property, com.nivas.seller.SellerProfile seller) {
+        public static PropertyDetailResponse from(Property property, com.nivas.seller.SellerProfile seller,
+                com.nivas.catalog.ListingSlugs.Identity identity) {
             var locality = property.getLocality() == null
                     ? null
                     : LocalityResponse.from(property.getLocality());
@@ -257,7 +265,11 @@ public final class PropertyDtos {
                     property.getPublishedAt(),
                     property.getExpiresAt(),
                     property.getCreatedAt(),
-                    property.getUpdatedAt());
+                    property.getUpdatedAt(),
+                    identity.ref(),
+                    identity.slug(),
+                    identity.citySlug(),
+                    identity.localityUrlSlug());
         }
     }
 
@@ -276,9 +288,13 @@ public final class PropertyDtos {
             Instant expiresAt,
             String closedReason,
             Instant updatedAt,
-            Instant refreshedAt) {
+            Instant refreshedAt,
+            String ref,
+            String slug,
+            String citySlug,
+            String localityUrlSlug) {
 
-        public static OwnerListingResponse from(Property property) {
+        public static OwnerListingResponse from(Property property, com.nivas.catalog.ListingSlugs.Identity identity) {
             return new OwnerListingResponse(
                     property.getId(),
                     property.getTitle(),
@@ -293,7 +309,11 @@ public final class PropertyDtos {
                     property.getExpiresAt(),
                     property.getClosedReason(),
                     property.getUpdatedAt(),
-                    property.getRefreshedAt());
+                    property.getRefreshedAt(),
+                    identity.ref(),
+                    identity.slug(),
+                    identity.citySlug(),
+                    identity.localityUrlSlug());
         }
     }
 }

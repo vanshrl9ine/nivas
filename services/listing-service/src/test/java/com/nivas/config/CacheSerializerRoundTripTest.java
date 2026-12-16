@@ -110,7 +110,8 @@ class CacheSerializerRoundTripTest {
                 Instant.parse("2026-07-01T10:00:00Z"),
                 Instant.parse("2026-08-30T10:00:00Z"),
                 Instant.parse("2026-06-01T10:00:00Z"),
-                Instant.parse("2026-07-15T10:00:00Z"));
+                Instant.parse("2026-07-15T10:00:00Z"),
+                "k7m2x9qa", "2-bhk-apartment-for-rent-in-koramangala-bengaluru", "bengaluru", "koramangala");
 
         PropertyDetailResponse read = roundTrip(detail);
 

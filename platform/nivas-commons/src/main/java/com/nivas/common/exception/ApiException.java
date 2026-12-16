@@ -45,7 +45,17 @@ public abstract class ApiException extends RuntimeException {
         return errors;
     }
 
-    /** One problem with one field, in the shape clients already parse. */
-    public record FieldError(String field, String message) {
+    /**
+     * One problem with one field, in the shape clients already parse:
+     * {@code {field, code, message}}. {@code code} is the stable value a client
+     * branches on (for example {@code unknown_city}); it is left out of the
+     * response when null.
+     */
+    public record FieldError(String field, String code, String message) {
+
+        /** A field error without a code. */
+        public FieldError(String field, String message) {
+            this(field, null, message);
+        }
     }
 }

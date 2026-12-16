@@ -196,6 +196,18 @@ public class Property extends AuditableEntity {
     @Column(name = "closed_reason", length = 32)
     private String closedReason;
 
+    /** When the listing last left the market (SOLD, RENTED, ARCHIVED, EXPIRED); null while it is not closed. */
+    @Column(name = "closed_at")
+    private Instant closedAt;
+
+    /**
+     * The permanent public reference in the web URL ({@code /properties/{slug}-{ref}}).
+     * Assigned once and never changed: the slug may change with the listing, the
+     * ref is what identifies it.
+     */
+    @Column(name = "public_ref", length = 8)
+    private String publicRef;
+
     /*
      * Both collections are batch-fetched rather than joined into the same query
      * as each other. Two collection joins in one select produce a Cartesian
@@ -223,6 +235,10 @@ public class Property extends AuditableEntity {
      */
     @jakarta.persistence.Transient
     private boolean searchRelevantVersion;
+
+    /** The statuses in which a listing is off the market and has a {@link #closedAt}. */
+    private static final Set<PropertyStatus> CLOSED = EnumSet.of(PropertyStatus.SOLD, PropertyStatus.RENTED,
+            PropertyStatus.ARCHIVED, PropertyStatus.EXPIRED);
 
     protected Property() {
         // for JPA
@@ -257,6 +273,14 @@ public class Property extends AuditableEntity {
         // means the constraint never actually fires in normal operation.
         if (target == PropertyStatus.ACTIVE && publishedAt == null) {
             publishedAt = Instant.now();
+        }
+        // Closed time starts when the listing leaves the market (SOLD then
+        // ARCHIVED keeps the first time) and is cleared when it comes back (a
+        // repost), so it always describes the current close.
+        if (!CLOSED.contains(target)) {
+            closedAt = null;
+        } else if (!CLOSED.contains(status) || closedAt == null) {
+            closedAt = Instant.now();
         }
         this.status = target;
         this.searchRelevantVersion = true;
@@ -309,6 +333,25 @@ public class Property extends AuditableEntity {
 
     public Instant getExpiresAt() {
         return expiresAt;
+    }
+
+    public Instant getClosedAt() {
+        return closedAt;
+    }
+
+    public String getPublicRef() {
+        return publicRef;
+    }
+
+    /**
+     * Gives the listing its public reference; a no-op if it has one, since a
+     * ref never changes.
+     */
+    public void assignPublicRef(String ref) {
+        if (publicRef == null) {
+            this.publicRef = ref;
+            this.searchRelevantVersion = true;
+        }
     }
 
     public Instant getRefreshedAt() {

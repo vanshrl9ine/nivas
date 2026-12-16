@@ -32,6 +32,14 @@ public class SellerProfile {
     @Column(name = "role", nullable = false, length = 16)
     private String role;
 
+    /**
+     * OWNER or AGENT as buyers see it. Follows the role, except that ADMIN
+     * leaves it as it was: an admin who also sells keeps their seller type, and
+     * no public payload ever says ADMIN.
+     */
+    @Column(name = "seller_type", length = 8)
+    private String sellerType;
+
     @Column(name = "source_version", nullable = false)
     private long sourceVersion;
 
@@ -54,6 +62,11 @@ public class SellerProfile {
         this.fullName = fullName;
         this.phone = phone;
         this.role = role;
+        if ("AGENT".equals(role)) {
+            this.sellerType = "AGENT";
+        } else if (!"ADMIN".equals(role) || this.sellerType == null) {
+            this.sellerType = "OWNER";
+        }
         this.sourceVersion = version;
         this.updatedAt = Instant.now();
         return true;
@@ -73,5 +86,11 @@ public class SellerProfile {
 
     public String getRole() {
         return role;
+    }
+
+    /** OWNER or AGENT; never ADMIN. */
+    public com.nivas.contracts.listing.SellerType getSellerType() {
+        return "AGENT".equals(sellerType) ? com.nivas.contracts.listing.SellerType.AGENT
+                : com.nivas.contracts.listing.SellerType.OWNER;
     }
 }

@@ -71,6 +71,12 @@ class ListingFlowIT {
     @Autowired
     com.nivas.catalog.PropertyService propertyService;
 
+    @Autowired
+    com.nivas.catalog.PropertyRepository properties;
+
+    @Autowired
+    org.springframework.transaction.PlatformTransactionManager transactions;
+
     RestClient http;
     UUID owner;
     String ownerToken;
@@ -358,6 +364,112 @@ class ListingFlowIT {
                 .retrieve().body(JsonNode.class);
         assertThat(persisted.get("images").valueStream().map(n -> n.get("url").asString()))
                 .containsExactly("https://cdn.test/2.jpg");
+    }
+
+    @Test
+    void refSlugAndCanonicalCity() {
+        // Any spelling of a registry city is stored canonically.
+        JsonNode created = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), Map.of("city", "bengaluru", "state", "Kerala")))
+                .retrieve().body(JsonNode.class);
+        UUID id = UUID.fromString(created.get("id").asString());
+        String ref = created.get("ref").asString();
+        assertThat(ref).matches("^[0-9abcdefghjkmnpqrstvwxyz]{8}$");
+        assertThat(created.get("city").asString()).isEqualTo("Bengaluru");
+        assertThat(created.get("state").asString()).isEqualTo("Karnataka");
+        assertThat(created.get("slug").asString()).isEqualTo("2-bhk-apartment-for-rent-in-bengaluru");
+        assertThat(created.get("citySlug").asString()).isEqualTo("bengaluru");
+        assertThat(created.get("localityUrlSlug").isNull()).isTrue();
+
+        // A city outside the registry is refused, with a code on the field.
+        var unknown = http.post().uri("/api/v1/properties").header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), Map.of("city", "qatown18588")))
+                .retrieve().toEntity(JsonNode.class);
+        assertThat(unknown.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(unknown.getBody().get("code").asString()).isEqualTo("validation_failed");
+        assertThat(unknown.getBody().get("errors").get(0).get("field").asString()).isEqualTo("city");
+        assertThat(unknown.getBody().get("errors").get(0).get("code").asString()).isEqualTo("unknown_city");
+
+        // Title and price edits keep the slug and the ref.
+        JsonNode edited = put(id, Map.of("title", "A sunnier title for the same flat", "price", 45000));
+        assertThat(edited.get("slug").asString()).isEqualTo("2-bhk-apartment-for-rent-in-bengaluru");
+        assertThat(edited.get("ref").asString()).isEqualTo(ref);
+
+        // Locality and BHK changes move the slug, never the ref.
+        UUID koramangala = jdbc.queryForObject("SELECT id FROM localities WHERE slug = 'bengaluru-koramangala'",
+                UUID.class);
+        JsonNode moved = put(id, Map.of("localityId", koramangala, "bedrooms", 3));
+        assertThat(moved.get("slug").asString()).isEqualTo("3-bhk-apartment-for-rent-in-koramangala-bengaluru");
+        assertThat(moved.get("localityUrlSlug").asString()).isEqualTo("koramangala");
+        assertThat(moved.get("locality").get("urlSlug").asString()).isEqualTo("koramangala");
+        assertThat(moved.get("ref").asString()).isEqualTo(ref);
+
+        // The seller's own views carry the same identity.
+        JsonNode manage = http.get().uri("/api/v1/properties/{id}/manage", id).header("Authorization", ownerToken)
+                .retrieve().body(JsonNode.class);
+        assertThat(manage.get("ref").asString()).isEqualTo(ref);
+        assertThat(manage.get("slug").asString()).isEqualTo(moved.get("slug").asString());
+        JsonNode mine = http.get().uri("/api/v1/properties/mine").header("Authorization", ownerToken)
+                .retrieve().body(JsonNode.class);
+        JsonNode item = mine.get("content").valueStream()
+                .filter(n -> n.get("id").asString().equals(id.toString())).findFirst().orElseThrow();
+        assertThat(item.get("ref").asString()).isEqualTo(ref);
+        assertThat(item.get("slug").asString()).isEqualTo(moved.get("slug").asString());
+        assertThat(item.get("citySlug").asString()).isEqualTo("bengaluru");
+        assertThat(item.get("localityUrlSlug").asString()).isEqualTo("koramangala");
+
+        // The snapshot other services read carries them too, with the seller type.
+        JsonNode snapshot = latestSnapshot(id);
+        assertThat(snapshot.get("ref").asString()).isEqualTo(ref);
+        assertThat(snapshot.get("slug").asString()).isEqualTo("3-bhk-apartment-for-rent-in-koramangala-bengaluru");
+        assertThat(snapshot.get("citySlug").asString()).isEqualTo("bengaluru");
+        assertThat(snapshot.get("localityUrlSlug").asString()).isEqualTo("koramangala");
+        assertThat(snapshot.get("sellerType").asString()).isEqualTo("OWNER");
+
+        // An agent's listing says so once the profile replica knows.
+        replicate(Topics.USER, EventTypes.USER_UPDATED, owner, 1,
+                new UserChanged(owner, owner + "@example.test", "Asha Agent", "+919800000001", true, Role.AGENT,
+                        true));
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(jdbc.queryForObject(
+                "SELECT seller_type FROM seller_profiles WHERE user_id = ?", String.class, owner))
+                .isEqualTo("AGENT"));
+        put(id, Map.of("title", "An agent's sunnier title for the flat"));
+        assertThat(latestSnapshot(id).get("sellerType").asString()).isEqualTo("AGENT");
+    }
+
+    @Test
+    void closedTimeAndViewFlushes() {
+        UUID id = create();
+        assertThat(goLive(id).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(jdbc.queryForObject("SELECT closed_at FROM properties WHERE id = ?", java.sql.Timestamp.class, id)).isNull();
+
+        // Folding views in is not an edit: updated_at stays.
+        java.sql.Timestamp updatedAt = jdbc.queryForObject("SELECT updated_at FROM properties WHERE id = ?", java.sql.Timestamp.class, id);
+        new org.springframework.transaction.support.TransactionTemplate(transactions)
+                .executeWithoutResult(status -> properties.incrementViewCount(id, 5));
+        assertThat(jdbc.queryForObject("SELECT view_count FROM properties WHERE id = ?", Long.class, id))
+                .isEqualTo(5L);
+        assertThat(jdbc.queryForObject("SELECT updated_at FROM properties WHERE id = ?", java.sql.Timestamp.class, id))
+                .isEqualTo(updatedAt);
+
+        var rented = http.patch().uri("/api/v1/properties/{id}/status", id).header("Authorization", ownerToken)
+                .body(Map.of("status", "RENTED", "reason", "RENTED_ON_NIVAS")).retrieve().toBodilessEntity();
+        assertThat(rented.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(jdbc.queryForObject("SELECT closed_at FROM properties WHERE id = ?", java.sql.Timestamp.class, id))
+                .isNotNull();
+    }
+
+    private JsonNode put(UUID id, Map<String, Object> overrides) {
+        var response = http.put().uri("/api/v1/properties/{id}", id).header("Authorization", ownerToken)
+                .body(listingBody(List.of("https://cdn.test/1.jpg"), overrides)).retrieve().toEntity(JsonNode.class);
+        assertThat(response.getStatusCode()).as("update: %s", response.getBody()).isEqualTo(HttpStatus.OK);
+        return response.getBody();
+    }
+
+    private JsonNode latestSnapshot(UUID id) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT payload FROM outbox_events WHERE aggregate_id = ? ORDER BY id", id.toString());
+        return codec.read(json(rows.getLast().get("payload"))).payload();
     }
 
     private UUID create() {
