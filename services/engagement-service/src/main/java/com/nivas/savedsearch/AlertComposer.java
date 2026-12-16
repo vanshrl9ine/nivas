@@ -172,7 +172,7 @@ public class AlertComposer {
     }
 
     /** Indian notation: rent per month in full ("₹45,000/month"); sale prices in lakh or crore. */
-    static String price(BigDecimal amount, String listingType) {
+    public static String price(BigDecimal amount, String listingType) {
         if (amount == null || amount.signum() <= 0) {
             return null;
         }

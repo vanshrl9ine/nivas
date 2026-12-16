@@ -46,11 +46,12 @@ public class ListingReplica {
     public Applied apply(ListingSnapshot snapshot) {
         ListingRef ref = repository.findById(snapshot.id()).orElseGet(() -> new ListingRef(snapshot.id()));
         boolean wasSeenActive = ref.hasBeenSeenActive();
+        java.math.BigDecimal before = ref.getPrice();
         if (!ref.apply(snapshot, clock.instant())) {
-            return new Applied(ref, false, false);
+            return new Applied(ref, false, false, before);
         }
         repository.save(ref);
-        return new Applied(ref, true, !wasSeenActive && ref.isActive());
+        return new Applied(ref, true, !wasSeenActive && ref.isActive(), before);
     }
 
     /**
@@ -109,7 +110,9 @@ public class ListingReplica {
      * @param changed       the snapshot was newer than the replica and was written
      * @param becameActive  this is the first time the replica has seen the listing
      *                      live — the trigger for instant alerts
+     * @param previousPrice the replica's price before this snapshot (BE3-19); null for a new listing
      */
-    public record Applied(ListingRef listing, boolean changed, boolean becameActive) {
+    public record Applied(ListingRef listing, boolean changed, boolean becameActive,
+            java.math.BigDecimal previousPrice) {
     }
 }
