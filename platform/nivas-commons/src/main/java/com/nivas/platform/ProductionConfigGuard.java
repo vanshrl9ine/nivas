@@ -49,8 +49,12 @@ import com.nivas.common.NivasEnvironment;
  *       email must carry it);</li>
  *   <li>monetization-service with paid plans on and any GST variable empty.</li>
  * </ul>
- * In <b>any</b> environment other than local, test and CI it refuses paid
- * plans with the mock gateway. In production it warns (does not refuse) for
+ * In <b>any</b> environment other than local, test and CI (an unset
+ * {@code NIVAS_ENV} included) it refuses paid plans with the mock gateway, and
+ * a secret-named property ({@code secret}, {@code password}, {@code pepper})
+ * that still has its development value (B1-W1-10). In production it also
+ * refuses the Razorpay gateway with an empty key id, key secret or webhook
+ * secret. In production it warns (does not refuse) for
  * DEBUG or TRACE logging, trace sampling above 0.2, SMS on the logging
  * provider and a waived admin email check.
  *
@@ -63,8 +67,11 @@ import com.nivas.common.NivasEnvironment;
  */
 public class ProductionConfigGuard implements EnvironmentPostProcessor, Ordered {
 
-    /** Environments where paid plans may run on the mock gateway. */
-    static final Set<String> MOCK_PAYMENTS_ALLOWED = Set.of("", "local", "test", "ci");
+    /** Environments where paid plans may run on the mock gateway (the development ones; not unset). */
+    static final Set<String> MOCK_PAYMENTS_ALLOWED = NivasEnvironment.DEVELOPMENT;
+
+    /** Property or variable names that hold a secret, for the rule outside the development environments. */
+    private static final Pattern SECRET_NAME = Pattern.compile("(?i).*(secret|password|pepper).*");
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([A-Za-z0-9_.-]+)(?::[^}]*)?}");
     private static final Pattern LOCALHOST = Pattern.compile("(?i)(localhost|127\\.0\\.0\\.1|\\[::1])");
@@ -109,11 +116,25 @@ public class ProductionConfigGuard implements EnvironmentPostProcessor, Ordered 
                     + "is only allowed when NIVAS_ENV is local, test or ci");
         }
 
+        Map<String, String> raw = rawValues(env);
+
         if (!production) {
+            // B1-W1-10: outside local, ci and test (staging, or NIVAS_ENV unset) a
+            // secret may not keep its public development default either.
+            if (!NivasEnvironment.isDevelopment(nivasEnv)) {
+                raw.forEach((name, rawValue) -> {
+                    String reported = reportedName(name, rawValue);
+                    if ((SECRET_NAME.matcher(name).matches() || SECRET_NAME.matcher(reported).matches())
+                            && isDevelopmentValue(name, safeGet(env, name))) {
+                        refusals.add(reported + " still has a development default; development secrets are only "
+                                + "allowed when NIVAS_ENV is local, ci or test (NIVAS_ENV is "
+                                + NivasEnvironment.describe(nivasEnv) + ")");
+                    }
+                });
+            }
             return new Result(List.copyOf(refusals), List.of());
         }
 
-        Map<String, String> raw = rawValues(env);
         raw.forEach((name, rawValue) -> {
             String value = safeGet(env, name);
             if (isDevelopmentValue(name, value)) {
@@ -147,6 +168,17 @@ public class ProductionConfigGuard implements EnvironmentPostProcessor, Ordered 
         if (monetization && isMockGateway(env)) {
             refusals.add("nivas.payments.gateway (NIVAS_PAYMENT_GATEWAY) is mock or unset: anyone could mark an "
                     + "order paid");
+        }
+        if (monetization && "razorpay".equalsIgnoreCase(trim(first(env, "nivas.payments.gateway",
+                "NIVAS_PAYMENT_GATEWAY")))) {
+            String[][] keys = { { "nivas.payments.razorpay.key-id", "NIVAS_RAZORPAY_KEY_ID" },
+                    { "nivas.payments.razorpay.key-secret", "NIVAS_RAZORPAY_KEY_SECRET" },
+                    { "nivas.payments.razorpay.webhook-secret", "NIVAS_RAZORPAY_WEBHOOK_SECRET" } };
+            for (String[] key : keys) {
+                if (isBlank(first(env, key[0], key[1]))) {
+                    refusals.add(key[1] + " is empty: the Razorpay gateway cannot take or verify payments");
+                }
+            }
         }
         String keyId = first(env, "nivas.payments.razorpay.key-id", "NIVAS_RAZORPAY_KEY_ID");
         if (keyId != null && keyId.trim().startsWith("rzp_test_")) {

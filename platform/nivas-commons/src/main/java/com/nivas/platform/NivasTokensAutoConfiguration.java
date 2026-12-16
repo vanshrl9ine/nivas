@@ -20,13 +20,16 @@ import com.nivas.common.SignedTokens;
  *   <li>Token secrets come from {@code NIVAS_PROMOTION_TOKEN_SECRET},
  *       {@code NIVAS_UNSUBSCRIBE_TOKEN_SECRET}, {@code NIVAS_SMS_CALLBACK_SECRET}
  *       and {@code NIVAS_LEAD_VERIFY_SECRET}, each with an optional
- *       {@code …_PREVIOUS} during rotation. Outside production unset ones fall
- *       back to {@code dev-only} secrets; in production an unset purpose is
- *       left out (fails closed) and a development value refuses start-up
- *       ({@link SignedTokens#fromEnvironment}).</li>
+ *       {@code …_PREVIOUS} during rotation. Only when {@code NIVAS_ENV} is
+ *       {@code local}, {@code ci} or {@code test} do unset ones fall back to
+ *       {@code dev-only} secrets. Anywhere else (staging, production, or
+ *       {@code NIVAS_ENV} unset) an unset purpose is left out (fails closed)
+ *       and a development value refuses start-up
+ *       ({@link SignedTokens#fromEnvironment}; B1-W1-10).</li>
  *   <li>{@code nivas.tokens.required-purposes} (comma list, default empty)
- *       names the purposes a service cannot work without; in production a
- *       listed purpose with no secret refuses start-up, naming the variable.</li>
+ *       names the purposes a service cannot work without; outside the
+ *       development environments a listed purpose with no secret refuses
+ *       start-up, naming the variable.</li>
  *   <li>The bot list counts {@code HeadlessChrome} only when
  *       {@code NIVAS_ENV=production}.</li>
  * </ul>
@@ -44,7 +47,8 @@ public class NivasTokensAutoConfiguration {
     SignedTokens signedTokens(Environment environment, ObjectProvider<Clock> clock) {
         SignedTokens tokens = SignedTokens.fromEnvironment(environment::getProperty,
                 clock.getIfUnique(Clock::systemUTC));
-        if (NivasEnvironment.isProduction(environment.getProperty(NivasEnvironment.VARIABLE))) {
+        String nivasEnv = environment.getProperty(NivasEnvironment.VARIABLE);
+        if (!NivasEnvironment.isDevelopment(nivasEnv)) {
             String[] required = environment.getProperty(REQUIRED_PURPOSES, String[].class, new String[0]);
             for (String raw : required) {
                 String purpose = raw.trim();
@@ -58,7 +62,8 @@ public class NivasTokensAutoConfiguration {
                 }
                 if (!tokens.purposes().contains(purpose)) {
                     throw new IllegalStateException(variable + " is not set; this service needs the '" + purpose
-                            + "' token secret in production");
+                            + "' token secret. Development secrets are only used when NIVAS_ENV is local, ci or "
+                            + "test (NIVAS_ENV is " + NivasEnvironment.describe(nivasEnv) + ")");
                 }
             }
         }

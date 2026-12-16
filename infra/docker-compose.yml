@@ -18,6 +18,9 @@
 # nothing is set and every service keeps its own default, which is "off"
 # (logging email, uploads disabled, paid plans off, the mock gateway).
 #
+# NIVAS_ENV defaults to "local" here: services refuse to start with their
+# built-in development secrets unless NIVAS_ENV is local, ci or test (B1-W1-10).
+#
 # Everything binds to localhost only. Credentials here are development
 # defaults (all dev-only-…) and are deliberately committed — never reuse them
 # anywhere real.
@@ -260,7 +263,7 @@ services:
       NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/identity"
       NIVAS_OTP_URL: "http://otp-service:8089"
       # Passed through only when set (shell or --env-file); unset keeps the service default.
-      NIVAS_ENV:
+      NIVAS_ENV: ${NIVAS_ENV:-local}
       NIVAS_ADMIN_EMAILS:
       NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL:
       NIVAS_CLIENT_OTP:
@@ -291,7 +294,7 @@ services:
       # SMS codes are handed to notification-service synchronously (§3.17.1).
       NIVAS_NOTIFICATION_URL: "http://notification-service:8088"
       # Passed through only when set (shell or --env-file); unset keeps the service default.
-      NIVAS_ENV:
+      NIVAS_ENV: ${NIVAS_ENV:-local}
       NIVAS_CLIENT_SECRET:
     ports:
       - "127.0.0.1:8089:8089"
@@ -316,7 +319,7 @@ services:
       NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
       NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/listing"
       # Passed through only when set (shell or --env-file); unset keeps the service default.
-      NIVAS_ENV:
+      NIVAS_ENV: ${NIVAS_ENV:-local}
       NIVAS_MEDIA_UPLOADS_ENABLED:
       NIVAS_MEDIA_S3_ENDPOINT:
       NIVAS_MEDIA_S3_PRESIGN_ENDPOINT:
@@ -363,7 +366,7 @@ services:
       NIVAS_MONETIZATION_URL: "http://monetization-service:8086"
       NIVAS_CLIENT_SECRET: "dev-search-secret"
       # Passed through only when set (shell or --env-file); unset keeps the service default.
-      NIVAS_ENV:
+      NIVAS_ENV: ${NIVAS_ENV:-local}
       NIVAS_PROMOTION_TOKEN_SECRET:
       NIVAS_PROMOTION_TOKEN_SECRET_PREVIOUS:
       NIVAS_TRENDING_MIN_VIEWS:
@@ -395,7 +398,7 @@ services:
       NIVAS_LISTING_URL: "http://listing-service:8082"
       NIVAS_CLIENT_SECRET: "dev-lead-secret"
       # Passed through only when set (shell or --env-file); unset keeps the service default.
-      NIVAS_ENV:
+      NIVAS_ENV: ${NIVAS_ENV:-local}
       NIVAS_LEAD_VERIFY_SECRET:
       NIVAS_LEAD_VERIFY_SECRET_PREVIOUS:
       NIVAS_LEAD_OTP_REQUIRED:
@@ -427,7 +430,7 @@ services:
       NIVAS_SEARCH_URL: "http://search-service:8083"
       NIVAS_CLIENT_SECRET: "dev-engagement-secret"
       # Passed through only when set (shell or --env-file); unset keeps the service default.
-      NIVAS_ENV:
+      NIVAS_ENV: ${NIVAS_ENV:-local}
       NIVAS_UNSUBSCRIBE_TOKEN_SECRET:
       NIVAS_UNSUBSCRIBE_TOKEN_SECRET_PREVIOUS:
       NIVAS_ALERT_DIGEST_CRON:
@@ -458,7 +461,7 @@ services:
       NIVAS_LISTING_URL: "http://listing-service:8082"
       NIVAS_CLIENT_SECRET: "dev-monetization-secret"
       # Passed through only when set (shell or --env-file); unset keeps the service default.
-      NIVAS_ENV:
+      NIVAS_ENV: ${NIVAS_ENV:-local}
       NIVAS_PAID_PLANS_ENABLED:
       NIVAS_PLACEMENT_SURFACES_LIVE:
       NIVAS_EMAIL_PROVIDER:
@@ -500,7 +503,7 @@ services:
       NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
       NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/analytics"
       # Passed through only when set (shell or --env-file); unset keeps the service default.
-      NIVAS_ENV:
+      NIVAS_ENV: ${NIVAS_ENV:-local}
       NIVAS_PROMOTION_TOKEN_SECRET:
       NIVAS_PROMOTION_TOKEN_SECRET_PREVIOUS:
     ports:
@@ -530,7 +533,7 @@ services:
       # NIVAS_LOG_OTP_CODES=true on the compose command; never in production.
       NIVAS_LOG_OTP_CODES: "${NIVAS_LOG_OTP_CODES:-false}"
       # Passed through only when set (shell or --env-file); unset keeps the service default.
-      NIVAS_ENV:
+      NIVAS_ENV: ${NIVAS_ENV:-local}
       NIVAS_SITE_URL:
       NIVAS_POSTAL_ADDRESS:
       NIVAS_UNSUBSCRIBE_TOKEN_SECRET:
@@ -589,7 +592,7 @@ services:
       NIVAS_ANALYTICS_URL: "http://analytics-service:8087"
       NIVAS_NOTIFICATION_URL: "http://notification-service:8088"
       # Passed through only when set (shell or --env-file); unset keeps the service default.
-      NIVAS_ENV:
+      NIVAS_ENV: ${NIVAS_ENV:-local}
       NIVAS_ALLOWED_ORIGINS:
       NIVAS_EDGE_PERMITS:
       NIVAS_EDGE_TRUSTED_KEY:

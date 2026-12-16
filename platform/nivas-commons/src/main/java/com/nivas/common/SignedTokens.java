@@ -161,12 +161,14 @@ public final class SignedTokens {
      * @throws IllegalStateException in production, for a development secret
      */
     public static SignedTokens fromEnvironment(Function<String, String> lookup, Clock clock) {
-        boolean production = NivasEnvironment.isProduction(lookup.apply(NivasEnvironment.VARIABLE));
+        // Development secrets only in local, ci and test (B1-W1-10); staging,
+        // production and an unset NIVAS_ENV never fall back to them.
+        boolean development = NivasEnvironment.isDevelopment(lookup.apply(NivasEnvironment.VARIABLE));
         Map<String, PurposeSecrets> secrets = new LinkedHashMap<>();
         SECRET_ENV.forEach((purpose, env) -> {
             String current = blankToNull(lookup.apply(env));
             String previous = blankToNull(lookup.apply(env + "_PREVIOUS"));
-            if (production) {
+            if (!development) {
                 refuseDevelopmentValue(env, current);
                 refuseDevelopmentValue(env + "_PREVIOUS", previous);
                 if (current == null) {
@@ -204,7 +206,7 @@ public final class SignedTokens {
 
     /** Every known purpose with its built-in development secret; for tests and local runs. */
     public static SignedTokens withDevSecrets(Clock clock) {
-        return fromEnvironment(name -> null, clock);
+        return fromEnvironment(name -> NivasEnvironment.VARIABLE.equals(name) ? "local" : null, clock);
     }
 
     /** The built-in development secret of a purpose. */
