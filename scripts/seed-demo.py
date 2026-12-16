@@ -16,6 +16,17 @@ directly. Two reasons:
     "waiting for the index" step below says so instead of leaving you to
     discover it in the UI.
 
+Fixtures and guards (QA1-D):
+
+    python3 scripts/seed-demo.py --fixtures-only --seo-fixtures --placement-fixtures
+    python3 scripts/seed-demo.py --base-url https://staging.example --allow-remote
+
+  * A non-local --base-url needs --allow-remote; a URL on $NIVAS_PROD_HOST is always refused.
+    Both checks run before the first request.
+  * --seo-fixtures / --placement-fixtures create fixed listing sets under two fixture sellers and write
+    their ids, refs and slugs to --fixtures-out ($NIVAS_RUN_DIR/fixtures.json). Re-running creates nothing.
+  * --lifecycle-jobs runs the ADMIN non-production job triggers (T-27) with the contract admin account.
+
 Standard library only, so there is nothing to install.
 """
 
@@ -25,6 +36,7 @@ import argparse
 import hashlib
 import hmac
 import json
+import os
 import random
 import sys
 import time
@@ -33,7 +45,11 @@ import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "contract"))
+from nivas_contract import testdata  # noqa: E402
 
 DEFAULT_BASE_URL = "http://localhost:8080"
 
@@ -336,13 +352,22 @@ def ensure_plan(client: Client, secret: str) -> None:
     if current and current.get("listingsAllowed", 0) >= PLAN_SIZE:
         log(f"  already on {current.get('packageCode')}")
         return
-    order = client.post("/api/v1/checkout", {"packageCode": PLAN})
+    try:
+        order = client.post("/api/v1/checkout", {"packageCode": PLAN})
+    except ApiError as error:
+        if error.status == 409 and "paid_plans_disabled" in error.body:
+            raise RuntimeError(
+                "Checkout refused with 409 paid_plans_disabled: this stack runs monetization with "
+                "NIVAS_PAID_PLANS_ENABLED=false (DEC-04). Seeding buys plans through the mock gateway, so start "
+                "monetization with NIVAS_PAID_PLANS_ENABLED=true (local, CI and the demo stack only).") from None
+        raise
+    gateway_order_id = order.get("gatewayOrderId") or (order.get("gateway") or {}).get("gatewayOrderId")
     body = json.dumps({
         "id": f"evt_seed_{uuid.uuid4().hex[:16]}",
         "event": "payment.captured",
         "payload": {"payment": {"entity": {
             "id": f"pay_seed_{uuid.uuid4().hex[:12]}",
-            "order_id": order["gatewayOrderId"],
+            "order_id": gateway_order_id,
         }}},
     })
     signature = hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()
@@ -410,6 +435,272 @@ def wait_for_index(client: Client, expected: int, timeout_seconds: int = 120) ->
     return seen
 
 
+# --------------------------------------------------------------------------------------------- fixtures
+# Fixed listing sets for SEO checks (--seo-fixtures) and the placement UAT (--placement-fixtures), QA1-D.
+# Two dedicated sellers keep them apart from the catalogue and its quotas. Every fixture is found again by its
+# exact title on a re-run, so running twice creates nothing new. Titles are built from the fixture's own fields.
+
+FIXTURE_SELLERS = {
+    "owner": {"email": "fixture-owner@nivas.demo", "password": "demo-password-1234",
+              "fullName": "Kavya Rao", "phone": "+919000000201", "role": "OWNER"},
+    "agent": {"email": "fixture-agent@nivas.demo", "password": "demo-password-1234",
+              "fullName": "Sanjay Kulkarni", "phone": "+919000000202", "role": "AGENT"},
+}
+FIXTURE_AGENCY = {"agencyName": "Kulkarni Realty", "agentReraNumber": "PRM/KA/RERA/1251/310/AG/221104/003456",
+                  "agentReraState": "KA"}
+
+# One real pincode per city, so a listing's pincode always belongs to its city.
+CITY_PINCODES = {
+    "Bengaluru": "560034", "Mumbai": "400050", "Pune": "411045", "Hyderabad": "500081", "Chennai": "600096",
+    "Gurugram": "122002", "Noida": "201301", "Delhi": "110017",
+}
+
+TYPE_WORDS = {"APARTMENT": "apartment", "PENTHOUSE": "penthouse", "VILLA": "villa",
+              "INDEPENDENT_HOUSE": "independent house", "STUDIO": "studio"}
+
+# code, seller, city, locality (name, or #n for the n-th locality of the city), listing type, property type,
+# bedrooms, price, adjective (keeps titles unique), extras
+SEO_FIXTURES = [
+    ("S1", "owner", "Bengaluru", "Indiranagar", "RENT", "APARTMENT", 2, 42000, "Sunny", {}),
+    ("S2", "owner", "Bengaluru", "Jayanagar", "SALE", "APARTMENT", 3, 14500000, "Corner", {}),
+    ("S3", "agent", "Bengaluru", "Whitefield", "RENT", "APARTMENT", 2, 36000, "Breezy", {}),
+    ("S4", "agent", "Bengaluru", "Hebbal", "SALE", "VILLA", 4, 32500000, "Garden", {}),
+    ("S5", "owner", "Mumbai", "#0", "RENT", "APARTMENT", 1, 55000, "Compact", {}),
+    ("S6", "owner", "Mumbai", "#1", "SALE", "APARTMENT", 2, 27500000, "Renovated", {}),
+    ("S7", "agent", "Mumbai", "#2", "RENT", "APARTMENT", 2, 78000, "Furnished", {}),
+    ("S8", "agent", "Mumbai", "#3", "SALE", "APARTMENT", 3, 41000000, "Sea-view", {}),
+    # The locality changes after publish, so the slug changes and the old URL must redirect.
+    ("S9", "owner", "Bengaluru", "Indiranagar", "RENT", "APARTMENT", 2, 39000, "Leafy", {"moveTo": "HSR Layout"}),
+    # Published, then closed: the 410 fixture (pass its ref as --gone-ref to the contract checks and smoke).
+    ("S10", "owner", "Bengaluru", "Marathahalli", "RENT", "APARTMENT", 2, 30000, "Tidy", {"close": True}),
+]
+PLACEMENT_FIXTURES = [
+    # P1-P3: what the UAT buys BOOST_SEARCH / BOOST_LOCALITY for (scope bengaluru / bengaluru-koramangala).
+    ("P1", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 2, 40000, "Bright", {}),
+    ("P2", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 2, 42000, "Calm", {}),
+    ("P3", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 2, 44000, "Roomy", {}),
+    # V1-V6 are the pages viewed in UAT-159, with P1 holding CONQUEST (P1: owner, rent, 2 BHK, 40k, Bengaluru).
+    # Only V1 matches (same city and type, FLAT group, bedrooms +-1, price +-25 %, another seller); V2-V6 each
+    # break one rule, so P1 must not be on their rail.
+    ("V1", "agent", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 2, 36000, "Neat", {}),
+    ("V2", "agent", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 2, 60000, "Premium", {}),   # price
+    ("V3", "agent", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 4, 42000, "Wide", {}),      # bedrooms
+    ("V4", "agent", "Bengaluru", "Koramangala", "SALE", "APARTMENT", 2, 9500000, "Quiet", {}),   # listing type
+    ("V5", "agent", "Pune", "#2", "RENT", "APARTMENT", 2, 38000, "Airy", {}),                   # city
+    ("V6", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 2, 39000, "Rooftop", {}),   # P1's seller
+    # C1-C5: Koramangala 3 BHK comparables, so price-outlier rules have a market to compare with.
+    ("C1", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 3, 58000, "Family", {}),
+    ("C2", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 3, 60000, "Spacious", {}),
+    ("C3", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 3, 62000, "Elegant", {}),
+    ("C4", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 3, 64000, "Modern", {}),
+    ("C5", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 3, 66000, "Grand", {}),
+    # A1: the agent listing with agency and RERA details.
+    ("A1", "agent", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 2, 43000, "Managed",
+     {"reraId": "PRM/KA/RERA/1251/309/PR/230512/006789"}),
+    # X1-X2: the fixture owner has >= 3 live listings in Bengaluru and < 3 in Pune.
+    ("X1", "owner", "Pune", "#0", "RENT", "APARTMENT", 2, 25000, "Cosy", {}),
+    ("X2", "owner", "Pune", "#1", "RENT", "APARTMENT", 2, 27000, "Cheerful", {}),
+]
+
+
+def fixture_locality(by_city: dict[str, list[dict]], city: str, name: str) -> dict:
+    localities = sorted(by_city.get(city) or [], key=lambda l: l["name"])
+    if not localities:
+        raise RuntimeError(f"No localities for {city}: fixtures need the seeded localities.")
+    if name.startswith("#"):
+        return localities[int(name[1:]) % len(localities)]
+    for locality in localities:
+        if locality["name"].lower() == name.lower():
+            return locality
+    raise RuntimeError(f"No locality {name!r} in {city}.")
+
+
+def fixture_title(adjective: str, bedrooms: int, property_type: str, listing_type: str, locality: dict) -> str:
+    kind = TYPE_WORDS.get(property_type, "home")
+    deal = "for rent" if listing_type == "RENT" else "for sale"
+    return f"{adjective} {bedrooms} BHK {kind} {deal} in {locality['name']}, {locality['city']}"
+
+
+def fixture_body(spec: tuple, locality: dict) -> dict:
+    code, _, city, _, listing_type, property_type, bedrooms, price, adjective, extras = spec
+    carpet = 420 + bedrooms * 300
+    body = {
+        "title": fixture_title(adjective, bedrooms, property_type, listing_type, locality),
+        "description": (f"A {bedrooms} BHK {TYPE_WORDS.get(property_type, 'home')} in {locality['name']}, {city}, "
+                        f"close to shops, schools and public transport. Carpet area {carpet} sq.ft."),
+        "listingType": listing_type, "propertyType": property_type, "price": price,
+        "maintenanceMonthly": 3000, "securityDeposit": price * 3 if listing_type == "RENT" else None,
+        "priceNegotiable": False, "bedrooms": bedrooms, "bathrooms": max(1, bedrooms), "balconies": 1,
+        "furnishing": "SEMI_FURNISHED", "carpetAreaSqft": carpet, "builtUpAreaSqft": int(carpet * 1.2),
+        "floorNumber": 3, "totalFloors": 10, "ageYears": 5,
+        "localityId": locality["id"], "addressLine": f"{10 + len(code)}, {locality['name']} Main Road",
+        "city": city, "state": locality["state"], "pincode": CITY_PINCODES.get(city, "560034"),
+        "latitude": locality.get("latitude"), "longitude": locality.get("longitude"),
+        "amenities": ["LIFT", "PARKING", "POWER_BACKUP", "SECURITY"],
+        "images": [{"url": f"https://images.unsplash.com/{PHOTOS[(i + len(code)) % len(PHOTOS)]}?w=1200&q=80",
+                    "caption": None} for i in range(4)],
+    }
+    if extras.get("reraId"):
+        body["reraId"] = extras["reraId"]
+    return body
+
+
+def my_listings(client: Client) -> dict[str, dict]:
+    """The seller's listings by exact title (every page of /properties/mine)."""
+    found: dict[str, dict] = {}
+    for page in range(20):
+        result = client.get(f"/api/v1/properties/mine?size=100&page={page}") or {}
+        for item in result.get("content") or []:
+            found.setdefault(item.get("title"), item)
+        if not result.get("hasNext"):
+            break
+    return found
+
+
+def ensure_fixture(client: Client, spec: tuple, by_city: dict, existing: dict[str, dict]) -> dict:
+    code, seller, city, locality_name, *_rest = spec
+    extras = spec[-1]
+    locality = fixture_locality(by_city, city, locality_name)
+    body = fixture_body(spec, locality)
+    current = existing.get(body["title"])
+    created = current is None
+    if created:
+        current = client.post("/api/v1/properties", body)
+        current.setdefault("status", "DRAFT")
+    listing_id = current["id"]
+    status = current.get("status")
+    if status in ("DRAFT", "PENDING_REVIEW"):
+        if status == "DRAFT":
+            client.patch(f"/api/v1/properties/{listing_id}/status", {"status": "PENDING_REVIEW"})
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                client.patch(f"/api/v1/properties/{listing_id}/status", {"status": "ACTIVE"})
+                break
+            except ApiError as error:
+                if error.status != 409 or time.monotonic() >= deadline:
+                    raise
+                time.sleep(1)
+        status = "ACTIVE"
+    if extras.get("moveTo") and status == "ACTIVE":
+        target = fixture_locality(by_city, city, extras["moveTo"])
+        manage = client.get(f"/api/v1/properties/{listing_id}/manage") or {}
+        now = manage.get("localityId") or (manage.get("locality") or {}).get("id")
+        if now != target["id"]:
+            moved = dict(body, localityId=target["id"], latitude=target.get("latitude"),
+                         longitude=target.get("longitude"), addressLine=f"12, {target['name']} Main Road")
+            client.request("PUT", f"/api/v1/properties/{listing_id}", moved)
+            locality = target
+    if extras.get("close") and status not in ("ARCHIVED", "SOLD", "RENTED", "EXPIRED"):
+        client.request("DELETE", f"/api/v1/properties/{listing_id}")
+        status = "ARCHIVED"
+    manage = client.get(f"/api/v1/properties/{listing_id}/manage") or {}
+    return {"code": code, "id": listing_id, "ref": manage.get("ref"), "slug": manage.get("slug"),
+            "title": body["title"], "city": city, "locality": locality["name"], "seller": seller,
+            "status": manage.get("status") or status, "created": created}
+
+
+def empty_registry_city(client: Client) -> str | None:
+    """A registry city with no live listing (for the 'not in {City} yet' check), if the stack has one."""
+    names: list[str] = []
+    for path in ("/api/v1/places/cities", "/api/v1/localities/cities"):
+        try:
+            cities = client.get(path, anonymous=True) or []
+        except ApiError:
+            continue
+        if isinstance(cities, dict):
+            cities = cities.get("cities") or cities.get("content") or []
+        names = [c.get("name") if isinstance(c, dict) else c for c in cities]
+        if names:
+            break
+    for name in names:
+        try:
+            result = client.get(f"/api/v1/search?city={urllib.parse.quote(str(name))}&size=1", anonymous=True)
+        except ApiError:
+            continue
+        if result and (result.get("results") or {}).get("totalElements") == 0:
+            return name
+    return None
+
+
+# Lifecycle jobs an ADMIN can run now outside production (T-27; 404 in production and before the owning ticket).
+LIFECYCLE_JOBS = [
+    ("listing expiry and expiring-soon", "/api/v1/admin/listings/jobs/expiry/run", "BE1-19"),
+    ("plan expiry", "/api/v1/admin/billing/jobs/plan-expiry/run", "BE2-22"),
+    ("pending order expiry", "/api/v1/admin/billing/jobs/order-expiry/run", "BE2-19"),
+    ("weekly seller digest", "/api/v1/analytics/admin/jobs/weekly-digest/run", "BE2-28"),
+]
+
+
+def run_lifecycle_jobs(base_url: str, email: str, password: str) -> dict[str, int]:
+    """
+    Runs the non-production job triggers as ADMIN, so fixtures that are due (expiring, expired, plan ending)
+    produce their messages now. No SQL: dates move only through what the API itself allows.
+    """
+    admin = Client(base_url)
+    tokens = admin.post("/api/v1/auth/login", {"email": email, "password": password}, anonymous=True)
+    admin.access_token = tokens["accessToken"]
+    log("\nLifecycle jobs (ADMIN, non-production)")
+    statuses: dict[str, int] = {}
+    for name, path, ticket in LIFECYCLE_JOBS:
+        try:
+            admin.post(path)
+            statuses[path] = 202
+            log(f"  ran {name}")
+        except ApiError as error:
+            statuses[path] = error.status
+            hint = f" (not built yet: {ticket})" if error.status == 404 else ""
+            log(f"  {name}: {error.status}{hint}")
+    return statuses
+
+
+def seed_fixtures(base_url: str, secret: str, sets: list[str], out: Path) -> dict:
+    specs = (SEO_FIXTURES if "seo" in sets else []) + (PLACEMENT_FIXTURES if "placement" in sets else [])
+    started = time.monotonic()
+    clients = {role: Client(base_url) for role in FIXTURE_SELLERS}
+    log("\nFixture sellers")
+    for role, client in clients.items():
+        sign_in(client, FIXTURE_SELLERS[role])
+        ensure_plan(client, secret)
+    if "placement" in sets:
+        try:
+            clients["agent"].patch("/api/v1/auth/me/profile", FIXTURE_AGENCY)
+            log("  agent profile carries agency and RERA")
+        except ApiError as error:
+            log(f"  agent profile not updated ({error.status}): PATCH /auth/me/profile arrives with BE3-16")
+    by_city = load_localities(clients["owner"])
+    existing = {role: my_listings(client) for role, client in clients.items()}
+    log(f"\nFixtures ({', '.join(sets)})")
+    results = []
+    for spec in specs:
+        role = spec[1]
+        try:
+            result = ensure_fixture(clients[role], spec, by_city, existing[role])
+        except ApiError as error:
+            log(f"  {spec[0]:4} FAILED: {error}")
+            results.append({"code": spec[0], "error": str(error)})
+            continue
+        log(f"  {result['code']:4} {'created' if result['created'] else 'exists '} {result['status']:9} "
+            f"{result['ref'] or '-':8} {result['title']}")
+        results.append(result)
+    manifest = {"baseUrl": base_url, "sets": sets, "fixtures": {r["code"]: r for r in results},
+                "sellers": {role: FIXTURE_SELLERS[role]["email"] for role in FIXTURE_SELLERS},
+                "scopes": {"city": "bengaluru", "locality": "bengaluru-koramangala"}}
+    if "placement" in sets:
+        manifest["emptyRegistryCity"] = empty_registry_city(clients["owner"])
+    gone = manifest["fixtures"].get("S10", {}).get("ref")
+    if gone:
+        manifest["goneRef"] = gone
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    failed = [r["code"] for r in results if "error" in r]
+    log(f"  {len(results) - len(failed)}/{len(results)} fixtures ready in {time.monotonic() - started:.0f} s; "
+        f"manifest {out}")
+    if failed:
+        raise RuntimeError(f"Fixtures failed: {', '.join(failed)}")
+    return manifest
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Seed a running Nivas instance with demo data.")
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL)
@@ -417,9 +708,36 @@ def main() -> int:
     parser.add_argument("--skip-wait", action="store_true", help="do not wait for the API or the index")
     parser.add_argument("--webhook-secret", default=WEBHOOK_SECRET,
                         help="the payment webhook secret the backend is configured with")
+    parser.add_argument("--allow-remote", action="store_true",
+                        help="allow a non-local --base-url (staging, the shared demo stack); never production")
+    parser.add_argument("--seo-fixtures", action="store_true", help="also create the fixed SEO listing set")
+    parser.add_argument("--placement-fixtures", action="store_true",
+                        help="also create the placement UAT fixtures (P1-P3, V1-V6, C1-C5, A1, X1-X2)")
+    parser.add_argument("--fixtures-only", action="store_true", help="create only the requested fixtures")
+    parser.add_argument("--fixtures-out", type=Path, default=testdata.run_dir() / "fixtures.json",
+                        help="where to write the fixture ids and refs (default $NIVAS_RUN_DIR/fixtures.json)")
+    parser.add_argument("--lifecycle-jobs", action="store_true",
+                        help="finally run the ADMIN non-production job triggers (needs NIVAS_CONTRACT_ADMIN_EMAIL "
+                             "and NIVAS_CONTRACT_ADMIN_PASSWORD)")
     args = parser.parse_args()
+    # Before any request: demo data never goes to production, and a shared stack needs an explicit flag.
+    testdata.refuse_unsafe_target(args.base_url, args.allow_remote, "seed-demo.py")
+    sets = [name for name, wanted in (("seo", args.seo_fixtures), ("placement", args.placement_fixtures)) if wanted]
+    if args.fixtures_only and not sets and not args.lifecycle_jobs:
+        parser.error("--fixtures-only needs --seo-fixtures, --placement-fixtures and/or --lifecycle-jobs")
+    admin = (os.environ.get("NIVAS_CONTRACT_ADMIN_EMAIL"), os.environ.get("NIVAS_CONTRACT_ADMIN_PASSWORD"))
+    if args.lifecycle_jobs and not all(admin):
+        parser.error("--lifecycle-jobs needs NIVAS_CONTRACT_ADMIN_EMAIL and NIVAS_CONTRACT_ADMIN_PASSWORD")
 
     owner_client = Client(args.base_url)
+    if args.fixtures_only:
+        if not args.skip_wait:
+            wait_for_api(owner_client)
+        if sets:
+            seed_fixtures(args.base_url, args.webhook_secret, sets, args.fixtures_out)
+        if args.lifecycle_jobs:
+            run_lifecycle_jobs(args.base_url, *admin)
+        return 0
 
     if not args.skip_wait:
         wait_for_api(owner_client)
@@ -525,6 +843,11 @@ def main() -> int:
                 log(f"  {saved['name']} (already existed)")
             else:
                 log(f"  FAILED: {error}")
+
+    if sets:
+        seed_fixtures(args.base_url, args.webhook_secret, sets, args.fixtures_out)
+    if args.lifecycle_jobs:
+        run_lifecycle_jobs(args.base_url, *admin)
 
     log("\n" + "=" * 62)
     log("Done. Sign in at http://localhost:3000/login")

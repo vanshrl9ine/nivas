@@ -161,20 +161,35 @@ def c_reveal_unverified(ctx, a):
     a.problem(r, 403, "phone_verification_required")
 
 
+def _owned_ids(ctx) -> list:
+    """Every listing id the owner account has, paging /properties/mine to the end (qa2 request, wave 0 #3)."""
+    ids, page = [], 0
+    while page < 50:
+        r = ctx.get("/properties/mine", {"size": 100, "page": page}, auth="owner")
+        body = r.json if isinstance(r.json, dict) else {}
+        ids += [i.get("id") for i in (body.get("content") or []) if isinstance(i, dict) and i.get("id")]
+        if r.status != 200 or not body.get("hasNext"):
+            break
+        page += 1
+    return ids
+
+
 def c_counts(ctx, a):
-    mine = ctx.get("/properties/mine", {"size": 5}, auth="owner")
-    ids = [i.get("id") for i in ((mine.json or {}).get("content") or []) if isinstance(i, dict)]
-    if not ids:
+    owned = _owned_ids(ctx)
+    if not owned:
         raise NotRun("the owner account has no listings")
+    ids = owned[:5]
     r = ctx.get("/leads/counts", {"propertyIds": ",".join(ids)}, auth="owner")
     a.status(r, 200)
     a.shape(r, COUNTS)
     a.cache(r, "private, no-store")
-    other = ctx.live_listing()
-    if other.get("id") not in ids:
-        r2 = ctx.get("/leads/counts", {"propertyIds": other["id"]}, auth="owner")
+    # A live listing the owner does not have, judged against all of their listings, not the first page.
+    others = [i for i in ctx.summaries() if i.get("id") and i.get("id") not in set(owned)]
+    if others:
+        other = others[0]["id"]
+        r2 = ctx.get("/leads/counts", {"propertyIds": other}, auth="owner")
         if r2.status == 200:
-            a.that(other["id"] not in (r2.json or {}), "counts include a listing the caller does not own")
+            a.that(other not in (r2.json or {}), "counts include a listing the caller does not own")
 
 
 def c_counts_cap(ctx, a):
