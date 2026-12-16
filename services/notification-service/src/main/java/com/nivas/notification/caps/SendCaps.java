@@ -18,9 +18,10 @@ import io.micrometer.core.instrument.MeterRegistry;
 
 /**
  * Cost and abuse guards for a paid channel to a phone number (SMS, WhatsApp),
- * on top of otp-service's own limits: a per-destination hourly and daily limit
- * and a platform-wide daily cap, of which only sign-in codes may use the last
- * fifth (review B3-W1-9).
+ * on top of otp-service's own limits: a per-destination hourly and daily limit,
+ * counted separately for codes and for everything else (DEC-105), and a
+ * platform-wide daily cap, of which only sign-in codes may use the last fifth
+ * (review B3-W1-9).
  *
  * <p>Each channel counts on its own keys ({@code nivas:<channel>:cap:...}).
  * Destinations appear in Redis keys only as a hash. If Redis is down the caps
@@ -78,7 +79,7 @@ public class SendCaps {
         int cap = limits.dailyCap();
         int platformLimit = SIGN_IN_TEMPLATE.equals(templateId) ? cap : (int) Math.floor(cap * NON_SIGN_IN_SHARE);
         try {
-            List<?> result = redis.execute(take, keys(toE164),
+            List<?> result = redis.execute(take, keys(toE164, templateId),
                     Integer.toString(limits.perDestinationHourly()),
                     Integer.toString(limits.perDestinationDaily()),
                     Integer.toString(platformLimit));
@@ -102,18 +103,30 @@ public class SendCaps {
         }
     }
 
-    /** Gives back a send the provider never accepted. */
-    public void release(String toE164) {
+    /** Gives back a send of {@code templateId} the provider never accepted. */
+    public void release(String toE164, String templateId) {
         try {
-            redis.execute(release, keys(toE164));
+            redis.execute(release, keys(toE164, templateId));
         } catch (RuntimeException ex) {
             log.warn("Could not give back a {} cap slot", channel, ex);
         }
     }
 
-    private List<String> keys(String toE164) {
-        String destination = sha256(toE164);
+    /**
+     * Review B3-W3-3 (DEC-105): codes count on their own per-number keys
+     * ({@code h:otp:<hash>}, {@code d:otp:<hash>}), everything else (lead
+     * alerts, notices) on the original ones, so a busy seller's alerts can
+     * never use up the number's allowance for sign-in codes. The platform cap
+     * is shared, with its reserve for sign-in codes.
+     */
+    private List<String> keys(String toE164, String templateId) {
+        String destination = (isCode(templateId) ? "otp:" : "") + sha256(toE164);
         return List.of(prefix + "h:" + destination, prefix + "d:" + destination, prefix + "platform");
+    }
+
+    /** One-time codes and password-reset codes: what people need to get into their account. */
+    public static boolean isCode(String templateId) {
+        return templateId != null && (templateId.startsWith("otp.") || templateId.startsWith("auth.password_reset"));
     }
 
     private static String sha256(String value) {

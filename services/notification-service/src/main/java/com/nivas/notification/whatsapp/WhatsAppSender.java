@@ -21,8 +21,9 @@ import io.micrometer.core.instrument.MeterRegistry;
  * Sends one WhatsApp template message (BE3-20): an approved template, an Indian
  * mobile number, within the WhatsApp caps. Shared by the synchronous OTP
  * endpoint and the delivery pipeline; each maps a {@link WhatsAppRefused} to
- * its own outcome. No retry here: the pipeline retries on its schedule, and a
- * code is sent once inside otp-service's 6 s.
+ * its own outcome. No retry here: the pipeline retries on its schedule (except
+ * when WhatsApp may already have the message), and a code is sent once inside
+ * otp-service's 6 s.
  *
  * <p>Whether the recipient opted in is the caller's check (codes are sent
  * because the person asked for one on WhatsApp; everything else only with the
@@ -49,8 +50,10 @@ public class WhatsAppSender {
         PLATFORM_CAP,
         /** The API refused the request (a 4xx): retrying cannot help. */
         PROVIDER_REJECTED,
-        /** The API failed or did not answer. */
-        PROVIDER_FAILED
+        /** The API failed or could not be reached: worth retrying later. */
+        PROVIDER_FAILED,
+        /** No answer in time after the request went out: it may have been sent, so it is not resent. */
+        OUTCOME_UNKNOWN
     }
 
     public static final class WhatsAppRefused extends RuntimeException {
@@ -135,8 +138,12 @@ public class WhatsAppSender {
             meters.counter("nivas.whatsapp.sent", "template", canonical).increment();
             return messageId;
         } catch (WhatsAppApiException ex) {
-            caps.release(to);
-            Reason reason = ex.retryable() ? Reason.PROVIDER_FAILED : Reason.PROVIDER_REJECTED;
+            if (ex.notSent()) {
+                // Only when nothing can have gone out (review B3-W3-4); otherwise the slot stays used.
+                caps.release(to, canonical);
+            }
+            Reason reason = ex.retryable() ? Reason.PROVIDER_FAILED
+                    : ex.notSent() ? Reason.PROVIDER_REJECTED : Reason.OUTCOME_UNKNOWN;
             meters.counter("nivas.whatsapp.failed", "reason", reason.name()).increment();
             log.warn("WhatsApp delivery {} ({}) not sent: {}", deliveryId, canonical, ex.getMessage());
             throw new WhatsAppRefused(reason, ex.getMessage(), null);

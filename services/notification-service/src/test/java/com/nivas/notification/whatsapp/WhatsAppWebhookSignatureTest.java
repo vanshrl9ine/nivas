@@ -27,7 +27,8 @@ class WhatsAppWebhookSignatureTest {
 
     private WhatsAppWebhookController controller(String secret) {
         return new WhatsAppWebhookController(new WhatsAppProperties(true, null, "1", "t", secret, "verify-me", null,
-                "en", 2000, 5, 10, Duration.ofSeconds(1), Duration.ofSeconds(3)), deliveries, JsonMapper.builder().build());
+                "en", 2000, 5, 10, Duration.ofSeconds(1), Duration.ofSeconds(3), 65536), deliveries,
+                JsonMapper.builder().build());
     }
 
     static String sign(String secret, byte[] body) throws Exception {

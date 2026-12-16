@@ -37,7 +37,7 @@ class WhatsAppSenderTest {
 
     private static WhatsAppProperties properties(Boolean enabled, String token, String templates) {
         return new WhatsAppProperties(enabled, null, "1234567890", token, "app-secret", null, templates, "en",
-                2000, 5, 10, Duration.ofSeconds(1), Duration.ofSeconds(3));
+                2000, 5, 10, Duration.ofSeconds(1), Duration.ofSeconds(3), 65536);
     }
 
     private WhatsAppSender sender(WhatsAppProperties properties) {
@@ -118,15 +118,18 @@ class WhatsAppSenderTest {
                     assertThat(ex.retryAfter()).isEqualTo(Duration.ofMinutes(20));
                 });
         verifyNoInteractions(client);
-        verify(caps, never()).release(anyString());
+        verify(caps, never()).release(anyString(), anyString());
     }
 
+    /** Review B3-W3-4: the slot comes back only when the answer proves nothing went out. */
     @Test
-    void anApiFailureGivesTheCapSlotBack() {
+    void theCapSlotComesBackOnlyWhenNothingCanHaveBeenSent() {
         when(caps.take(anyString(), anyString())).thenReturn(SendCaps.Decision.ALLOWED);
         when(client.sendTemplate(anyString(), anyString(), anyString(), anyList(), any()))
-                .thenThrow(new WhatsAppApiException("WhatsApp answered HTTP 503", true))
-                .thenThrow(new WhatsAppApiException("WhatsApp answered HTTP 400", false));
+                .thenThrow(new WhatsAppApiException("Could not connect to WhatsApp", true, true))
+                .thenThrow(new WhatsAppApiException("WhatsApp answered HTTP 400", false, true))
+                .thenThrow(new WhatsAppApiException("WhatsApp answered HTTP 503", true, false))
+                .thenThrow(new WhatsAppApiException("WhatsApp did not answer in time", false, false));
 
         assertThatThrownBy(() -> on.send(UUID.randomUUID(), "lead.new", TO, Map.of()))
                 .isInstanceOfSatisfying(WhatsAppRefused.class,
@@ -134,7 +137,25 @@ class WhatsAppSenderTest {
         assertThatThrownBy(() -> on.send(UUID.randomUUID(), "lead.new", TO, Map.of()))
                 .isInstanceOfSatisfying(WhatsAppRefused.class,
                         ex -> assertThat(ex.reason()).isEqualTo(Reason.PROVIDER_REJECTED));
-        verify(caps, org.mockito.Mockito.times(2)).release(TO);
+        verify(caps, org.mockito.Mockito.times(2)).release(TO, "lead.new");
+
+        assertThatThrownBy(() -> on.send(UUID.randomUUID(), "lead.new", TO, Map.of()))
+                .isInstanceOfSatisfying(WhatsAppRefused.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(Reason.PROVIDER_FAILED));
+        assertThatThrownBy(() -> on.send(UUID.randomUUID(), "lead.new", TO, Map.of()))
+                .isInstanceOfSatisfying(WhatsAppRefused.class,
+                        ex -> assertThat(ex.reason()).isEqualTo(Reason.OUTCOME_UNKNOWN));
+        verify(caps, org.mockito.Mockito.times(2)).release(anyString(), anyString());
+    }
+
+    @Test
+    void onlyAFailureBeforeTheRequestWentOutCountsAsNeverSent() {
+        assertThat(WhatsAppCloudClient.neverReachedWhatsApp(new org.springframework.web.client.ResourceAccessException(
+                "I/O error", new java.net.ConnectException("Connection refused")))).isTrue();
+        assertThat(WhatsAppCloudClient.neverReachedWhatsApp(new org.springframework.web.client.ResourceAccessException(
+                "I/O error", new java.net.SocketTimeoutException("Connect timed out")))).isTrue();
+        assertThat(WhatsAppCloudClient.neverReachedWhatsApp(new org.springframework.web.client.ResourceAccessException(
+                "I/O error", new java.net.SocketTimeoutException("Read timed out")))).isFalse();
     }
 
     @Test

@@ -39,7 +39,9 @@ import tools.jackson.databind.ObjectMapper;
  * <p>{@code GET}: the subscription check Meta makes when the webhook is
  * registered, answered only with the configured verify token.
  *
- * <p>Public (no bearer token): see {@code NotificationSecurityConfig}.
+ * <p>Public (no bearer token): see {@code NotificationSecurityConfig}. The body
+ * reaches this controller only through {@link WhatsAppWebhookIntakeFilter}:
+ * at most 64 KB, and never while WhatsApp is off or has no app secret.
  */
 @RestController
 @Tag(name = "WhatsApp webhook")

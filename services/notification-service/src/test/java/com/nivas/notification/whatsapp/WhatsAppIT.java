@@ -122,6 +122,12 @@ class WhatsAppIT {
     @Autowired
     private WhatsAppProperties properties;
 
+    @Autowired
+    private com.nivas.notification.sms.SmsCaps smsCaps;
+
+    @Autowired
+    private WhatsAppCaps whatsAppCaps;
+
     private String phone;
 
     @BeforeEach
@@ -221,6 +227,24 @@ class WhatsAppIT {
         }
     }
 
+    /** Review B3-W3-3 (DEC-105): a busy seller's alerts never use up the number's allowance for codes. */
+    @Test
+    void alertsToANumberLeaveItsSignInCodesAlone() throws Exception {
+        for (com.nivas.notification.caps.SendCaps caps : List.of(smsCaps, whatsAppCaps)) {
+            for (int i = 0; i < properties.perDestinationHourly(); i++) {
+                assertThat(caps.take(phone, "lead.new").outcome())
+                        .isEqualTo(com.nivas.notification.caps.SendCaps.Outcome.ALLOWED);
+            }
+            assertThat(caps.take(phone, "lead.contact_revealed").outcome())
+                    .isEqualTo(com.nivas.notification.caps.SendCaps.Outcome.DESTINATION_LIMITED);
+            assertThat(caps.take(phone, "otp.sign_in").outcome())
+                    .isEqualTo(com.nivas.notification.caps.SendCaps.Outcome.ALLOWED);
+            caps.release(phone, "otp.sign_in");
+        }
+        sendCode("SIGN_IN", phone, "700001").andExpect(status().isAccepted());
+        assertThat(sentTo(phone)).hasSize(1);
+    }
+
     @Test
     void onlyASignedWebhookUpdatesADelivery() throws Exception {
         String dedupeKey = "otp:LOGIN:" + UUID.randomUUID();
@@ -238,6 +262,14 @@ class WhatsAppIT {
         webhook(update, WhatsAppWebhookSignatureTest.sign("not-the-secret", update))
                 .andExpect(status().isUnauthorized());
         webhook(update, null).andExpect(status().isUnauthorized());
+        assertThat(delivery(dedupeKey).get("provider_status")).isEqualTo("accepted");
+
+        // Review B3-W3-1: past 64 KB the body is refused before it is read whole, signed or not.
+        byte[] huge = (new String(update, StandardCharsets.UTF_8).strip() + " ".repeat(properties.webhookMaxBytes()))
+                .getBytes(StandardCharsets.UTF_8);
+        webhook(huge, WhatsAppWebhookSignatureTest.sign(APP_SECRET, huge))
+                .andExpect(status().isPayloadTooLarge())
+                .andExpect(jsonPath("$.code").value("payload_too_large"));
         assertThat(delivery(dedupeKey).get("provider_status")).isEqualTo("accepted");
 
         webhook(update, WhatsAppWebhookSignatureTest.sign(APP_SECRET, update)).andExpect(status().isOk());

@@ -29,18 +29,29 @@ import tools.jackson.databind.JsonNode;
  */
 public class WhatsAppCloudClient {
 
-    /** The API refused or failed; {@code retryable} when waiting could help (429, 5xx, no answer). */
+    /**
+     * The API refused or failed. {@code retryable}: waiting could help (429, 5xx,
+     * no connection). {@code notSent}: the answer proves the message did not go
+     * out (a 4xx, or the request never reached WhatsApp), so its cap slot can be
+     * given back; a 5xx or a read timeout leaves that unknown (review B3-W3-4).
+     */
     public static class WhatsAppApiException extends RuntimeException {
 
         private final boolean retryable;
+        private final boolean notSent;
 
-        public WhatsAppApiException(String message, boolean retryable) {
+        public WhatsAppApiException(String message, boolean retryable, boolean notSent) {
             super(message);
             this.retryable = retryable;
+            this.notSent = notSent;
         }
 
         public boolean retryable() {
             return retryable;
+        }
+
+        public boolean notSent() {
+            return notSent;
         }
     }
 
@@ -89,9 +100,31 @@ public class WhatsAppCloudClient {
             return id == null || id.isMissingNode() || id.isNull() ? null : id.asString();
         } catch (HttpStatusCodeException ex) {
             int status = ex.getStatusCode().value();
-            throw new WhatsAppApiException("WhatsApp answered HTTP " + status, status == 429 || status >= 500);
+            boolean serverSide = status >= 500;
+            throw new WhatsAppApiException("WhatsApp answered HTTP " + status, status == 429 || serverSide,
+                    !serverSide);
         } catch (RestClientException ex) {
-            throw new WhatsAppApiException("WhatsApp did not answer: " + ex.getClass().getSimpleName(), true);
+            if (neverReachedWhatsApp(ex)) {
+                throw new WhatsAppApiException("Could not connect to WhatsApp", true, true);
+            }
+            // Sent, but no answer in time: it may have been delivered. Not resent, slot kept.
+            throw new WhatsAppApiException("WhatsApp did not answer in time; the message may have gone out", false,
+                    false);
         }
+    }
+
+    /** A failure before the request went out: no connection, unknown host, connect timeout. */
+    static boolean neverReachedWhatsApp(Throwable ex) {
+        for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.net.ConnectException || cause instanceof java.net.UnknownHostException
+                    || cause instanceof java.net.NoRouteToHostException) {
+                return true;
+            }
+            if (cause instanceof java.net.SocketTimeoutException && cause.getMessage() != null
+                    && cause.getMessage().toLowerCase(java.util.Locale.ROOT).contains("connect")) {
+                return true;
+            }
+        }
+        return false;
     }
 }
