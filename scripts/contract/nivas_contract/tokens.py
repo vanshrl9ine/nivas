@@ -31,7 +31,7 @@ PURPOSES = {
 DEV_DEFAULTS = {p: f"dev-only-{p}-token-secret-change-me-0123456789" for p in PURPOSES}
 TTL_SECONDS = {
     ("promo", "WEB"): 24 * 3600,
-    ("promo", "INAPP"): 24 * 3600,
+    ("promo", "INAPP"): 30 * 24 * 3600,  # DEC-59: like EMAIL; WEB stays 24 h
     ("promo", "EMAIL"): 30 * 24 * 3600,
     ("unsub", None): 180 * 24 * 3600,
     ("smscb", None): 7 * 24 * 3600,

@@ -613,7 +613,7 @@
               "creativeSlot": "alert_email_1",
               "placementId": "7a110000-0000-4000-8000-000000000007",
               "emailToken": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA3IiwicyI6IkFMRVJUX0VNQUlMIiwibCI6IjVmMWUwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAxMiIsImsiOiIiLCJuIjoxLCJjIjoiRU1BSUwiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTgwMDAyNTIwMH0.yKu21GLat4dMcxPMmb0DIxwt9x9G6UmcDk-odyaTipk",
-              "inAppToken": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA3IiwicyI6IkFMRVJUX0VNQUlMIiwibCI6IjVmMWUwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAxMiIsImsiOiIiLCJuIjoxLCJjIjoiSU5BUFAiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTc5NzUxOTYwMH0.Y51PTmrNFci6XYad8g-8Hq7AeH3Tmsn2zW6AJxJUN2k",
+              "inAppToken": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA3IiwicyI6IkFMRVJUX0VNQUlMIiwibCI6IjVmMWUwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAxMiIsImsiOiIiLCJuIjoxLCJjIjoiSU5BUFAiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTgwMDAyNTIwMH0.1aq32Q2LTg_PN_jBcelRsagW3fyGMWdpcI1JYQufIvs",
               "listing": {
                 "id": "5f1e0000-0000-4000-8000-000000000012",
                 "ref": "r1mrntkv",
@@ -898,8 +898,8 @@
       "wrongSecret": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAyIiwicyI6IkxPQ0FMSVRZX1RPUCIsImwiOiI1ZjFlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDgiLCJrIjoiYmVuZ2FsdXJ1LWtvcmFtYW5nYWxhIiwibiI6MSwiYyI6IldFQiIsImlhdCI6MTc5NzQzMzIwMCwiZXhwIjoxNzk3NTE5NjAwfQ.pbxHe4J-R4aOSzXpWobYpoSZZfKLPniIPnpwIn9RPg8",
       "wrongPurpose": "v1.eyJ1IjoidW5zdWIiLCJzIjoiU0VBUkNIIiwiaWQiOiI1YTdlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTgxMjk4NTIwMH0.wdNe8TsBS84_29hF1aaMUnfAOToU8RuD6l5YPi9eISo",
       "email": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA3IiwicyI6IkFMRVJUX0VNQUlMIiwibCI6IjVmMWUwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAxMiIsImsiOiIiLCJuIjoxLCJjIjoiRU1BSUwiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTgwMDAyNTIwMH0.yKu21GLat4dMcxPMmb0DIxwt9x9G6UmcDk-odyaTipk",
-      "inApp": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA3IiwicyI6IkFMRVJUX0VNQUlMIiwibCI6IjVmMWUwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAxMiIsImsiOiIiLCJuIjoxLCJjIjoiSU5BUFAiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTc5NzUxOTYwMH0.Y51PTmrNFci6XYad8g-8Hq7AeH3Tmsn2zW6AJxJUN2k",
-      "note": "tokens use iat 2026-12-16T15:00:00Z, so WEB/INAPP ones have expired by the time anything runs; use `python3 scripts/contract/run.py --mint-promo ...` for fresh ones"
+      "inApp": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA3IiwicyI6IkFMRVJUX0VNQUlMIiwibCI6IjVmMWUwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAxMiIsImsiOiIiLCJuIjoxLCJjIjoiSU5BUFAiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTgwMDAyNTIwMH0.1aq32Q2LTg_PN_jBcelRsagW3fyGMWdpcI1JYQufIvs",
+      "note": "tokens use iat 2026-12-16T15:00:00Z, so WEB ones (24 h) have expired by the time anything runs and INAPP/EMAIL ones (30 d, DEC-59) expire later; use `python3 scripts/contract/run.py --mint-promo ...` for fresh ones"
     }
   }
 }

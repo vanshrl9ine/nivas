@@ -2846,12 +2846,164 @@
       "notes": "non-ACTIVE id -> []"
     },
     "similar.size-too-big": {
+      "shape": "PropertySummaryList",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/properties/5f1e0000-0000-4000-8000-000000000002/similar",
+        "query": {
+          "size": 50
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=300"
+        },
+        "body": [
+          {
+            "id": "5f1e0000-0000-4000-8000-000000000008",
+            "ref": "q7rnt2kb",
+            "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+            "title": "Airy 2 BHK on a quiet street in Koramangala",
+            "citySlug": "bengaluru",
+            "city": "Bengaluru",
+            "localitySlug": "bengaluru-koramangala",
+            "localityUrlSlug": "koramangala",
+            "localityName": "Koramangala",
+            "sellerType": "OWNER",
+            "listingType": "RENT",
+            "propertyType": "APARTMENT",
+            "bedrooms": 2,
+            "price": 42000,
+            "carpetAreaSqft": 850,
+            "furnishing": "SEMI_FURNISHED",
+            "coverImageUrl": "https://img.nivas.example/m/q7rnt2kb/640.jpg",
+            "verified": false,
+            "viewCount": 0,
+            "publishedAt": "2026-12-10T09:00:00Z"
+          },
+          {
+            "id": "5f1e0000-0000-4000-8000-000000000009",
+            "ref": "w4rnt9hs",
+            "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+            "title": "Neat 2 BHK near Koramangala water tank",
+            "citySlug": "bengaluru",
+            "city": "Bengaluru",
+            "localitySlug": "bengaluru-koramangala",
+            "localityUrlSlug": "koramangala",
+            "localityName": "Koramangala",
+            "sellerType": "OWNER",
+            "listingType": "RENT",
+            "propertyType": "APARTMENT",
+            "bedrooms": 2,
+            "price": 44000,
+            "carpetAreaSqft": 860,
+            "furnishing": "SEMI_FURNISHED",
+            "coverImageUrl": "https://img.nivas.example/m/w4rnt9hs/640.jpg",
+            "verified": false,
+            "viewCount": 0,
+            "publishedAt": "2026-12-10T09:00:00Z"
+          },
+          {
+            "id": "5f1e0000-0000-4000-8000-000000000010",
+            "ref": "z8rntsdb",
+            "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+            "title": "Garden-facing 2 BHK in Koramangala 6th Block",
+            "citySlug": "bengaluru",
+            "city": "Bengaluru",
+            "localitySlug": "bengaluru-koramangala",
+            "localityUrlSlug": "koramangala",
+            "localityName": "Koramangala",
+            "sellerType": "OWNER",
+            "listingType": "RENT",
+            "propertyType": "APARTMENT",
+            "bedrooms": 2,
+            "price": 40000,
+            "carpetAreaSqft": 830,
+            "furnishing": "SEMI_FURNISHED",
+            "coverImageUrl": "https://img.nivas.example/m/z8rntsdb/640.jpg",
+            "verified": false,
+            "viewCount": 0,
+            "publishedAt": "2026-12-10T09:00:00Z"
+          },
+          {
+            "id": "5f1e0000-0000-4000-8000-000000000012",
+            "ref": "r1mrntkv",
+            "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+            "title": "Bright 2 BHK near Koramangala metro",
+            "citySlug": "bengaluru",
+            "city": "Bengaluru",
+            "localitySlug": "bengaluru-koramangala",
+            "localityUrlSlug": "koramangala",
+            "localityName": "Koramangala",
+            "sellerType": "OWNER",
+            "listingType": "RENT",
+            "propertyType": "APARTMENT",
+            "bedrooms": 2,
+            "price": 58000,
+            "carpetAreaSqft": 900,
+            "furnishing": "SEMI_FURNISHED",
+            "coverImageUrl": "https://img.nivas.example/m/r1mrntkv/640.jpg",
+            "verified": false,
+            "viewCount": 0,
+            "publishedAt": "2026-12-10T09:00:00Z"
+          },
+          {
+            "id": "5f1e0000-0000-4000-8000-000000000003",
+            "ref": "a9entp4b",
+            "slug": "2-bhk-apartment-for-rent-in-hsr-layout-bengaluru",
+            "title": "Corner 2 BHK close to HSR BDA complex",
+            "citySlug": "bengaluru",
+            "city": "Bengaluru",
+            "localitySlug": "bengaluru-hsr-layout",
+            "localityUrlSlug": "hsr-layout",
+            "localityName": "HSR Layout",
+            "sellerType": "AGENT",
+            "listingType": "RENT",
+            "propertyType": "APARTMENT",
+            "bedrooms": 2,
+            "price": 48000,
+            "carpetAreaSqft": 980,
+            "furnishing": "SEMI_FURNISHED",
+            "coverImageUrl": "https://img.nivas.example/m/a9entp4b/640.jpg",
+            "verified": false,
+            "viewCount": 0,
+            "publishedAt": "2026-12-10T09:00:00Z"
+          },
+          {
+            "id": "5f1e0000-0000-4000-8000-000000000011",
+            "ref": "h3bba12x",
+            "slug": "2-bhk-villa-for-rent-in-hebbal-bengaluru",
+            "title": "Lake-view 2 BHK villa in Hebbal",
+            "citySlug": "bengaluru",
+            "city": "Bengaluru",
+            "localitySlug": "bengaluru-hebbal",
+            "localityUrlSlug": "hebbal",
+            "localityName": "Hebbal",
+            "sellerType": "OWNER",
+            "listingType": "RENT",
+            "propertyType": "VILLA",
+            "bedrooms": 2,
+            "price": 91500,
+            "carpetAreaSqft": 1070,
+            "furnishing": "SEMI_FURNISHED",
+            "coverImageUrl": "https://img.nivas.example/m/h3bba12x/640.jpg",
+            "verified": false,
+            "viewCount": 0,
+            "publishedAt": "2026-12-10T09:00:00Z"
+          }
+        ]
+      },
+      "notes": "DEC-60: size above 12 is capped at 12, not refused"
+    },
+    "similar.size-zero": {
       "shape": "problem:invalid_parameter:400",
       "request": {
         "method": "GET",
         "path": "/api/v1/properties/5f1e0000-0000-4000-8000-000000000002/similar",
         "query": {
-          "size": 13
+          "size": 0
         }
       },
       "response": {
@@ -2863,7 +3015,7 @@
           "type": "about:blank",
           "title": "Bad Request",
           "status": 400,
-          "detail": "size must be at most 12",
+          "detail": "size must be at least 1",
           "code": "invalid_parameter",
           "timestamp": "2026-12-16T15:00:00Z"
         }
