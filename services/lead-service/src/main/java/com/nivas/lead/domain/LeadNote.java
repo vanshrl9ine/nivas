@@ -32,8 +32,13 @@ public class LeadNote {
     @Column(name = "lead_id", nullable = false, updatable = false)
     private UUID leadId;
 
-    @Column(name = "author_id", nullable = false, updatable = false)
+    /** The seller who wrote it; null for an anonymous enquirer's repeat message. */
+    @Column(name = "author_id", updatable = false)
     private UUID authorId;
+
+    /** A repeat enquiry's message (BE3-05), not the seller's own note. */
+    @Column(name = "from_enquirer", nullable = false, updatable = false)
+    private boolean fromEnquirer;
 
     @Column(name = "body", nullable = false, length = 2000, updatable = false)
     private String body;
@@ -50,6 +55,17 @@ public class LeadNote {
         this.leadId = leadId;
         this.authorId = authorId;
         this.body = body;
+    }
+
+    /** A repeat enquiry's message, kept on the lead it repeats (BE3-05). */
+    public static LeadNote fromEnquirer(UUID leadId, UUID seekerId, String body) {
+        LeadNote note = new LeadNote(leadId, seekerId, body);
+        note.fromEnquirer = true;
+        return note;
+    }
+
+    public boolean isFromEnquirer() {
+        return fromEnquirer;
     }
 
     public UUID getId() {

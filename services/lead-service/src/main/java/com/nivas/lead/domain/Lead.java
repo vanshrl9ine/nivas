@@ -138,6 +138,21 @@ public class Lead extends AuditableEntity {
         return true;
     }
 
+    /**
+     * A repeat enquiry (BE3-05) puts the lead back at the top of the seller's
+     * inbox as NEW, from any working status. A lead the seller marked SPAM stays
+     * SPAM: a repeat from a spammer must not undo the seller's judgement.
+     *
+     * @return whether the status changed
+     */
+    public boolean reopenForRepeatEnquiry() {
+        if (status == LeadStatus.NEW || status == LeadStatus.SPAM) {
+            return false;
+        }
+        this.status = LeadStatus.NEW;
+        return true;
+    }
+
     /** @return true the first time only */
     public boolean markResponded(Instant now) {
         if (firstRespondedAt != null) {

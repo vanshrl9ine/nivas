@@ -82,7 +82,6 @@ public final class LeadDtos {
         }
     }
 
-    /** What the enquirer gets back — deliberately no owner contact details. */
     /**
      * An enquiry as its sender sees it. Deliberately leaves out the seller's CRM
      * fields (status, follow-up, notes): marking a lead spam or lost is the
@@ -97,17 +96,37 @@ public final class LeadDtos {
         }
     }
 
-    public record LeadAcceptedResponse(UUID id, LeadStatus status, Instant createdAt) {
+    /**
+     * What the enquirer gets back — deliberately no owner contact details.
+     * §3.6: {@code deduplicated} is present (true) only when a repeat enquiry was added to an earlier lead.
+     */
+    public record LeadAcceptedResponse(UUID id, LeadStatus status, Instant createdAt,
+            @com.fasterxml.jackson.annotation.JsonInclude(
+                    com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) Boolean deduplicated,
+            @com.fasterxml.jackson.annotation.JsonInclude(
+                    com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) String verificationToken) {
 
         public static LeadAcceptedResponse from(Lead lead) {
-            return new LeadAcceptedResponse(lead.getId(), lead.getStatus(), lead.getCreatedAt());
+            return new LeadAcceptedResponse(lead.getId(), lead.getStatus(), lead.getCreatedAt(), null, null);
+        }
+
+        public static LeadAcceptedResponse from(com.nivas.lead.LeadService.Accepted accepted) {
+            Lead lead = accepted.lead();
+            return new LeadAcceptedResponse(lead.getId(), lead.getStatus(), lead.getCreatedAt(),
+                    accepted.deduplicated() ? Boolean.TRUE : null, null);
         }
     }
 
-    public record NoteResponse(UUID id, UUID leadId, String body, Instant createdAt) {
+    /** {@code fromEnquirer}: a repeat enquiry's message (BE3-05) rather than the seller's own note. */
+    public record NoteResponse(UUID id, UUID leadId, String body, Instant createdAt, boolean fromEnquirer) {
 
         public static NoteResponse from(LeadNote note) {
-            return new NoteResponse(note.getId(), note.getLeadId(), note.getBody(), note.getCreatedAt());
+            return new NoteResponse(note.getId(), note.getLeadId(), note.getBody(), note.getCreatedAt(),
+                    note.isFromEnquirer());
         }
+    }
+
+    /** §3.6 {@code GET /leads/counts}: per listing, all leads and the NEW ones. */
+    public record LeadCount(long total, @com.fasterxml.jackson.annotation.JsonProperty("new") long fresh) {
     }
 }

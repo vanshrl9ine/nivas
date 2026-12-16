@@ -73,6 +73,8 @@ class LeadFlowIT {
      */
     static final Set<UUID> PRIVATE_ADDRESS = ConcurrentHashMap.newKeySet();
     static final Set<UUID> CONTACT_FAILING = ConcurrentHashMap.newKeySet();
+    /** Ids listing-service answers 404 for (otherwise its snapshot endpoint is "unreachable", 503). */
+    static final Set<UUID> UNKNOWN_LISTINGS = ConcurrentHashMap.newKeySet();
     static final HttpServer LISTING = listingStub();
 
     @DynamicPropertySource
@@ -99,6 +101,9 @@ class LeadFlowIT {
                     status = 200;
                     json = "{\"access_token\":\"" + TestTokens.service("lead-service")
                             + "\",\"token_type\":\"Bearer\",\"expires_in\":3600}";
+                } else if (path.startsWith("/internal/listings/") && UNKNOWN_LISTINGS.stream()
+                        .anyMatch(id -> path.equals("/internal/listings/" + id))) {
+                    status = 404;
                 } else if (contact.matches()) {
                     UUID id = UUID.fromString(contact.group(1));
                     if (CONTACT_FAILING.contains(id)) {
@@ -170,12 +175,13 @@ class LeadFlowIT {
                 .andReturn().getResponse().getContentAsString();
         String leadId = json.replaceAll(".*\"id\"\\s*:\\s*\"([^\"]+)\".*", "$1");
 
-        // Same seeker, same listing, minutes later: folded into the first lead.
+        // Same seeker, same listing, minutes later: added to the first lead (BE3-05: 200, deduplicated).
         mvc.perform(post("/api/v1/properties/{id}/leads", listingId)
                         .header("Authorization", userToken)
                         .contentType(MediaType.APPLICATION_JSON).content(body))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.id").value(leadId));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(leadId))
+                .andExpect(jsonPath("$.deduplicated").value(true));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE listing_id = ?", Long.class, listingId))
                 .isEqualTo(1L);
 
@@ -463,6 +469,88 @@ class LeadFlowIT {
                 .andExpect(jsonPath("$.code").value("invalid_parameter"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE seeker_id = ?", Long.class, buyerId))
                 .isZero();
+    }
+
+    /** BE3-05: lead counts for the owner's listings; a repeat enquiry is kept; budget only for new leads. */
+    @Test
+    void countsMatchTheInboxAndARepeatEnquiryIsKeptWithoutUsingBudget() throws Exception {
+        UUID ownerId = UUID.randomUUID();
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        UUID someoneElses = UUID.randomUUID();
+        publish(snapshot(first, ownerId, 1, PropertyStatus.ACTIVE, "2BHK in Baner"));
+        publish(snapshot(second, ownerId, 1, PropertyStatus.ACTIVE, "3BHK in Aundh"));
+        publish(snapshot(someoneElses, UUID.randomUUID(), 1, PropertyStatus.ACTIVE, "Villa"));
+        awaitReplicated(first);
+        awaitReplicated(second);
+        awaitReplicated(someoneElses);
+
+        UUID seeker = UUID.randomUUID();
+        String seekerToken = bearer(seeker);
+        String enquiry = """
+                {"name":"Ravi","email":"ravi@example.test","phone":"+919812345005","message":"%s"}""";
+        String leadId = com.jayway.jsonpath.JsonPath.read(mvc.perform(post("/api/v1/properties/{id}/leads", first)
+                        .header("Authorization", seekerToken).header("Idempotency-Key", "k-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(enquiry.formatted("Is it available?")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.deduplicated").doesNotExist())
+                .andReturn().getResponse().getContentAsString(), "$.id");
+        // The same request again (same Idempotency-Key) is a replay: same lead, no budget used.
+        for (int i = 0; i < 6; i++) {
+            mvc.perform(post("/api/v1/properties/{id}/leads", first)
+                            .header("Authorization", seekerToken).header("Idempotency-Key", "k-1")
+                            .contentType(MediaType.APPLICATION_JSON).content(enquiry.formatted("Is it available?")))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.id").value(leadId));
+        }
+        // The seller marks it contacted; the buyer asks again: 200, kept, back to NEW.
+        String ownerToken = TestTokens.bearer(TestTokens.user(ownerId, Role.OWNER));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/api/v1/leads/{id}",
+                        leadId).header("Authorization", ownerToken).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CONTACTED\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/v1/properties/{id}/leads", first)
+                        .header("Authorization", seekerToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(enquiry.formatted("Can I visit on Sunday?")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(leadId))
+                .andExpect(jsonPath("$.deduplicated").value(true))
+                .andExpect(jsonPath("$.status").value("NEW"));
+        mvc.perform(get("/api/v1/leads/{id}/notes", leadId).header("Authorization", ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].body").value("Can I visit on Sunday?"))
+                .andExpect(jsonPath("$[0].fromEnquirer").value(true));
+        mvc.perform(get("/api/v1/leads").header("Authorization", ownerToken))
+                .andExpect(jsonPath("$.content[0].message").value("Is it available?"));
+        // Unknown listings answer 404 however often: no budget is taken for them.
+        UUID unknown = UUID.randomUUID();
+        UNKNOWN_LISTINGS.add(unknown);
+        for (int i = 0; i < 6; i++) {
+            mvc.perform(post("/api/v1/properties/{id}/leads", unknown)
+                            .header("Authorization", seekerToken)
+                            .contentType(MediaType.APPLICATION_JSON).content(enquiry.formatted("Hello")))
+                    .andExpect(status().isNotFound());
+        }
+        // New leads do take budget: 5 an hour.
+        mvc.perform(post("/api/v1/properties/{id}/leads", second)
+                        .header("Authorization", seekerToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(enquiry.formatted("And this one?")))
+                .andExpect(status().isCreated());
+
+        mvc.perform(get("/api/v1/leads/counts").param("propertyIds", first + "," + second + "," + someoneElses)
+                        .header("Authorization", ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(jsonPath("$['" + first + "'].total").value(1))
+                .andExpect(jsonPath("$['" + first + "'].new").value(1))
+                .andExpect(jsonPath("$['" + second + "'].total").value(1))
+                .andExpect(jsonPath("$['" + someoneElses + "']").doesNotExist());
+        mvc.perform(get("/api/v1/properties/{id}/leads", first).header("Authorization", ownerToken))
+                .andExpect(jsonPath("$.totalElements").value(1));
+        String tooMany = java.util.stream.IntStream.range(0, 51).mapToObj(i -> UUID.randomUUID().toString())
+                .collect(java.util.stream.Collectors.joining(","));
+        mvc.perform(get("/api/v1/leads/counts").param("propertyIds", tooMany).header("Authorization", ownerToken))
+                .andExpect(status().isBadRequest());
     }
 
     /** BE3-15 (F-27): a private address comes with the reveal; a failed lookup fails closed and counts nothing. */

@@ -2,6 +2,9 @@ package com.nivas.lead;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -21,8 +24,10 @@ import com.nivas.common.exception.NotFoundException;
 import com.nivas.config.LeadProperties;
 import com.nivas.contracts.events.LeadEvent;
 import com.nivas.lead.domain.Lead;
+import com.nivas.lead.domain.LeadNote;
 import com.nivas.lead.domain.LeadStatus;
 import com.nivas.lead.dto.LeadDtos.CreateLeadRequest;
+import com.nivas.lead.dto.LeadDtos.LeadCount;
 import com.nivas.lead.dto.LeadDtos.LeadResponse;
 import com.nivas.lead.dto.LeadDtos.SentEnquiryResponse;
 import com.nivas.listing.ListingDirectory;
@@ -43,6 +48,7 @@ public class LeadService {
     private final TransactionTemplate transactions;
     private final LeadProperties properties;
     private final Clock clock;
+    private LeadNoteRepository notes;
 
     public LeadService(LeadRepository leadRepository, ListingDirectory listingDirectory,
             ListingRefRepository listings, LeadEvents events, JdbcTemplate jdbc, TransactionTemplate transactions,
@@ -57,6 +63,21 @@ public class LeadService {
         this.clock = clock;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    void notes(LeadNoteRepository notes) {
+        this.notes = notes;
+    }
+
+    /** What {@link #create} did: a new lead, a replay of the same request, or a repeat added to an earlier lead. */
+    public record Accepted(Lead lead, boolean created, boolean deduplicated) {
+    }
+
+    /** As {@link #create(UUID, CreateLeadRequest, AppUserPrincipal, String, Runnable)} with no budget to take. */
+    public Lead create(UUID listingId, CreateLeadRequest request, AppUserPrincipal principal,
+            String idempotencyKey) {
+        return create(listingId, request, principal, idempotencyKey, () -> { }).lead();
+    }
+
     /**
      * Records an enquiry, or returns the one it duplicates.
      *
@@ -64,13 +85,18 @@ public class LeadService {
      * idempotency key, same person, same listing) is enforced by a partial unique index, not by a
      * check-then-insert: two concurrent retries would both pass a pre-check and
      * both insert. A repeat enquiry from the same person about the same listing
-     * within the dedupe window is caught under an advisory lock; see {@link LeadDedupe}.
+     * within the dedupe window is caught under an advisory lock (see
+     * {@link LeadDedupe}) and added to the earlier lead as a note (BE3-05).
      *
      * <p>Deliberately not {@code @Transactional}: the listing check may call
      * listing-service, and that must not happen while holding a connection.
+     *
+     * @param takeBudget the enquiry rate limit, taken only when a new lead is
+     *                   about to be written (BE3-05): never for a replay, an
+     *                   unknown listing or a repeat enquiry; throws when spent
      */
-    public Lead create(UUID listingId, CreateLeadRequest request, AppUserPrincipal principal,
-            String idempotencyKey) {
+    public Accepted create(UUID listingId, CreateLeadRequest request, AppUserPrincipal principal,
+            String idempotencyKey, Runnable takeBudget) {
 
         // The key is scoped to (listing, person): the same key from someone
         // else, or about another listing, is a different request (API-6).
@@ -80,7 +106,7 @@ public class LeadService {
             Optional<Lead> existing = leadRepository.findByListingIdAndDedupeKeyAndIdempotencyKey(listingId,
                     naturalKey, idempotencyKey);
             if (existing.isPresent()) {
-                return existing.get();
+                return new Accepted(existing.get(), false, false);
             }
         }
 
@@ -92,22 +118,22 @@ public class LeadService {
 
         try {
             return transactions.execute(status -> insertUnlessDuplicate(listing, seekerId, naturalKey, request,
-                    idempotencyKey));
+                    idempotencyKey, takeBudget));
         } catch (DataIntegrityViolationException ex) {
             // Lost the race against a concurrent retry with the same key. The
             // other request already created it, so return that one. Looked up
             // after the failed transaction has rolled back: inside it, Postgres
             // would refuse any further statement.
             if (idempotencyKey != null) {
-                return leadRepository.findByListingIdAndDedupeKeyAndIdempotencyKey(listingId, naturalKey,
-                        idempotencyKey).orElseThrow(() -> ex);
+                return new Accepted(leadRepository.findByListingIdAndDedupeKeyAndIdempotencyKey(listingId,
+                        naturalKey, idempotencyKey).orElseThrow(() -> ex), false, false);
             }
             throw ex;
         }
     }
 
-    private Lead insertUnlessDuplicate(ListingRef listing, UUID seekerId, String naturalKey,
-            CreateLeadRequest request, String idempotencyKey) {
+    private Accepted insertUnlessDuplicate(ListingRef listing, UUID seekerId, String naturalKey,
+            CreateLeadRequest request, String idempotencyKey, Runnable takeBudget) {
         // Serialises submissions for this (listing, person) only, and is released
         // at commit, so the second of two simultaneous taps sees the first's row.
         jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", rs -> null,
@@ -118,10 +144,9 @@ public class LeadService {
                 .findFirstByListingIdAndDedupeKeyAndCreatedAtAfterOrderByCreatedAtDesc(listing.getId(), naturalKey,
                         since);
         if (duplicate.isPresent()) {
-            log.info("Enquiry for listing {} folded into existing lead {}", listing.getId(),
-                    duplicate.get().getId());
-            return duplicate.get();
+            return new Accepted(repeat(duplicate.get(), seekerId, request), false, true);
         }
+        takeBudget.run();
 
         // Re-read inside the transaction so the event carries the replica as committed.
         ListingRef current = listings.findById(listing.getId()).orElse(listing);
@@ -133,7 +158,45 @@ public class LeadService {
         Lead saved = leadRepository.saveAndFlush(lead);
         events.created(saved);
         log.info("Lead {} captured for listing {}", saved.getId(), listing.getId());
-        return saved;
+        return new Accepted(saved, true, false);
+    }
+
+    /**
+     * BE3-05: the repeat's message is kept as a note from the enquirer and the
+     * lead goes back to NEW, so the seller sees both messages; nothing is lost.
+     */
+    private Lead repeat(Lead lead, UUID seekerId, CreateLeadRequest request) {
+        String message = request.message() == null || request.message().isBlank()
+                ? "Enquired again about this listing." : request.message().strip();
+        notes.saveAndFlush(LeadNote.fromEnquirer(lead.getId(), seekerId,
+                message.length() > 2000 ? message.substring(0, 2000) : message));
+        if (lead.reopenForRepeatEnquiry()) {
+            lead = leadRepository.saveAndFlush(lead);
+            events.updated(lead);
+        }
+        log.info("Repeat enquiry added to lead {}", lead.getId());
+        return lead;
+    }
+
+    /**
+     * §3.6 counts for the owner's listings among {@code listingIds}; ids the
+     * caller does not own (or that are unknown) are left out.
+     */
+    @Transactional(readOnly = true)
+    public Map<UUID, LeadCount> counts(UUID ownerId, Collection<UUID> listingIds) {
+        Map<UUID, LeadCount> counts = new LinkedHashMap<>();
+        if (listingIds.isEmpty()) {
+            return counts;
+        }
+        UUID[] ids = listingIds.toArray(UUID[]::new);
+        jdbc.query("""
+                SELECT r.id, count(l.id) AS total, count(l.id) FILTER (WHERE l.status = 'NEW') AS fresh
+                FROM listing_ref r LEFT JOIN leads l ON l.listing_id = r.id
+                WHERE r.owner_id = ? AND r.id = ANY (?)
+                GROUP BY r.id""", rs -> {
+            counts.put(rs.getObject("id", UUID.class), new LeadCount(rs.getLong("total"), rs.getLong("fresh")));
+        }, ownerId, ids);
+        return counts;
     }
 
     /** The client's own label for its enquiry; informational only (the lead's kind is {@code source}). */
