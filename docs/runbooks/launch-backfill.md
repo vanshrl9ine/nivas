@@ -47,6 +47,15 @@ round-1 data. Nothing here is needed on a fresh database.
    drain (consumer lag 0 on `nivas.listing.v1`) before the next step. qa1's UAT
    stack runs this too.
 
+   Then republish users the same way, so lead's `user_contacts` and listing's
+   `seller_profiles` are complete (B3-W1-2):
+
+   ```sh
+   curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "$API/api/v1/admin/users/republish"
+   ```
+
+   It answers `{"published": <n>}`; running it again is harmless.
+
 3. **Rebuild the search index.** Search also learns the refs, slugs and
    canonical cities from a rebuild. Sign in as an ADMIN
    (identity's `NIVAS_ADMIN_EMAILS`, BE3-01) and call, through the gateway:
