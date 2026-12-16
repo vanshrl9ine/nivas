@@ -16,6 +16,8 @@ import com.nivas.contracts.events.EventEnvelope;
 import com.nivas.contracts.events.EventTypes;
 import com.nivas.contracts.events.LeadEvent;
 import com.nivas.contracts.events.ListingSnapshot;
+import com.nivas.contracts.events.UserChanged;
+import com.nivas.contracts.identity.Role;
 import com.nivas.contracts.listing.AddressVisibility;
 import com.nivas.contracts.listing.ContactPreference;
 import com.nivas.contracts.listing.ListingType;
@@ -265,6 +267,72 @@ class EventCodecTest {
             assertThat(e.source()).isEqualTo(LeadEvent.Source.ENQUIRY);
             assertThat(e.phoneVerified()).isFalse();
             assertThat(e.promotionToken()).isNull();
+        }
+    }
+
+    @Nested
+    @DisplayName("UserChanged")
+    class UserChanges {
+
+        static final String PRE_CHANGE = """
+                {"userId":"5d6c1a52-0d7e-4c55-9f3c-1d2e3f4a5b6c","email":"agent@example.test",
+                 "fullName":"Ravi Kumar","phone":"+919800000000","phoneVerified":true,"role":"AGENT",
+                 "enabled":true}
+                """;
+
+        @Test
+        @DisplayName("a pre-change user parses with email not verified and no agent fields")
+        void preChange() {
+            UserChanged u = parse(EventTypes.USER_UPDATED, PRE_CHANGE, UserChanged.class);
+
+            assertThat(u.role()).isEqualTo(Role.AGENT);
+            assertThat(u.enabled()).isTrue();
+            assertThat(u.emailVerified()).isFalse();
+            assertThat(u.agencyName()).isNull();
+            assertThat(u.agentReraNumber()).isNull();
+            assertThat(u.agentReraState()).isNull();
+        }
+
+        @Test
+        @DisplayName("a missing boolean binds as false rather than failing the event")
+        void missingPrimitiveIsDefault() {
+            UserChanged u = parse(EventTypes.USER_UPDATED, PRE_CHANGE.replace("\"enabled\":true", "\"x\":1"),
+                    UserChanged.class);
+
+            assertThat(u.enabled()).isFalse();
+        }
+
+        @Test
+        @DisplayName("a post-change user with an extra unknown field parses with every new field")
+        void postChangeWithUnknownField() {
+            String json = PRE_CHANGE.replace("\"enabled\":true", """
+                    "enabled":false,"emailVerified":true,"agencyName":"Kumar Realty",
+                    "agentReraNumber":"PRM/KA/RERA/1251/309/AG/180601/001","agentReraState":"Karnataka",
+                    "avatarUrl":"https://example.test/a.png\"""");
+
+            UserChanged u = parse(EventTypes.USER_UPDATED, json, UserChanged.class);
+
+            assertThat(u.enabled()).isFalse();
+            assertThat(u.emailVerified()).isTrue();
+            assertThat(u.agencyName()).isEqualTo("Kumar Realty");
+            assertThat(u.agentReraNumber()).isEqualTo("PRM/KA/RERA/1251/309/AG/180601/001");
+            assertThat(u.agentReraState()).isEqualTo("Karnataka");
+        }
+
+        @Test
+        @DisplayName("round trip and the pre-round-2 constructor")
+        @SuppressWarnings("deprecation")
+        void roundTripAndLegacy() {
+            UserChanged original = new UserChanged(UUID.randomUUID(), "a@example.test", "A B", null, false,
+                    Role.AGENT, true, true, "Agency", "RERA-1", "Maharashtra");
+            EventEnvelope written = codec.envelope(EventTypes.USER_UPDATED, original.userId().toString(), 0,
+                    original);
+            assertThat(codec.payload(codec.read(codec.write(written)), UserChanged.class)).isEqualTo(original);
+
+            UserChanged legacy = new UserChanged(original.userId(), "a@example.test", "A B", null, false,
+                    Role.OWNER, true);
+            assertThat(legacy.emailVerified()).isFalse();
+            assertThat(legacy.agencyName()).isNull();
         }
     }
 }
