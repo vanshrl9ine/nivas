@@ -4,7 +4,9 @@ import com.nivas.contracts.listing.*;
 import java.time.Clock;
 import java.util.UUID;
 
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.nivas.catalog.PropertyRepository;
@@ -29,11 +31,14 @@ public class ListingQuota {
 
     private final SellerEntitlementRepository entitlements;
     private final PropertyRepository properties;
+    private final JdbcTemplate jdbc;
     private final Clock clock;
 
-    public ListingQuota(SellerEntitlementRepository entitlements, PropertyRepository properties, Clock clock) {
+    public ListingQuota(SellerEntitlementRepository entitlements, PropertyRepository properties, JdbcTemplate jdbc,
+            Clock clock) {
         this.entitlements = entitlements;
         this.properties = properties;
+        this.jdbc = jdbc;
         this.clock = clock;
     }
 
@@ -50,10 +55,20 @@ public class ListingQuota {
     }
 
     /**
+     * Must run inside the transaction that publishes the listing.
+     *
+     * <p>Count-then-publish is a race: six concurrent publishes all counted
+     * zero live listings and all went live on a one-listing plan (API-2). A
+     * per-seller advisory lock, held until the publishing transaction ends,
+     * serialises them; each later one counts after the earlier commit.
+     *
      * @throws ConflictException when the plan is full, with a message that says
      *                           what to do about it
      */
+    @Transactional(propagation = Propagation.MANDATORY)
     public Quota requireCapacity(UUID sellerId) {
+        jdbc.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(?)) AS locked", Integer.class,
+                lockKey(sellerId));
         Quota quota = of(sellerId);
         if (quota.remaining() > 0) {
             return quota;
@@ -63,6 +78,11 @@ public class ListingQuota {
                         + "Archive one, or upgrade to publish more.")
                         .formatted(FREE_PACKAGE.equals(quota.plan()) ? "free plan" : quota.plan() + " plan",
                                 quota.allowed(), quota.allowed() == 1 ? "" : "s", quota.used()));
+    }
+
+    /** One advisory-lock key per seller. A collision only serialises two sellers' publishes. */
+    private static long lockKey(UUID sellerId) {
+        return sellerId.getMostSignificantBits() ^ sellerId.getLeastSignificantBits();
     }
 
     public record Quota(String plan, int allowed, long used, long remaining, boolean autoVerify) {

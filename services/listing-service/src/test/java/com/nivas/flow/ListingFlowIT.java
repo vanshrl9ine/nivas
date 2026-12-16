@@ -171,6 +171,38 @@ class ListingFlowIT {
                 .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
+    /** API-2: concurrent publishes must not take a seller past their plan's limit. */
+    @Test
+    void concurrentPublishesRespectTheQuota() throws Exception {
+        List<UUID> drafts = new java.util.ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            UUID id = create();
+            http.patch().uri("/api/v1/properties/{id}/status", id).header("Authorization", ownerToken)
+                    .body(Map.of("status", "PENDING_REVIEW")).retrieve().toBodilessEntity();
+            drafts.add(id);
+        }
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(drafts.size())) {
+            List<java.util.concurrent.Future<HttpStatusCode>> results = drafts.stream()
+                    .map(id -> pool.submit(() -> {
+                        start.await();
+                        return http.patch().uri("/api/v1/properties/{id}/status", id)
+                                .header("Authorization", ownerToken).body(Map.of("status", "ACTIVE"))
+                                .retrieve().toBodilessEntity().getStatusCode();
+                    }))
+                    .toList();
+            start.countDown();
+            List<HttpStatusCode> statuses = new java.util.ArrayList<>();
+            for (var result : results) {
+                statuses.add(result.get());
+            }
+            assertThat(statuses).filteredOn(s -> s.value() == 200).hasSize(1);
+            assertThat(statuses).filteredOn(s -> s.value() == 409).hasSize(5);
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM properties WHERE owner_id = ? AND status = 'ACTIVE'",
+                Long.class, owner)).isEqualTo(1L);
+    }
+
     /** API-1: replacing photos on a listing that already has some used to fail with 409. */
     @Test
     void photosCanBeReplacedRepeatedly() {
