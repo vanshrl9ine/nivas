@@ -33,6 +33,7 @@ import com.nivas.contracts.listing.PropertyType;
 import com.nivas.contracts.listing.SellerType;
 import com.nivas.contracts.listing.TenantPreference;
 import com.nivas.messaging.EventCodec;
+import com.nivas.search.dto.SearchDtos.PropertySummary;
 import com.nivas.search.dto.SearchDtos.SearchResponse;
 import com.nivas.testsupport.Containers;
 import com.nivas.testsupport.RequiresDocker;
@@ -354,6 +355,79 @@ class SearchPipelineIT {
                 .toEntity(String.class);
         assertThat(similar.getStatusCode().value()).isEqualTo(200);
         assertThat(similar.getHeaders().get("Cache-Control")).containsExactly("public, max-age=300");
+    }
+
+    /**
+     * BE2-17 (F-05): similar homes are live listings of the same city and
+     * listing type, never the listing itself; size is capped at 12.
+     */
+    @Test
+    void similarHomesStayInTheCityAndListingType() {
+        UUID viewed = UUID.randomUUID();
+        String city = "Similarville" + Math.abs(viewed.getLeastSignificantBits() % 100000);
+        String elsewhere = "Otherville" + Math.abs(viewed.getLeastSignificantBits() % 100000);
+        publish(snapshot(viewed, 1, PropertyStatus.ACTIVE, city));
+        List<String> alike = new java.util.ArrayList<>();
+        for (int i = 0; i < 14; i++) {
+            UUID id = UUID.randomUUID();
+            alike.add(id.toString());
+            publish(snapshot(id, 1, PropertyStatus.ACTIVE, city));
+        }
+        // Same words in the title, but the wrong city, listing type or status.
+        ListingSnapshot otherCity = snapshot(UUID.randomUUID(), 1, PropertyStatus.ACTIVE, elsewhere);
+        ListingSnapshot forSale = commercial(snapshot(UUID.randomUUID(), 1, PropertyStatus.ACTIVE, city),
+                PropertyType.APARTMENT, ListingType.SALE, new BigDecimal("9000000"));
+        UUID archived = UUID.randomUUID();
+        publish(retitled(otherCity, "Bright 2 BHK in " + city));
+        publish(forSale);
+        publish(snapshot(archived, 1, PropertyStatus.ACTIVE, city));
+        publish(snapshot(archived, 2, PropertyStatus.ARCHIVED, city));
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(city)).hasSize(15));
+        await().atMost(TIMEOUT).untilAsserted(() -> assertThat(idsIn(elsewhere)).hasSize(1));
+
+        var capped = http.get().uri("/api/v1/properties/{id}/similar?size=50", viewed)
+                .retrieve().toEntity(PropertySummary[].class);
+        assertThat(capped.getHeaders().get("Cache-Control")).containsExactly("public, max-age=300");
+        List<String> ids = java.util.Arrays.stream(capped.getBody()).map(PropertySummary::id).toList();
+        assertThat(ids).hasSize(12).doesNotHaveDuplicates().isSubsetOf(alike);
+        assertThat(capped.getBody()).allSatisfy(card -> {
+            assertThat(card.city()).isEqualTo(city);
+            assertThat(card.listingType()).isEqualTo("RENT");
+        });
+
+        var unbounded = http.get().uri("/api/v1/properties/{id}/similar?size=12", viewed)
+                .retrieve().body(PropertySummary[].class);
+        assertThat(unbounded).extracting(PropertySummary::id).doesNotContain(viewed.toString(),
+                otherCity.id().toString(), forSale.id().toString(), archived.toString());
+        assertThat(http.get().uri("/api/v1/properties/{id}/similar?size=3", viewed)
+                .retrieve().body(PropertySummary[].class)).hasSize(3);
+        assertThat(http.get().uri("/api/v1/properties/{id}/similar", viewed)
+                .retrieve().body(PropertySummary[].class)).hasSize(6);
+
+        // A listing that is no longer live, or was never indexed, has none.
+        assertThat(http.get().uri("/api/v1/properties/{id}/similar", archived)
+                .retrieve().body(PropertySummary[].class)).isEmpty();
+        assertThat(http.get().uri("/api/v1/properties/{id}/similar", UUID.randomUUID())
+                .retrieve().body(PropertySummary[].class)).isEmpty();
+
+        for (String bad : List.of("0", "-1", "many")) {
+            var response = lenient().get().uri("/api/v1/properties/{id}/similar?size={size}", viewed, bad)
+                    .retrieve().toEntity(String.class);
+            assertThat(response.getStatusCode().value()).as(bad).isEqualTo(400);
+            assertThat(response.getBody()).as(bad).contains("\"code\":\"invalid_parameter\"");
+        }
+    }
+
+    private static ListingSnapshot retitled(ListingSnapshot s, String title) {
+        return new ListingSnapshot(s.id(), s.version(), s.ownerId(), s.status(), title, s.description(),
+                s.listingType(), s.propertyType(), s.possessionStatus(), s.tenantPreference(), s.facing(),
+                s.furnishing(), s.amenities(), s.bedrooms(), s.bathrooms(), s.balconies(), s.floorNumber(),
+                s.totalFloors(), s.ageYears(), s.carpetAreaSqft(), s.builtUpAreaSqft(), s.price(), s.pricePerSqft(),
+                s.priceDropPercent(), s.maintenanceMonthly(), s.securityDeposit(), s.priceNegotiable(),
+                s.localityId(), s.localitySlug(), s.localityName(), s.city(), s.state(), s.pincode(),
+                s.addressLine(), s.latitude(), s.longitude(), s.reraId(), s.verified(), s.viewCount(),
+                s.imageCount(), s.coverImageUrl(), s.qualityScore(), s.availableFrom(), s.publishedAt(),
+                s.expiresAt(), s.createdAt(), s.updatedAt());
     }
 
     /** BE2-02: stable error codes the web branches on. */

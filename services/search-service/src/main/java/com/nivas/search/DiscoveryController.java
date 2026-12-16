@@ -93,9 +93,17 @@ public class DiscoveryController {
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, HomeController.HOME_CACHE).body(listings);
     }
 
+    /**
+     * Live listings like this one, in the same city and of the same listing type
+     * (F-05). {@code size} above 12 is capped rather than refused (DEC-45); below
+     * 1 it is {@code invalid_parameter}. An unknown or no longer live listing
+     * answers {@code []}.
+     */
     @GetMapping("/properties/{propertyId}/similar")
-    @Operation(summary = "Listings comparable to this one, by text, distance and price")
-    public ResponseEntity<List<PropertySummary>> similar(@PathVariable UUID propertyId) {
-        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, SIMILAR_CACHE).body(discoveryService.similarTo(propertyId));
+    @Operation(summary = "Live listings comparable to this one in the same city, by text, distance and price")
+    public ResponseEntity<List<PropertySummary>> similar(@PathVariable UUID propertyId,
+            @RequestParam(defaultValue = "" + PropertyDiscoveryService.DEFAULT_SIMILAR) @Min(1) int size) {
+        return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, SIMILAR_CACHE)
+                .body(discoveryService.similarTo(propertyId, size));
     }
 }

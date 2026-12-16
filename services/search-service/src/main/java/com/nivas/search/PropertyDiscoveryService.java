@@ -55,7 +55,10 @@ public class PropertyDiscoveryService {
 
     private static final String SUGGESTION_NAME = "listing-suggest";
     private static final int MAX_SUGGESTIONS = 8;
-    private static final int MAX_SIMILAR = 6;
+    /** Similar homes shown when the page does not say how many (§3.4). */
+    public static final int DEFAULT_SIMILAR = 6;
+    /** The most similar homes one request returns; a larger {@code size} is capped (BE2-17, DEC-45). */
+    public static final int MAX_SIMILAR = 12;
 
     private final ElasticsearchOperations operations;
     private final TrendingViews viewCounter;
@@ -287,14 +290,27 @@ public class PropertyDiscoveryService {
      * the same budget. A beautifully-worded match forty kilometres away is not a
      * useful suggestion.
      *
-     * <p>Hard filters keep it honest — same listing type, and never the listing
-     * being viewed.
+     * <p>Hard filters keep it honest (F-05, BE2-17): only live listings, in the
+     * same city, of the same listing type, and never the listing being viewed.
+     * A listing that is unknown or no longer live has no similar homes.
+     *
+     * @param size how many at most; capped at {@link #MAX_SIMILAR}
      */
-    public List<PropertySummary> similarTo(UUID propertyId) {
+    public List<PropertySummary> similarTo(UUID propertyId, int size) {
         PropertyDocument source = operations.get(propertyId.toString(), PropertyDocument.class);
-        if (source == null) {
+        if (source == null || !PropertyStatus.ACTIVE.name().equals(source.getStatus())
+                || source.getListingType() == null) {
             return List.of();
         }
+        // The slug is what every city filter keys on; a document indexed before
+        // mapping v2 only has the display name, which is canonical too (BE2-01).
+        boolean bySlug = source.getCitySlug() != null && !source.getCitySlug().isBlank();
+        String cityField = bySlug ? "citySlug" : "city";
+        String cityValue = bySlug ? source.getCitySlug() : source.getCity();
+        if (cityValue == null || cityValue.isBlank()) {
+            return List.of();
+        }
+        int limit = Math.clamp(size, 1, MAX_SIMILAR);
 
         Query moreLikeThis = Query.of(q -> q.moreLikeThis(m -> m
                 .fields("title", "description", "localityName.text")
@@ -349,6 +365,7 @@ public class PropertyDiscoveryService {
                 .must(scored)
                 .filter(f -> f.term(t -> t.field("status").value(PropertyStatus.ACTIVE.name())))
                 .filter(f -> f.term(t -> t.field("listingType").value(source.getListingType())))
+                .filter(f -> f.term(t -> t.field(cityField).value(cityValue)))
                 // Excluding the source is not optional: it is by definition its
                 // own best match and would always rank first.
                 .mustNot(f -> f.term(t -> t.field("id").value(source.getId())))));
@@ -356,7 +373,7 @@ public class PropertyDiscoveryService {
         SearchHits<PropertyDocument> hits = operations.search(
                 new NativeQueryBuilder()
                         .withQuery(withGuards)
-                        .withPageable(PageRequest.of(0, MAX_SIMILAR))
+                        .withPageable(PageRequest.of(0, limit))
                         .build(),
                 PropertyDocument.class);
 
