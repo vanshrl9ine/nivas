@@ -263,6 +263,7 @@ services:
       NIVAS_ENV:
       NIVAS_ADMIN_EMAILS:
       NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL:
+      NIVAS_CLIENT_OTP:
     ports:
       - "127.0.0.1:8081:8081"
     depends_on:
@@ -287,8 +288,11 @@ services:
       NIVAS_JWKS_URI: "http://identity-service:8081/.well-known/jwks.json"
       NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
       NIVAS_OTP_PEPPER: "dev-only-otp-pepper-change-me-0123456789"
+      # SMS codes are handed to notification-service synchronously (§3.17.1).
+      NIVAS_NOTIFICATION_URL: "http://notification-service:8088"
       # Passed through only when set (shell or --env-file); unset keeps the service default.
       NIVAS_ENV:
+      NIVAS_CLIENT_SECRET:
     ports:
       - "127.0.0.1:8089:8089"
     depends_on:
@@ -551,6 +555,7 @@ services:
       NIVAS_SMS_DLT_ENTITY_ID:
       NIVAS_SMS_DLT_TEMPLATE_IDS:
       NIVAS_SMS_DAILY_CAP:
+      NIVAS_PUBLIC_API_URL:
       NIVAS_WHATSAPP_ENABLED:
       NIVAS_WHATSAPP_API_BASE:
       NIVAS_WHATSAPP_PHONE_NUMBER_ID:
