@@ -20,6 +20,7 @@ import org.springframework.data.elasticsearch.core.SearchHit;
 import org.springframework.data.elasticsearch.core.SearchHits;
 import org.springframework.stereotype.Service;
 
+import com.nivas.common.exception.BadRequestException;
 import com.nivas.common.PageResponse;
 import com.nivas.config.NivasProperties;
 import com.nivas.search.document.PropertyDocument;
@@ -38,6 +39,9 @@ public class PropertySearchService {
 
     private static final Logger log = LoggerFactory.getLogger(PropertySearchService.class);
 
+    /** Elasticsearch's default index.max_result_window; the index does not raise it. */
+    static final int MAX_RESULT_WINDOW = 10_000;
+
     private final ElasticsearchOperations operations;
     private final PropertyQueryBuilder queryBuilder;
     private final NivasProperties properties;
@@ -55,6 +59,13 @@ public class PropertySearchService {
         int size = Math.min(request.sizeOrDefault(properties.search().defaultPageSize()),
                 properties.search().maxPageSize());
         int page = request.pageOrDefault();
+        request.requireValidGeo();
+        // Elasticsearch refuses from + size past index.max_result_window; that
+        // used to come back as a 500 (API-12).
+        if ((long) (page + 1) * size > MAX_RESULT_WINDOW) {
+            throw new BadRequestException(("Only the first %,d results can be paged through. "
+                    + "Narrow the search with a filter instead.").formatted(MAX_RESULT_WINDOW));
+        }
 
         NativeQueryBuilder builder = new NativeQueryBuilder()
                 .withQuery(queryBuilder.build(request))

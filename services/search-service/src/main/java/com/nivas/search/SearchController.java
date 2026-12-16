@@ -50,6 +50,7 @@ public class SearchController {
         rateLimiter.consume(RATE_LIMIT_BUCKET, RateLimitSubject.of(principal, httpRequest),
                 rule.permits(), rule.window());
 
+        request.requireCompleteGeo();
         return searchService.search(request);
     }
 }
