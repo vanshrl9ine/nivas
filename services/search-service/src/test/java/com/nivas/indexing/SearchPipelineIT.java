@@ -44,7 +44,12 @@ import com.nivas.testsupport.RequiresDocker;
  * earlier runs against a reused container) cannot leak into the assertions —
  * the flake the monolith's pipeline test suffered from.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+// The tests poll search while waiting for indexing, all from one address, so
+// the per-IP limit (60 a minute) is spent by whichever tests run first and the
+// rest would get 429s depending on order and speed. The limiter is not what
+// this class tests, so it gets a budget the polling cannot exhaust.
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "nivas.rate-limit.search.permits=100000")
 @Import({ Containers.Elasticsearch.class, Containers.Kafka.class, Containers.Redis.class })
 @ActiveProfiles("test")
 @RequiresDocker
