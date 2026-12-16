@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 
 import com.nivas.contracts.events.EventEnvelope;
 import com.nivas.contracts.events.EventTypes;
+import com.nivas.contracts.events.LeadEvent;
 import com.nivas.contracts.events.ListingSnapshot;
 import com.nivas.contracts.listing.AddressVisibility;
 import com.nivas.contracts.listing.ContactPreference;
@@ -187,6 +188,83 @@ class EventCodecTest {
                     "12 4th Cross", 12.93812, 77.62567, null, false, 0, 2, null, 80, null, now, null, now, now,
                     "k7m2x9qa", "3-bhk-independent-house-for-sale-in-koramangala-bengaluru", "bengaluru",
                     "koramangala", SellerType.OWNER, visibility, ContactPreference.PHONE_AND_ENQUIRY, false);
+        }
+    }
+
+    @Nested
+    @DisplayName("LeadEvent")
+    class LeadEvents {
+
+        static final String PRE_CHANGE = """
+                {"leadId":"0b1f2e3d-4c5b-4a69-8877-665544332211","listingId":"19574e64-c30e-413e-8464-0b9e785fc5af",
+                 "ownerId":"5d6c1a52-0d7e-4c55-9f3c-1d2e3f4a5b6c","seekerId":null,"status":"NEW",
+                 "listingTitle":"Flat","city":"Pune","createdAt":"2026-12-16T10:00:00Z",
+                 "firstRespondedAt":null,"version":1}
+                """;
+
+        @Test
+        @DisplayName("a pre-change lead parses as an ENQUIRY, phone not verified, no token")
+        void preChange() {
+            LeadEvent e = parse(EventTypes.LEAD_CREATED, PRE_CHANGE, LeadEvent.class);
+
+            assertThat(e.status()).isEqualTo("NEW");
+            assertThat(e.version()).isEqualTo(1);
+            assertThat(e.source()).isEqualTo(LeadEvent.Source.ENQUIRY);
+            assertThat(e.phoneVerified()).isFalse();
+            assertThat(e.promotionToken()).isNull();
+        }
+
+        @Test
+        @DisplayName("a post-change lead with an extra unknown field parses with every new field")
+        void postChangeWithUnknownField() {
+            String json = PRE_CHANGE.replace("\"version\":1", """
+                    "version":1,"source":"CONTACT_REVEAL","phoneVerified":true,
+                    "promotionToken":"v1.eyJ1IjoicHJvbW8ifQ.c2ln","channelHint":"web\"""");
+
+            LeadEvent e = parse(EventTypes.LEAD_CREATED, json, LeadEvent.class);
+
+            assertThat(e.source()).isEqualTo(LeadEvent.Source.CONTACT_REVEAL);
+            assertThat(e.phoneVerified()).isTrue();
+            assertThat(e.promotionToken()).isEqualTo("v1.eyJ1IjoicHJvbW8ifQ.c2ln");
+        }
+
+        @Test
+        @DisplayName("a promotion token longer than 512 characters is dropped, not passed on")
+        void oversizedTokenDropped() {
+            UUID id = UUID.randomUUID();
+            Instant now = Instant.now();
+            String atLimit = "v".repeat(LeadEvent.MAX_PROMOTION_TOKEN_LENGTH);
+
+            assertThat(new LeadEvent(id, id, id, null, "NEW", "t", "Pune", now, null, 1,
+                    LeadEvent.Source.ENQUIRY, true, atLimit).promotionToken()).isEqualTo(atLimit);
+            assertThat(new LeadEvent(id, id, id, null, "NEW", "t", "Pune", now, null, 1,
+                    LeadEvent.Source.ENQUIRY, true, atLimit + "x").promotionToken()).isNull();
+        }
+
+        @Test
+        @DisplayName("round trip through the codec keeps every new field")
+        void roundTrip() {
+            UUID id = UUID.randomUUID();
+            LeadEvent original = new LeadEvent(id, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "NEW",
+                    "Flat", "Pune", Instant.parse("2026-12-16T10:00:00Z"), null, 2,
+                    LeadEvent.Source.CONTACT_REVEAL, true, "v1.a.b");
+
+            EventEnvelope written = codec.envelope(EventTypes.LEAD_CREATED, original.listingId().toString(), 0,
+                    original);
+
+            assertThat(codec.payload(codec.read(codec.write(written)), LeadEvent.class)).isEqualTo(original);
+        }
+
+        @Test
+        @DisplayName("the pre-round-2 constructor still compiles and defaults the new fields")
+        @SuppressWarnings("deprecation")
+        void legacyConstructor() {
+            UUID id = UUID.randomUUID();
+            LeadEvent e = new LeadEvent(id, id, id, null, "NEW", "t", "Pune", Instant.now(), null, 1);
+
+            assertThat(e.source()).isEqualTo(LeadEvent.Source.ENQUIRY);
+            assertThat(e.phoneVerified()).isFalse();
+            assertThat(e.promotionToken()).isNull();
         }
     }
 }
