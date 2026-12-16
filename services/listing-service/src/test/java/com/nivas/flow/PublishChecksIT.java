@@ -185,6 +185,11 @@ class PublishChecksIT {
         UUID titled = create(owner, Map.of("title", "2 BHK, call 9876543210"));
         assertThat(status(owner, titled, "PENDING_REVIEW").getBody().get("errors").get(0).get("field").asString())
                 .isEqualTo("title");
+        // And photo captions (review B1-W3-6).
+        UUID captioned = create(owner, Map.of("images", List.of(Map.of("url", "https://cdn.test/1.jpg"),
+                Map.of("url", "https://cdn.test/2.jpg", "caption", "Balcony. WhatsApp 98765 43210"))));
+        assertThat(status(owner, captioned, "PENDING_REVIEW").getBody().get("errors").get(0).get("field")
+                .asString()).isEqualTo("images[1].caption");
     }
 
     @Test
@@ -228,6 +233,31 @@ class PublishChecksIT {
         User other = user(Role.OWNER);
         assertThat(status(other, create(other, Map.of("localityId", koramangala, "price", 40000)),
                 "PENDING_REVIEW").getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    /** Review B1-W3-7: plots have no bedrooms, so their size and the property type tell them apart. */
+    @Test
+    void plotsInOneLayoutAreNotTheSameHome() {
+        User owner = user(Role.OWNER);
+        Map<String, Object> plot = new HashMap<>(Map.of("localityId", koramangala, "listingType", "SALE",
+                "propertyType", "PLOT", "title", "Corner plot in a gated layout", "price", 4500000,
+                "carpetAreaSqft", 1200));
+        plot.put("bedrooms", null);
+        plot.put("bathrooms", null);
+        live(owner, plot);
+
+        Map<String, Object> nextPlot = new HashMap<>(plot);
+        nextPlot.put("carpetAreaSqft", 1500);
+        nextPlot.put("price", 4600000);
+        assertThat(status(owner, create(owner, nextPlot), "PENDING_REVIEW").getStatusCode()).isEqualTo(HttpStatus.OK);
+        Map<String, Object> shop = new HashMap<>(plot);
+        shop.put("propertyType", "SHOP");
+        shop.put("title", "Shop on the layout's main road");
+        assertThat(status(owner, create(owner, shop), "PENDING_REVIEW").getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        var samePlot = status(owner, create(owner, plot), "PENDING_REVIEW");
+        assertThat(samePlot.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(samePlot.getBody().get("errors").get(0).get("code").asString()).isEqualTo("duplicate_own_listing");
     }
 
     @Test

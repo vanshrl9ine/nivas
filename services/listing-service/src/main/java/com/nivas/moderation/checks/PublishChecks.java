@@ -74,6 +74,12 @@ public class PublishChecks {
                 new ApiException.FieldError("title", CONTACT_DETAILS, CONTACT_MESSAGE)));
         ContactDetails.find(property.getDescription()).ifPresent(kind -> errors.add(
                 new ApiException.FieldError("description", CONTACT_DETAILS, CONTACT_MESSAGE)));
+        // Review B1-W3-6: photo captions are public text too.
+        for (int i = 0; i < property.getImages().size(); i++) {
+            if (ContactDetails.contains(property.getImages().get(i).getCaption())) {
+                errors.add(new ApiException.FieldError("images[" + i + "].caption", CONTACT_DETAILS, CONTACT_MESSAGE));
+            }
+        }
         if (!errors.isEmpty()) {
             log.info("Publish check blocked listing {}: {}", property.getId(), CONTACT_DETAILS);
             throw new ValidationException(CONTACT_MESSAGE, errors);
@@ -106,10 +112,13 @@ public class PublishChecks {
         Long twins = jdbc.queryForObject("""
                 SELECT count(*) FROM properties
                 WHERE owner_id = ? AND id <> ? AND status = 'ACTIVE' AND locality_id = ?
-                  AND listing_type = ? AND bedrooms IS NOT DISTINCT FROM ?
+                  AND listing_type = ? AND property_type = ? AND bedrooms IS NOT DISTINCT FROM ?
+                  AND (bedrooms IS NOT NULL
+                       OR coalesce(carpet_area_sqft, built_up_area_sqft) = CAST(? AS integer))
                   AND price BETWEEN ? AND ?
                 """, Long.class, property.getOwnerId(), property.getId(), property.getLocality().getId(),
-                property.getListingType().name(), property.getBedrooms(),
+                property.getListingType().name(), property.getPropertyType().name(), property.getBedrooms(),
+                property.effectiveAreaSqft(),
                 price.multiply(BigDecimal.ONE.subtract(SAME_PRICE)), price.multiply(BigDecimal.ONE.add(SAME_PRICE)));
         return twins != null && twins > 0;
     }
@@ -151,7 +160,9 @@ public class PublishChecks {
         List<Map<String, Object>> rows = jdbc.queryForList("""
                 SELECT id, description FROM properties
                 WHERE city = ? AND status = 'ACTIVE' AND description_simhash IS NULL
-                  AND length(description) >= ?
+                  AND length(regexp_replace(description, '^\\s+|\\s+$', '', 'g')) >= ?
+                  AND description ~ '[[:alnum:]]'
+                ORDER BY id
                 LIMIT 500
                 """, city, SimHash.MIN_LENGTH);
         for (Map<String, Object> row : rows) {

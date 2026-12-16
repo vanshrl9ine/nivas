@@ -461,6 +461,7 @@ services:
       NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
       NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/monetization"
       NIVAS_LISTING_URL: "http://listing-service:8082"
+      NIVAS_ANALYTICS_URL: "http://analytics-service:8087"
       NIVAS_CLIENT_SECRET: "dev-monetization-secret"
       # Passed through only when set (shell or --env-file); unset keeps the service default.
       NIVAS_ENV: ${NIVAS_ENV:-local}
@@ -567,6 +568,8 @@ services:
       NIVAS_WHATSAPP_TOKEN:
       NIVAS_WHATSAPP_APP_SECRET:
       NIVAS_WHATSAPP_TEMPLATES:
+      NIVAS_WHATSAPP_VERIFY_TOKEN:
+      NIVAS_WHATSAPP_DAILY_CAP:
     ports:
       - "127.0.0.1:8088:8088"
     depends_on:

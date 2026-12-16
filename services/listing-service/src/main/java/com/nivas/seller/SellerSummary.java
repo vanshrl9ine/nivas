@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 
 import com.nivas.catalog.ReraIds;
+import com.nivas.common.text.ContactDetails;
 import com.nivas.contracts.listing.SellerType;
 
 /**
@@ -12,7 +13,8 @@ import com.nivas.contracts.listing.SellerType;
  * AGENT, whether their phone is verified, and an agent's agency and RERA
  * registration. Never an id, a full name, a phone number or an email: the
  * name is free text from the seller, so any word of it with a digit or an '@'
- * is left out, and an agent's RERA number is shown only when it has the shape
+ * is left out (and the whole name falls back to Owner or Agent if what remains
+ * still reads as a contact detail), and an agent's RERA number is shown only when it has the shape
  * of one ({@link ReraIds}).
  */
 public record SellerSummary(String displayName, SellerType type, boolean phoneVerified, String agencyName,
@@ -48,11 +50,10 @@ public record SellerSummary(String displayName, SellerType type, boolean phoneVe
         if (parts.isEmpty()) {
             return fallback;
         }
-        if (parts.size() == 1) {
-            return parts.getFirst();
-        }
-        String last = parts.getLast();
-        return parts.getFirst() + " " + last.substring(0, 1).toUpperCase(Locale.ROOT) + ".";
+        String shown = parts.size() == 1 ? parts.getFirst()
+                : parts.getFirst() + " " + parts.getLast().substring(0, 1).toUpperCase(Locale.ROOT) + ".";
+        // Review B1-W3-6: what is left may still spell an address ("priya(at)gmail.com").
+        return ContactDetails.contains(shown) ? fallback : shown;
     }
 
     private static boolean isPublishable(String word) {
