@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.UrlPathHelper;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ReadListener;
@@ -27,10 +28,25 @@ import jakarta.servlet.http.HttpServletResponse;
  *       413, whether it declares its length or is sent chunked: at most that
  *       many bytes plus one are ever read.</li>
  * </ul>
- * Registered ahead of every other filter for this one path
- * ({@link WhatsAppConfiguration}).
+ * Registered ahead of every other filter for every path
+ * ({@link WhatsAppConfiguration}), and it decides on the <em>decoded</em> path,
+ * as Spring MVC and Spring Security do: {@code /whatsapp/%77ebhook} is the
+ * webhook too (RC-BE-SECURITY-1, DEC-115 a). The raw request URI is never
+ * compared. A request it passed carries {@link #CHECKED}; the controller
+ * refuses one without it, unread.
  */
 public class WhatsAppWebhookIntakeFilter extends OncePerRequestFilter {
+
+    /** Request attribute: this filter checked the request and bounded its body. */
+    public static final String CHECKED = WhatsAppWebhookIntakeFilter.class.getName() + ".CHECKED";
+
+    /** Decodes the path and drops {@code ;params}, like the MVC and Security matchers. */
+    private static final UrlPathHelper PATHS = new UrlPathHelper();
+
+    static {
+        PATHS.setUrlDecode(true);
+        PATHS.setRemoveSemicolonContent(true);
+    }
 
     private final WhatsAppProperties properties;
 
@@ -40,7 +56,20 @@ public class WhatsAppWebhookIntakeFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !"POST".equals(request.getMethod()) || !WhatsAppWebhookController.PATH.equals(request.getRequestURI());
+        return !"POST".equalsIgnoreCase(request.getMethod()) || !isWebhook(request);
+    }
+
+    /**
+     * The decoded path within the application, compared ignoring case and any
+     * trailing slashes: guarding a near miss costs nothing, missing a variant
+     * the router accepts would let an unbounded body through.
+     */
+    static boolean isWebhook(HttpServletRequest request) {
+        String path = PATHS.getPathWithinApplication(request);
+        while (path.length() > 1 && path.endsWith("/")) {
+            path = path.substring(0, path.length() - 1);
+        }
+        return WhatsAppWebhookController.PATH.equalsIgnoreCase(path);
     }
 
     @Override
@@ -60,6 +89,7 @@ public class WhatsAppWebhookIntakeFilter extends OncePerRequestFilter {
             tooLarge(response, max);
             return;
         }
+        request.setAttribute(CHECKED, Boolean.TRUE);
         chain.doFilter(new CachedBody(request, body), response);
     }
 

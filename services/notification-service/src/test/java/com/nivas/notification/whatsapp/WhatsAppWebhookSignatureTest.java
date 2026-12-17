@@ -13,6 +13,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockHttpServletRequest;
 
 import com.nivas.notification.delivery.DeliveryLog;
 
@@ -29,6 +30,32 @@ class WhatsAppWebhookSignatureTest {
         return new WhatsAppWebhookController(new WhatsAppProperties(true, null, "1", "t", secret, "verify-me", null,
                 "en", 2000, 5, 10, Duration.ofSeconds(1), Duration.ofSeconds(3), 65536), deliveries,
                 JsonMapper.builder().build());
+    }
+
+    /** A webhook request as the intake filter passes it on: marked, with its bounded body. */
+    static MockHttpServletRequest checked(byte[] body) {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", WhatsAppWebhookController.PATH);
+        request.setContent(body);
+        request.setAttribute(WhatsAppWebhookIntakeFilter.CHECKED, Boolean.TRUE);
+        return request;
+    }
+
+    /** RC-BE-SECURITY-1: a request the intake filter did not mark is refused, its body unread. */
+    @Test
+    void aRequestThatDidNotPassTheIntakeFilterIsRefusedUnread() throws Exception {
+        MockHttpServletRequest unchecked = new MockHttpServletRequest("POST", WhatsAppWebhookController.PATH) {
+            @Override
+            public jakarta.servlet.ServletInputStream getInputStream() {
+                throw new AssertionError("the body must not be read");
+            }
+        };
+        assertThat(controller("app-secret").statuses(unchecked, sign("app-secret", BODY)).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+        verifyNoInteractions(deliveries);
+
+        // Marked and signed: read and accepted.
+        assertThat(controller("app-secret").statuses(checked(BODY), sign("app-secret", BODY)).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
     }
 
     static String sign(String secret, byte[] body) throws Exception {
@@ -51,7 +78,7 @@ class WhatsAppWebhookSignatureTest {
         assertThat(webhook.signedByMeta(BODY, "sha256=zz")).isFalse();
         assertThat(webhook.signedByMeta(BODY, null)).isFalse();
 
-        assertThat(webhook.statuses(BODY, "sha256=" + "0".repeat(64)).getStatusCode())
+        assertThat(webhook.statuses(checked(BODY), "sha256=" + "0".repeat(64)).getStatusCode())
                 .isEqualTo(HttpStatus.UNAUTHORIZED);
         verifyNoInteractions(deliveries);
     }
@@ -63,7 +90,7 @@ class WhatsAppWebhookSignatureTest {
         // Whatever is offered: an empty secret is no secret.
         assertThat(webhook.signedByMeta(BODY, sign("app-secret", BODY))).isFalse();
         assertThat(webhook.signedByMeta(BODY, "sha256=")).isFalse();
-        assertThat(webhook.statuses(BODY, sign("app-secret", BODY)).getStatusCode())
+        assertThat(webhook.statuses(checked(BODY), sign("app-secret", BODY)).getStatusCode())
                 .isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 

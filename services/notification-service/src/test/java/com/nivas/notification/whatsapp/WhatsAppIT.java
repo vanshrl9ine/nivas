@@ -67,7 +67,7 @@ import tools.jackson.databind.json.JsonMapper;
  * InternalOtpControllerTest.)
  */
 @RequiresDocker
-@SpringBootTest(properties = {
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "nivas.whatsapp.enabled=true",
         "nivas.whatsapp.phone-number-id=109876543210",
         "nivas.whatsapp.token=" + WhatsAppIT.TOKEN,
@@ -79,6 +79,9 @@ import tools.jackson.databind.json.JsonMapper;
 @ExtendWith(OutputCaptureExtension.class)
 @Import({ Containers.Postgres.class, Containers.Redis.class, Containers.Kafka.class, WhatsAppIT.TopicsConfig.class })
 class WhatsAppIT {
+
+    @org.springframework.boot.test.web.server.LocalServerPort
+    int port;
 
     static final String TOKEN = "wa-it-token-5e4d3c2b1a";
     static final String APP_SECRET = "wa-it-app-secret-0a1b2c";
@@ -298,6 +301,44 @@ class WhatsAppIT {
         return mvc.perform(post("/internal/notifications/otp").header("Authorization", SERVICE)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body(purpose, address, code, "otp:" + purpose + ":" + UUID.randomUUID())));
+    }
+
+    /**
+     * RC-BE-SECURITY-1 (DEC-115 a): through real Tomcat, MVC and Security, a percent-encoded webhook path is
+     * bounded, checked and signed like the plain one. Before the fix the filter compared the raw URI, so an
+     * encoded path skipped the 64 KB cap and MVC read the whole body.
+     */
+    @Test
+    void anEncodedWebhookPathIsBoundedAndCheckedLikeThePlainOne() throws Exception {
+        byte[] huge = ("{\"entry\":[]}" + " ".repeat(properties.webhookMaxBytes()))
+                .getBytes(StandardCharsets.UTF_8);
+        byte[] small = "{\"entry\":[]}".getBytes(StandardCharsets.UTF_8);
+        for (String path : List.of("/api/v1/notifications/whatsapp/%77ebhook",
+                "/api/v1/notifications/%77hats%61pp/web%68%6Fok", "/api/v1/notifications/whatsapp/%57EBHOOK")) {
+            java.net.http.HttpResponse<String> tooBig = postRaw(path, huge,
+                    WhatsAppWebhookSignatureTest.sign(APP_SECRET, huge));
+            assertThat(tooBig.statusCode()).as(path).isEqualTo(413);
+            assertThat(tooBig.body()).as(path).contains("payload_too_large");
+        }
+        for (String path : List.of("/api/v1/notifications/whatsapp/%77ebhook",
+                "/api/v1/notifications/%77hats%61pp/web%68%6Fok")) {
+            // Within the cap the encoded path is the webhook: signed is accepted, unsigned is not.
+            assertThat(postRaw(path, small, WhatsAppWebhookSignatureTest.sign(APP_SECRET, small)).statusCode())
+                    .as(path).isEqualTo(200);
+            assertThat(postRaw(path, small, "sha256=" + "0".repeat(64)).statusCode()).as(path).isEqualTo(401);
+        }
+    }
+
+    private java.net.http.HttpResponse<String> postRaw(String rawPath, byte[] body, String signature)
+            throws Exception {
+        java.net.http.HttpRequest request = java.net.http.HttpRequest
+                .newBuilder(java.net.URI.create("http://127.0.0.1:" + port + rawPath))
+                .header("Content-Type", "application/json").header("X-Hub-Signature-256", signature)
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofByteArray(body)).build();
+        try (java.net.http.HttpClient client = java.net.http.HttpClient.newBuilder()
+                .proxy(java.net.ProxySelector.of(null)).build()) {
+            return client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+        }
     }
 
     private ResultActions webhook(byte[] body, String signature) throws Exception {
