@@ -278,6 +278,7 @@ def _(ctx, a):
     owner = seller(ctx, "reported-owner")
     lid = live_listing(ctx, owner, "reported")
     ref = ref_of(ctx, owner, lid)
+    boost_on_hold(ctx, owner, lid)  # for UAT-212-hold (DEC-96/100): a paid placement the hold must pause
     reporters = [verified(ctx, f"reporter{i}")[0] for i in range(3)]
     a.status(report(ctx, lid, reporters[0]), 202)
     a.problem(report(ctx, lid, reporters[0]), 409, "already_reported")
@@ -292,6 +293,68 @@ def _(ctx, a):
     a.that(wait_notification(ctx, owner, "moderation.report_received", 30) is not None,
            "the seller got no moderation.report_received notice")
     ctx._cache["reported"] = (owner, lid, ref, reporters)
+
+
+def boost_on_hold(ctx, owner: str, lid: str) -> None:
+    """Buy BOOST_SEARCH for the listing UAT-212 is about to hide; UAT-212-hold reads its pause."""
+    time.sleep(2)  # monetization's listing replica (nivas.listing.v1) must know the listing first
+    try:
+        ctx._cache["hold-order"] = ctx.pay(Asserter(), owner, "BOOST_SEARCH", lid)
+    except (NotRun, Stop) as e:
+        ctx._cache["hold-order-skip"] = str(e)[:200]
+
+
+@check("UAT-212-hold", "report hold: a paid placement pauses, keeps its slot; restore refused 409 "
+       "publish_check_failed while a twin is live, then resumes it (DEC-96/100, DEC-99a, B1-W3-1)")
+def _(ctx, a):
+    held = ctx._cache.get("reported")
+    if not held:
+        raise NotRun("needs UAT-212 to have hidden its listing")
+    owner, lid, ref, _ = held
+    order = ctx._cache.get("hold-order")
+    if order:
+        oid = order.get("id") or order.get("orderId")
+
+        def paused():
+            o = ctx.order(owner, oid)
+            rows = [p for p in o.get("placements") or [] if isinstance(p, dict)]
+            return o if rows and all(p.get("pausedFrom") for p in rows) else None
+        o = eventually_dict(paused, 30) or ctx.order(owner, oid)
+        rows = [p for p in o.get("placements") or [] if isinstance(p, dict)]
+        a.that(bool(rows) and all(p.get("pausedFrom") for p in rows),
+               f"the hold did not pause the placement (DEC-96 a): {[(p.get('status'), p.get('pausedFrom')) for p in rows]}")
+        a.that(all(p.get("status") not in ("RELEASED", "CANCELLED") for p in rows),
+               f"the hold released the placement instead of pausing it: {[p.get('status') for p in rows]}")
+        a.that(not o.get("creditNotes"), f"a credit note at hold time (DEC-96 a): {o.get('creditNotes')}")
+    else:
+        a.note(f"placement part NOTRUN: {ctx._cache.get('hold-order-skip') or 'no BOOST_SEARCH order'}")
+    # B1-W3-1 / DEC-99a (a): while the listing is held its seller publishes a twin (allowed: the held one is
+    # not ACTIVE); a moderator's restore must then refuse 409 publish_check_failed and change nothing.
+    twin = draft(ctx, owner, "reported-twin", price=int(float(dig(ctx.get(f"/properties/{lid}/manage", auth=owner).json,
+                                                                "price") or 38000)))
+    a.status(publish(ctx, owner, twin), 200)
+    r = ctx.request("POST", f"/admin/listings/{lid}/restore", auth="admin", body={})
+    a.problem(r, 409, "publish_check_failed")
+    a.that("duplicate_own_listing" in r.text, f"the restore refusal does not name duplicate_own_listing: {r.text[:200]}")
+    a.that(ctx.get(f"/properties/{lid}").status == 404, "a refused restore brought the listing back")
+    a.status(ctx.request("DELETE", f"/properties/{twin}", auth=owner), 204)
+    a.status(ctx.request("POST", f"/admin/listings/{lid}/restore", auth="admin", body={}), 200)
+    back = wait_status(ctx, f"/properties/{lid}", (200,), seconds=30)
+    a.that(back.status == 200, f"public detail {back.status} after the restore")
+    if order:
+        resumed = eventually_dict(lambda: (lambda o: o if all(not p.get("pausedFrom")
+                                                              for p in o.get("placements") or []) else None)(
+            ctx.order(owner, oid)), 30)
+        a.that(resumed is not None, "the restore did not resume the paused placement (DEC-96 d)")
+
+
+def eventually_dict(probe, seconds: float):
+    deadline = time.monotonic() + seconds
+    while True:
+        value = probe()
+        if value or time.monotonic() >= deadline:
+            return value
+        time.sleep(1)
 
 
 @check("UAT-212-flood", "reports: an anonymous flood from one IP is refused 429 and hides nothing", run_last=True)
