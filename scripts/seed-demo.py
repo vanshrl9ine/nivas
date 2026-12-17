@@ -367,7 +367,9 @@ def build_listing(locality: dict, index: int) -> dict:
         "addressLine": f"{random.randint(1, 220)}, {locality['name']} Main Road",
         "city": city,
         "state": locality["state"],
-        "pincode": f"{random.randint(110, 590)}{random.randint(100, 999)}",
+        # PM-SEEKER-04: the city's pincode (a random one put Mumbai homes in Gujarat). The two draws stay, so the
+        # fixed-seed catalogue keeps every other value it had.
+        "pincode": (random.randint(110, 590), random.randint(100, 999)) and CITY_PINCODES.get(city, "560034"),
         "latitude": round(latitude, 6),
         "longitude": round(longitude, 6),
         "amenities": sorted(random.sample(AMENITY_POOL, random.randint(3, 8))),
@@ -611,7 +613,11 @@ def ensure_fixture(client: Client, spec: tuple, by_city: dict, existing: dict[st
     extras = spec[-1]
     locality = fixture_locality(by_city, city, locality_name)
     body = fixture_body(spec, locality)
-    current = existing.get(body["title"])
+    moved_to = fixture_locality(by_city, city, extras["moveTo"]) if extras.get("moveTo") else None
+    moved_title = fixture_title(spec[8], spec[6], spec[5], spec[4], moved_to) if moved_to else None
+    # A moved fixture is found again by the title it has after the move (PM-SEEKER-04), or by its first one.
+    current = existing.get(moved_title) if moved_title else None
+    current = current or existing.get(body["title"])
     created = current is None
     if created:
         current = client.post("/api/v1/properties", body)
@@ -637,15 +643,18 @@ def ensure_fixture(client: Client, spec: tuple, by_city: dict, existing: dict[st
                     raise
                 time.sleep(1)
         status = "ACTIVE"
-    if extras.get("moveTo") and status == "ACTIVE":
-        target = fixture_locality(by_city, city, extras["moveTo"])
+    if moved_to and status == "ACTIVE":
+        target = moved_to
         manage = client.get(f"/api/v1/properties/{listing_id}/manage") or {}
         now = manage.get("localityId") or (manage.get("locality") or {}).get("id")
-        if now != target["id"]:
+        if now != target["id"] or manage.get("title") != moved_title:
+            # The title and description move too: "in Indiranagar" on an HSR Layout listing is wrong public copy.
             moved = dict(body, localityId=target["id"], latitude=target.get("latitude"),
-                         longitude=target.get("longitude"), addressLine=f"12, {target['name']} Main Road")
+                         longitude=target.get("longitude"), addressLine=f"12, {target['name']} Main Road",
+                         title=moved_title, description=fixture_body(spec, target)["description"])
             client.request("PUT", f"/api/v1/properties/{listing_id}", moved)
-            locality = target
+        locality = target
+        body["title"] = moved_title
     if extras.get("close") and status not in ("ARCHIVED", "SOLD", "RENTED", "EXPIRED"):
         client.request("DELETE", f"/api/v1/properties/{listing_id}")
         status = "ARCHIVED"
@@ -653,6 +662,54 @@ def ensure_fixture(client: Client, spec: tuple, by_city: dict, existing: dict[st
     return {"code": code, "id": listing_id, "ref": manage.get("ref"), "slug": manage.get("slug"),
             "title": body["title"], "city": city, "locality": locality["name"], "seller": seller,
             "status": manage.get("status") or status, "created": created}
+
+
+# The first digits a pincode in each city starts with (PM-SEEKER-04).
+PIN_PREFIXES = {"Bengaluru": "56", "Mumbai": "40", "Pune": "41", "Hyderabad": "50", "Chennai": "60",
+                "Gurugram": "12", "Noida": "201", "Delhi": "11"}
+UPSERT_FIELDS = ("title", "description", "listingType", "propertyType", "price", "maintenanceMonthly",
+                 "securityDeposit", "priceNegotiable", "availableFrom", "bedrooms", "bathrooms", "balconies",
+                 "furnishing", "carpetAreaSqft", "builtUpAreaSqft", "floorNumber", "totalFloors", "ageYears",
+                 "addressLine", "city", "state", "pincode", "latitude", "longitude", "reraId", "addressVisibility",
+                 "contactPreference", "conquestOptOut", "possessionStatus", "tenantPreference", "facing", "amenities")
+
+
+def upsert_from_manage(manage: dict) -> dict:
+    """The PUT body (UpsertPropertyRequest) that leaves a listing as its manage view shows it."""
+    body = {k: manage[k] for k in UPSERT_FIELDS if k in manage}
+    body["localityId"] = manage.get("localityId") or (manage.get("locality") or {}).get("id")
+    body["images"] = [{k: i.get(k) for k in ("url", "caption", "width", "height", "mediaId") if i.get(k) is not None}
+                      for i in sorted(manage.get("images") or [], key=lambda i: i.get("position") or 0)]
+    return body
+
+
+def repair_pincodes(base_url: str) -> int:
+    """Give every live catalogue listing whose pincode is not its city's the city's pincode, in place (same id,
+    ref and slug). An edit of a live listing passes the publish checks; a refusal is reported and leaves it."""
+    failures = 0
+    for account in (OWNER, AGENT):
+        client = Client(base_url)
+        sign_in(client, account)
+        for page in range(20):
+            result = client.get(f"/api/v1/properties/mine?size=100&page={page}") or {}
+            for item in result.get("content") or []:
+                if item.get("status") != "ACTIVE":
+                    continue
+                manage = client.get(f"/api/v1/properties/{item['id']}/manage") or {}
+                city, pin = manage.get("city"), str(manage.get("pincode") or "")
+                if city not in PIN_PREFIXES or pin.startswith(PIN_PREFIXES[city]):
+                    continue
+                body = upsert_from_manage(manage)
+                body["pincode"] = CITY_PINCODES[city]
+                try:
+                    client.request("PUT", f"/api/v1/properties/{item['id']}", body)
+                    log(f"  {manage.get('ref')} {city}: pincode {pin} -> {CITY_PINCODES[city]}")
+                except ApiError as error:
+                    failures += 1
+                    log(f"  {manage.get('ref')} {city}: pincode {pin} NOT repaired: HTTP {error.status}")
+            if not result.get("hasNext"):
+                break
+    return failures
 
 
 def empty_registry_city(client: Client) -> str | None:
@@ -769,6 +826,8 @@ def main() -> int:
     parser.add_argument("--placement-fixtures", action="store_true",
                         help="also create the placement UAT fixtures (P1-P3, V1-V6, C1-C5, A1, X1-X2)")
     parser.add_argument("--fixtures-only", action="store_true", help="create only the requested fixtures")
+    parser.add_argument("--repair-pincodes", action="store_true",
+                        help="only give live catalogue listings their city's pincode, in place (PM-SEEKER-04)")
     parser.add_argument("--fixtures-out", type=Path, default=testdata.run_dir() / "fixtures.json",
                         help="where to write the fixture ids and refs (default $NIVAS_RUN_DIR/fixtures.json)")
     parser.add_argument("--sms-stub", default=os.environ.get("NIVAS_SMS_STUB_URL"),
@@ -788,6 +847,10 @@ def main() -> int:
         parser.error("--lifecycle-jobs needs NIVAS_CONTRACT_ADMIN_EMAIL and NIVAS_CONTRACT_ADMIN_PASSWORD")
 
     owner_client = Client(args.base_url)
+    if args.repair_pincodes:
+        if not args.skip_wait:
+            wait_for_api(owner_client)
+        return 1 if repair_pincodes(args.base_url) else 0
     if args.fixtures_only:
         if not args.skip_wait:
             wait_for_api(owner_client)

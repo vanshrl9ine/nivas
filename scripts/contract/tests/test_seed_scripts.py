@@ -333,6 +333,73 @@ class FixturesTest(unittest.TestCase):
                 self.assertTrue(listing["title"].endswith(f", {listing['city']}"))
                 self.assertEqual(listing["pincode"], seed.CITY_PINCODES[listing["city"]])
 
+    def test_the_moved_fixture_is_titled_for_where_it_is_now(self):
+        # PM-SEEKER-04: S9 moves to HSR Layout, and its public title must move with it.
+        manifest = self.seed(["seo"])
+        moved = self.server.api.listings[manifest["fixtures"]["S9"]["id"]]
+        self.assertIn("HSR Layout", moved["title"])
+        self.assertNotIn("Indiranagar", moved["title"] + moved["description"])
+        self.assertEqual(manifest["fixtures"]["S9"]["title"], moved["title"])
+        self.server.api.puts.clear()
+        again = self.seed(["seo"])
+        self.assertEqual(again["fixtures"]["S9"]["id"], moved["id"])
+        self.assertEqual(self.server.api.puts, [], "a second run leaves the moved fixture alone")
+
+    def test_a_moved_fixture_with_its_old_title_is_retitled_in_place(self):
+        first = self.seed(["seo"])
+        moved = self.server.api.listings[first["fixtures"]["S9"]["id"]]
+        stale = moved["title"].replace("HSR Layout", "Indiranagar")
+        moved["title"] = stale  # as an older seed left it: moved, but still titled for Indiranagar
+        count = len(self.server.api.listings)
+        second = self.seed(["seo"])
+        self.assertEqual(len(self.server.api.listings), count, "found again by its old title, nothing new")
+        self.assertEqual(second["fixtures"]["S9"]["id"], moved["id"])
+        self.assertIn("HSR Layout", moved["title"])
+        self.assertEqual(moved["locality"]["name"], "HSR Layout")
+
+    def test_repair_pincodes_fixes_live_listings_in_the_wrong_city_in_place(self):
+        api = self.server.api
+        koramangala = next(l for l in api.localities.values() if l["name"] == "Koramangala")
+        powai = next(l for l in api.localities.values() if l["name"] == "Powai")
+
+        def listing(owner, locality, pincode, status="ACTIVE"):
+            lid = str(uuid.uuid4())
+            api.listings[lid] = {"id": lid, "owner": owner, "status": status, "ref": f"N{len(api.listings) + 5000}",
+                                 "title": f"2 BHK Flat in {locality['name']}, {locality['city']}",
+                                 "description": "A home.", "listingType": "RENT", "propertyType": "APARTMENT",
+                                 "bedrooms": 2, "price": 30000 + 7000 * len(api.listings),
+                                 "city": locality["city"], "pincode": pincode, "localityId": locality["id"],
+                                 "locality": locality, "images": [{"url": "https://img.test/a.jpg", "position": 0}]}
+            return api.listings[lid]
+        with redirect_stdout(io.StringIO()):
+            seed.sign_in(seed.Client(self.server.url), seed.OWNER)
+            seed.sign_in(seed.Client(self.server.url), seed.AGENT)
+        wrong = listing(seed.OWNER["email"], koramangala, "110432")
+        wrong_agent = listing(seed.AGENT["email"], powai, "560812")
+        right = listing(seed.OWNER["email"], koramangala, "560034")
+        draft = listing(seed.OWNER["email"], koramangala, "400001", status="DRAFT")
+        someone_else = listing("seller-x@nivas.demo", koramangala, "110001")
+        with redirect_stdout(io.StringIO()) as out:
+            failures = seed.repair_pincodes(self.server.url)
+        self.assertEqual(failures, 0, out.getvalue())
+        self.assertEqual(sorted(api.puts), sorted([wrong["id"], wrong_agent["id"]]))
+        self.assertEqual(wrong["pincode"], seed.CITY_PINCODES["Bengaluru"])
+        self.assertEqual(wrong_agent["pincode"], seed.CITY_PINCODES["Mumbai"])
+        self.assertEqual((wrong["status"], wrong["title"], wrong["images"][0]["url"]),
+                         ("ACTIVE", "2 BHK Flat in Koramangala, Bengaluru", "https://img.test/a.jpg"))
+        self.assertEqual((right["pincode"], draft["pincode"], someone_else["pincode"]), ("560034", "400001", "110001"))
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(seed.repair_pincodes(self.server.url), 0)
+        self.assertEqual(len(api.puts), 2, "a second run has nothing left to repair")
+
+    def test_catalogue_listings_take_their_citys_pincode(self):
+        for city in seed.CITY_PINCODES:
+            locality = {"id": "x", "city": city, "name": "Somewhere", "state": "S", "latitude": 1, "longitude": 2}
+            for index in range(6):
+                with self.subTest(city=city, index=index):
+                    pin = seed.build_listing(locality, index)["pincode"]
+                    self.assertTrue(pin.startswith(seed.PIN_PREFIXES.get(city, "")), pin)
+
     def test_lifecycle_jobs_report_triggers_not_built_yet(self):
         self.server.api.by_email["admin@nivas.test"] = {"email": "admin@nivas.test", "plan": 1}
         with redirect_stdout(io.StringIO()) as out:
