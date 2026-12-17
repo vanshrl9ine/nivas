@@ -38,7 +38,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import uatlib  # noqa: E402
-from uatlib import Asserter, LiveCheck, NotRun, Stop, UatCtx, dig, stub_call  # noqa: E402
+from uatlib import Asserter, LiveCheck, NotRun, Stop, UatCtx, dig, items_of, stub_call  # noqa: E402
 
 from nivas_contract import pii, runner  # noqa: E402
 
@@ -131,14 +131,15 @@ def fake_phone(n: int) -> str:
     return f"+9190000001{n:02d}"
 
 
-def owner_listing(ctx, label: str, price: int = 38000) -> str:
-    """A published `UAT qa1-<run>` listing under the run's tagged owner (bought LISTING_5 first)."""
+def owner_listing(ctx, label: str, price: int = 38000, owner_label: str = "owner") -> str:
+    """A published `UAT qa1-<run>` listing under the run's tagged owner `owner_label` (bought LISTING_5 first:
+    at most five live listings per owner, so a row that needs more gives its own owner_label)."""
     key = f"listing:{label}"
     if key in ctx._cache:
         return ctx._cache[key]
-    owner, _ = account(ctx, "owner", "OWNER")
-    if "owner-plan" not in ctx._cache:
-        ctx._cache["owner-plan"] = ctx.pay(Asserter(), owner, "LISTING_5")
+    owner, _ = account(ctx, owner_label, "OWNER")
+    if f"owner-plan:{owner_label}" not in ctx._cache:
+        ctx._cache[f"owner-plan:{owner_label}"] = ctx.pay(Asserter(), owner, "LISTING_5")
     r = ctx.request("POST", "/properties", auth=owner, body={
         "title": f"UAT qa1-{ctx.run_id} {label} 2 BHK", "description": "UAT listing, archived at the end of the run.",
         "listingType": "RENT", "propertyType": "APARTMENT", "price": price, "priceNegotiable": False,
@@ -193,6 +194,10 @@ def _(ctx, a):
     saved_search(ctx, seeker, "INSTANT")
     owner_listing(ctx, "matching", price=39000)
     seeker_mail = mp.wait_for(seeker_email, at_least=2)          # reset + alert
+    # The alert follows the listing through Kafka; it can come after the reset, welcome and enquiry mails.
+    alert = mp.wait_for(seeker_email, subject=f"UAT qa1-{ctx.run_id} instant")
+    seeker_mail += [m for m in alert if m.get("ID") not in {s.get("ID") for s in seeker_mail}]
+    a.that(bool(alert), "no saved-search alert reached the seeker in 60 s")
     owner_mail = mp.wait_for(owner_email, at_least=2)            # receipt + new lead (+ welcome, listing live)
     a.that(len(seeker_mail) >= 2, f"seeker received {len(seeker_mail)} mails in 60 s; expected the reset and the "
                                   f"alert")
@@ -212,7 +217,8 @@ def _(ctx, a):
         a.that("grievance" in text, f"'{subject}' footer has no grievance link")
         site = [u for u in links(mail) if ctx.site_url and u.startswith(ctx.site_url)]
         a.that(bool(site), f"'{subject}' has no link on {ctx.site_url}")
-        is_alert = summary in seeker_mail and "reset" not in subject.lower() and "password" not in subject.lower()
+        # The saved-search alert only (its subject names the run's search); welcome and enquiry mails are not alerts.
+        is_alert = summary in seeker_mail and f"UAT qa1-{ctx.run_id} instant" in subject
         has_unsub = bool(header(mail, "List-Unsubscribe")) and bool(header(mail, "List-Unsubscribe-Post"))
         if is_alert:
             a.that(has_unsub, f"alert '{subject}' lacks List-Unsubscribe / List-Unsubscribe-Post")
@@ -290,19 +296,32 @@ def _(ctx, a):
     off, off_email = account(ctx, "off")
     saved_search(ctx, daily, "DAILY", max_price=30000)
     saved_search(ctx, off, "OFF", max_price=30000)
-    owner_listing(ctx, "digest-a", price=28000)
-    owner_listing(ctx, "digest-b", price=29000)
-    r = ctx.request("POST", "/admin/alerts/run", auth="admin")
+    ids = {owner_listing(ctx, "digest-a", price=28000), owner_listing(ctx, "digest-b", price=29000)}
+    # The digest is built from search; a run straight after publishing can miss listings not yet indexed.
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        found = ctx.get("/search", query={"city": "bengaluru", "listingType": "RENT", "maxPrice": 30000, "size": 100})
+        if ids <= {h.get("id") for h in items_of(found.json)}:
+            break
+        time.sleep(1)
+    else:
+        raise Stop("the two digest listings are not searchable after 30 s")
+    r = ctx.request("POST", "/admin/alerts/run", query={"frequency": "DAILY"}, auth="admin")  # T-15
     if r.status == 404:
         raise Stop("POST /admin/alerts/run is not on this stack (BE3-10)")
     a.that(r.status in (200, 202, 204), f"POST /admin/alerts/run: HTTP {r.status}")
-    got = mp.wait_for(daily_email, seconds=60)
-    a.that(len(got) == 1, f"DAILY subscriber received {len(got)} mails; expected one digest")
+    name = f"UAT qa1-{ctx.run_id} "   # the saved-search name; the account's welcome mail is not a digest
+    got = mp.wait_for(daily_email, seconds=60, subject=name + "daily")
+    a.that(len(got) == 1, f"DAILY subscriber received {len(got)} digests; expected one")
     if got:
         mail = read_mail(ctx, got[0])
         body = mail.get("Text") or ""
-        a.that("digest-a" in body and "digest-b" in body, "the digest does not list both matches")
-    a.that(not mp.search(f'to:"{off_email}"'), "the OFF subscriber received an email")
+        # The mail shows a generated title ("2 BHK Apartment for rent in …"), not the owner's: match by ref.
+        owner, _ = account(ctx, "owner", "OWNER")
+        refs = [dig(ctx.get(f"/properties/{lid}/manage", auth=owner).json, "ref") for lid in sorted(ids)]
+        listed = [ref for ref in refs if ref and body.count(f"/properties/{ref}?") == 1]
+        a.that(len(listed) == 2, f"the digest lists {len(listed)} of the two matches once (refs {refs})")
+    a.that(not mp.search(f'to:"{off_email}" subject:"{name}off"'), "the OFF subscriber received an alert email")
 
 
 @check("UAT-227", "lifecycle mail renders with site links, UTMs only and no developer copy (F-32)")
@@ -344,14 +363,25 @@ def otp_request(ctx, phone: str):
     return ctx.request("POST", "/auth/otp/request", body={"phone": phone, "purpose": "SIGN_IN", "channel": "SMS"})
 
 
+def otp_limit(r) -> None:
+    """10 code requests an hour per IP (identity, §3.7) shared by every row of one runner: a 429 rate_limited is the
+    environment, not the product, so the row is not run."""
+    if r.status == 429 and dig(r.json, "code") == "rate_limited":
+        raise NotRun(f"this runner's code-request allowance (10 an hour per IP) is spent; rerun the row with --only "
+                     f"after {r.headers.get('Retry-After') or dig(r.json, 'detail') or '?'}")
+
+
 @check("UAT-175", "SMS through the provider: sender id, DLT entity and template ids, pinned text with the code")
 def _(ctx, a):
     stub_call(ctx.sms_stub, "POST", "/__mode", {"mode": "ok"})
     phone = fake_phone(10)
+    query = "/__requests?" + urllib.parse.urlencode({"to": phone})
+    before = len(stub_call(ctx.sms_stub, "GET", query) or [])   # the stub keeps earlier runs' messages
     r = otp_request(ctx, phone)
+    otp_limit(r)
     a.status(r, 200, 202)
-    got = stub_call(ctx.sms_stub, "GET", "/__requests?" + urllib.parse.urlencode({"to": phone})) or []
-    a.that(len(got) == 1, f"the stub received {len(got)} messages for the number; expected 1")
+    got = (stub_call(ctx.sms_stub, "GET", query) or [])[before:]
+    a.that(len(got) == 1, f"the stub received {len(got)} new messages for the number; expected 1")
     if got:
         m = got[-1]
         a.that(bool(m.get("from")) and bool(m.get("dltEntityId")) and bool(m.get("dltTemplateId")),
@@ -367,9 +397,13 @@ def _(ctx, a):
     phone = fake_phone(11)
     try:
         stub_call(ctx.sms_stub, "POST", "/__mode", {"mode": "5xx"})
-        a.problem(otp_request(ctx, phone), 503, "sms_unavailable")
+        r = otp_request(ctx, phone)
+        otp_limit(r)
+        a.problem(r, 503, "sms_unavailable")
         stub_call(ctx.sms_stub, "POST", "/__mode", {"mode": "unknown_template"})
-        a.problem(otp_request(ctx, fake_phone(12)), 503, "sms_unavailable")
+        r = otp_request(ctx, fake_phone(12))
+        otp_limit(r)
+        a.problem(r, 503, "sms_unavailable")
     finally:
         stub_call(ctx.sms_stub, "POST", "/__mode", {"mode": "ok"})
     again = otp_request(ctx, phone)
@@ -442,8 +476,10 @@ def _(ctx, a):
     listed = ctx.get("/packages").json or []
     if package not in {p.get("code") for p in listed if isinstance(p, dict)}:
         raise NotRun(f"{package} is not on sale on this stack (set --refund-package to a single-slot boost)")
-    owner, _ = account(ctx, "owner", "OWNER")
-    first, second = owner_listing(ctx, "refund-a"), owner_listing(ctx, "refund-b")
+    # Its own owner: the run's main owner already has five live listings from the email rows (LISTING_5).
+    owner, _ = account(ctx, "refund-owner", "OWNER")
+    first = owner_listing(ctx, "refund-a", owner_label="refund-owner")
+    second = owner_listing(ctx, "refund-b", owner_label="refund-owner")
     lost = ctx.checkout(owner, package, first)
     need_razorpay(lost)
     ctx.request("POST", f"/orders/{lost['orderId']}/cancel", auth=owner)   # frees the held slot
