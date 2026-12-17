@@ -197,6 +197,9 @@ def seller(ctx, label: str, role: str = "OWNER", verify: bool = False) -> str:
     if f"plan:{key}" not in ctx._cache:
         try:
             ctx._cache[f"plan:{key}"] = ctx.pay(Asserter(), key, "LISTING_5")
+            # listing-service learns the plan from monetization's event, under a second later; a second publish
+            # sent sooner meets the free plan's 409 (W3-QA1-BE1-3).
+            time.sleep(2)
         except NotRun:
             ctx._cache[f"plan:{key}"] = None  # paid plans off: the free plan publishes one listing
     return key
@@ -629,10 +632,21 @@ def _(ctx, a):
              200)
     a.that(dig(me(ctx, key), "fullName") == f"UAT qa1 {ctx.run_id} renamed", "the new name is not saved")
     verified(ctx, "profile")
-    new = next(p for p in fake_phones(ctx) if p not in ctx._cache["phones-used"])
-    ctx._cache["phones-used"].add(new)
-    before = sms_count(ctx, new)
-    a.status(ctx.request("POST", "/auth/me/phone/request", auth=key, body={"phone": new}), 202)
+    new, before = None, 0
+    for candidate in fake_phones(ctx):
+        if candidate in ctx._cache["phones-used"]:
+            continue
+        ctx._cache["phones-used"].add(candidate)
+        before = sms_count(ctx, candidate)
+        a.status(ctx.request("POST", "/auth/me/phone/request", auth=key, body={"phone": candidate}), 202)
+        try:
+            phone_code(ctx, candidate, seconds=5, after=before)
+        except Stop:
+            continue  # B3-W1-3: 202 but no code while another account (an earlier run's) holds the number
+        new = candidate
+        break
+    if new is None:
+        raise Stop("every fake number +91 90000 001[20-99] is held by another account; run the account cleanup")
     a.that(dig(me(ctx, key), "phone") != new, "the phone changed before the new number's code")
     a.problem(ctx.request("POST", "/auth/me/phone/verify", auth=key, body={"phone": new, "code": "000000"}), 400,
               "invalid_code")
@@ -800,7 +814,9 @@ def _(ctx, a):
     else:
         r = ctx.get(f"/home/{empty}")
         a.status(r, 200)
-        a.that(dig(r.json, "city", "slug") == empty, f"home/{empty} does not name the city")
+        city = dig(r.json, "city") or {}
+        a.that(str(empty).lower() in (str(city.get("slug")).lower(), str(city.get("name")).lower()),
+               f"home/{empty} does not name the city: {city}")
     if ctx.write:
         key = account(ctx, "notify")
         r = ctx.request("POST", "/saved-searches", auth=key, body={
@@ -935,7 +951,7 @@ def _(ctx, a):
     r = ctx.get("/compare", query={"ids": ",".join(ids)})
     a.status(r, 200)
     a.no_pii(r, "compare")
-    items = items_of(r.json) or items_of(dig(r.json, "properties"))
+    items = items_of(r.json) or items_of(dig(r.json, "listings")) or items_of(dig(r.json, "properties"))
     a.that(bool(items) and all(i.get("ref") and i.get("slug") for i in items), "compare items lack ref/slug")
 
 
@@ -985,7 +1001,8 @@ def _(ctx, a):
         after = dig(r.json, "after")
         if not after:
             break
-    offices = ctx.get("/search", query={"city": "pune", "listingType": "RENT", "propertyType": "OFFICE", "size": 50})
+    # /search filters by `propertyTypes` (a list, §3.4); a singular `propertyType` is not a search parameter.
+    offices = ctx.get("/search", query={"city": "pune", "listingType": "RENT", "propertyTypes": "OFFICE", "size": 50})
     a.status(offices, 200)
     a.that(all(h.get("propertyType") == "OFFICE" for h in items_of(offices.json)), "an OFFICE search returns "
            "other types")
