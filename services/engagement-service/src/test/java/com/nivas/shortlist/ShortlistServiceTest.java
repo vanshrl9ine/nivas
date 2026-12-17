@@ -46,6 +46,8 @@ class ShortlistServiceTest {
     private final UUID unknown = UUID.randomUUID();
     private final UUID draft = UUID.randomUUID();
     private final UUID inReview = UUID.randomUUID();
+    /** A listing still carrying the withdrawn paid badge in its snapshot. */
+    private final UUID verifiedBefore = UUID.randomUUID();
 
     @BeforeEach
     void setUp() {
@@ -57,7 +59,8 @@ class ShortlistServiceTest {
                 ref(with(listing(b), "price", 45000, "bedrooms", 3)),
                 ref(with(listing(gone), "status", "RENTED")),
                 ref(with(listing(draft), "status", "DRAFT", "publishedAt", null)),
-                ref(with(listing(inReview), "status", "PENDING_REVIEW", "publishedAt", null))));
+                ref(with(listing(inReview), "status", "PENDING_REVIEW", "publishedAt", null)),
+                ref(with(listing(verifiedBefore), "verified", true))));
     }
 
     private static ListingRef ref(Map<String, Object> fields) {
@@ -81,6 +84,17 @@ class ShortlistServiceTest {
         assertThat(row(response, "Bedrooms").values()).containsExactly("2", "3");
         assertThat(row(response, "City").differs()).isFalse();
         assertThat(response.differingCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("no row or card claims a listing is verified (DEC-05, DEC-112 b)")
+    void compareMakesNoVerifiedClaim() {
+        ComparisonResponse response = service.compare(List.of(a, b, verifiedBefore));
+
+        assertThat(response.rows()).extracting(r -> r.label()).doesNotContain("Verified")
+                .containsExactly("Availability", "Price", "Price per sq.ft", "Bedrooms", "Bathrooms", "Area (sq.ft)",
+                        "Furnishing", "Possession", "Locality", "City", "Photos");
+        assertThat(response.listings()).hasSize(3).allSatisfy(card -> assertThat(card.verified()).isFalse());
     }
 
     @Test

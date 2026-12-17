@@ -175,7 +175,7 @@ public class ShortlistService {
         rows.add(row("Possession", listings, ListingCard::possessionStatus));
         rows.add(row("Locality", listings, ListingCard::localityName));
         rows.add(row("City", listings, ListingCard::city));
-        rows.add(row("Verified", listings, s -> text(s.verified())));
+        // No "Verified" row: DEC-05 allows no verified claim on a listing (DEC-112 b).
         rows.add(row("Photos", listings, s -> text(s.imageCount())));
 
         return new ComparisonResponse(listings, rows,

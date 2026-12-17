@@ -49,6 +49,13 @@ public record ListingCard(
         String ref,
         String slug) {
 
+    /**
+     * DEC-05: no listing is "Verified" (the paid badge was withdrawn and reset),
+     * so a card never claims it, whatever a replica or search still holds. The
+     * field stays, always false, because the summary contract keeps it.
+     */
+    static final Boolean NOT_VERIFIED = Boolean.FALSE;
+
     static ListingCard of(ListingRef ref) {
         return new ListingCard(
                 ref.getId().toString(),
@@ -67,7 +74,7 @@ public record ListingCard(
                 ref.getCity(),
                 ref.getLatitude(),
                 ref.getLongitude(),
-                ref.isVerified(),
+                NOT_VERIFIED,
                 ref.getPossessionStatus(),
                 ref.getPriceDropPercent(),
                 ref.getImageCount(),
@@ -85,7 +92,7 @@ public record ListingCard(
     public static ListingCard fromSearch(PropertySummary s) {
         return new ListingCard(s.id(), "ACTIVE", true, s.title(), s.listingType(), s.propertyType(), s.price(),
                 s.pricePerSqft(), s.bedrooms(), s.bathrooms(), s.areaSqft(), s.furnishing(), s.localityName(),
-                s.city(), s.latitude(), s.longitude(), s.verified(), s.possessionStatus(), s.priceDropPercent(),
+                s.city(), s.latitude(), s.longitude(), NOT_VERIFIED, s.possessionStatus(), s.priceDropPercent(),
                 s.imageCount(), s.coverImageUrl(), s.viewCount(), s.publishedAt(), null, null);
     }
 
