@@ -1,18 +1,12 @@
 {
   "_comment": "Live checks (scripts/contract/run.py) waiting on an open item: they run and report PENDING, not FAIL. A trailing * matches a prefix. Each line names one open item by id (an unmerged backlog ticket, an open review finding or a defect filed in TEAM/requests/qa1-to-<lane>.md as W2-QA1-<LANE>-<n>), the lane that fixes it (owner) and its priority (P0-P2, test-strategy 6.2) - DEC-75. Never a decision, free text or a merged item: the integrating QA deletes a line when its item merges, and a check that still fails then gets a filed defect. Never add a line to hide a regression. A listed check that passes reports FIXED: delete its line. Baseline: round2/integration 60ac17b with round2/be2 ac51759 (2026-12-16); a stack built from an older commit (the shared stack runs main 7eaa5d8) fails checks whose item has merged since, until its redeploy.",
-  "3.1.places-cities": { "ticket": "BE1-17", "owner": "be1", "priority": "P1", "note": "pincodePrefixes on each city" },
-  "3.1.localities-suggest": { "ticket": "BE1-17", "owner": "be1", "priority": "P1" },
-
-  "3.2.mine-order": { "ticket": "BE1-10", "owner": "be1", "priority": "P1", "note": "stable default order, sort whitelist" },
-  "3.2.mine-size-cap": { "ticket": "BE1-10", "owner": "be1", "priority": "P1" },
-
-  "3.6.lead-counts": { "ticket": "BE3-05", "owner": "be3", "priority": "P1" },
-  "3.6.lead-counts-cap": { "ticket": "BE3-05", "owner": "be3", "priority": "P1" },
-  "3.6.me-enquiries": { "ticket": "BE3-14", "owner": "be3", "priority": "P1" },
-
-  "3.7.me-fields": { "ticket": "BE3-16", "owner": "be3", "priority": "P1" },
-
-  "3.11.clicks-forged": { "ticket": "W2-QA1-BE1-2", "owner": "be1", "priority": "P0", "note": "since B1-W1-2 the gateway does not mark the click POST edge-trusted: 401 edge_only" },
-
-  "3.16.preferences": { "ticket": "BE3-17", "owner": "be3", "priority": "P1" }
+  "3.4.search-min-over-max": { "ticket": "W3-QA1-BE2-1", "owner": "be2", "priority": "P2", "note": "400 field errors carry {field, message} without code (§3.0.1)" },
+  "3.4.search-negative-bedrooms": { "ticket": "W3-QA1-BE2-1", "owner": "be2", "priority": "P2", "note": "400 field errors carry {field, message} without code (§3.0.1)" },
+  "3.10.serve-invalid-*": { "ticket": "W3-QA1-BE2-1", "owner": "be2", "priority": "P2", "note": "400 field errors carry {field, message} without code (§3.0.1)" },
+  "3.6.crm-lead-fields": { "ticket": "W3-QA1-BE3-1", "owner": "be3", "priority": "P2", "note": "personal read sends Spring's no-cache default without private" },
+  "3.7.me-fields": { "ticket": "W3-QA1-BE3-1", "owner": "be3", "priority": "P2", "note": "personal read sends Spring's no-cache default without private" },
+  "3.15.saved-searches": { "ticket": "W3-QA1-BE3-1", "owner": "be3", "priority": "P2", "note": "personal read sends Spring's no-cache default without private" },
+  "3.16.notifications": { "ticket": "W3-QA1-BE3-1", "owner": "be3", "priority": "P2", "note": "personal read sends Spring's no-cache default without private" },
+  "3.14.packages": { "ticket": "W3-QA1-BE2-2", "owner": "be2", "priority": "P2", "note": "packages ship pricePaise/slotsPerSurface/freeSlots, not price/surfaces/preview (§3.14)" },
+  "3.14.packages-scope": { "ticket": "W3-QA1-BE2-2", "owner": "be2", "priority": "P2", "note": "packages ship pricePaise/slotsPerSurface/freeSlots, not price/surfaces/preview (§3.14)" }
 }

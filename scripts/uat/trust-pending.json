@@ -1,16 +1,3 @@
 {
-  "_comment": "Trust, accounts and seeker UAT rows (scripts/uat/trust.py) waiting on an open item: they run and report PENDING, not FAIL. Each line names one open item by id (an unmerged backlog ticket, an open review finding or a defect filed in TEAM/requests/qa1-to-<lane>.md as W2-QA1-<LANE>-<n>), the lane that fixes it (owner) and its priority (P0-P2, test-strategy 6.2) - DEC-75. Never a decision, free text or a merged item: the integrating QA deletes a line when its item merges, and a check that still fails then gets a filed defect. Never add a line to hide a regression. A listed check that passes reports FIXED: delete its line. Baseline: round2/integration 60ac17b with round2/be2 ac51759 (2026-12-16); a stack built from an older commit (the shared stack runs main 7eaa5d8) fails checks whose item has merged since, until its redeploy.",
-  "uat.trust.UAT-217": { "ticket": "BE1-18", "owner": "be1", "priority": "P1", "note": "publish checks" },
-  "uat.trust.UAT-218": { "ticket": "BE1-18", "owner": "be1", "priority": "P1", "note": "publish checks (internal price stats are in since BE2-23)" },
-  "uat.trust.UAT-219": { "ticket": "BE1-16", "owner": "be1", "priority": "P1", "note": "address visibility" },
-  "uat.trust.UAT-223": { "ticket": "BE1-16,BE3-16", "owner": "be1", "priority": "P1", "note": "project RERA and agency; agent fields" },
-  "uat.trust.UAT-220": { "ticket": "BE3-13", "owner": "be3", "priority": "P1", "note": "verified enquiries" },
-  "uat.trust.UAT-221": { "ticket": "BE3-13", "owner": "be3", "priority": "P1" },
-  "uat.trust.UAT-224": { "ticket": "BE3-16", "owner": "be3", "priority": "P1", "note": "account email and password" },
-  "uat.trust.UAT-225": { "ticket": "BE3-16", "owner": "be3", "priority": "P1", "note": "profile, phone change, re-auth" },
-  "uat.trust.UAT-228": { "ticket": "BE3-17", "owner": "be3", "priority": "P1", "note": "notification preferences" },
-  "uat.trust.UAT-240": { "ticket": "BE1-22,BE3-21", "owner": "be1", "priority": "P2", "note": "enquiries-only fields; no reveal" },
-  "uat.trust.UAT-243": { "ticket": "BE3-18", "owner": "be3", "priority": "P2", "note": "compare payload" },
-  "uat.trust.UAT-244": { "ticket": "BE3-19", "owner": "be3", "priority": "P2", "note": "price-drop alerts" },
-  "uat.trust.UAT-245": { "ticket": "BE3-20", "owner": "be3", "priority": "P2", "note": "WhatsApp channel" }
+  "_comment": "Trust, accounts and seeker UAT rows (scripts/uat/trust.py) waiting on an open item: they run and report PENDING, not FAIL. Each line names one open item by id (an unmerged backlog ticket, an open review finding or a defect filed in TEAM/requests/qa1-to-<lane>.md as W2-QA1-<LANE>-<n>), the lane that fixes it (owner) and its priority (P0-P2, test-strategy 6.2) - DEC-75. Never a decision, free text or a merged item: the integrating QA deletes a line when its item merges, and a check that still fails then gets a filed defect. Never add a line to hide a regression. A listed check that passes reports FIXED: delete its line. Baseline: round2/integration 60ac17b with round2/be2 ac51759 (2026-12-16); a stack built from an older commit (the shared stack runs main 7eaa5d8) fails checks whose item has merged since, until its redeploy."
 }
