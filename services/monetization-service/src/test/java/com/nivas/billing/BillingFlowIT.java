@@ -633,6 +633,11 @@ class BillingFlowIT {
         assertThat(notice.path("template").asString()).isEqualTo("billing.refund_issued");
         assertThat(notice.path("params").path("reasonCode").asString()).isEqualTo("slot_unavailable");
         assertThat(notice.path("params").path("amount").asString()).isNotBlank();
+        // A refund cites the refunded payment's invoice when there is one; this payment was refunded before
+        // fulfilment, so it was never invoiced, and the notice names no invoice (the template says "your order").
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM invoices WHERE order_id = ?", Long.class, orderId))
+                .isZero();
+        assertThat(notice.path("params").has("invoiceNumber")).isFalse();
 
         // Nothing delivered — not even the hero slot, which was free: all or nothing.
         assertThat(jdbc.queryForObject("SELECT count(*) FROM placements WHERE order_id = ?", Long.class, orderId))
