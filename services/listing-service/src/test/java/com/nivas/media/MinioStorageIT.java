@@ -60,7 +60,9 @@ class MinioStorageIT {
         if (IMAGE.contains("bitnami")) {
             // Bitnami's entrypoint only starts MinIO through its run script; it reads the same
             // MINIO_ROOT_USER / MINIO_ROOT_PASSWORD the container sets, and serves on 9000.
-            minio.withCreateContainerCmdModifier(cmd -> cmd.withCmd("/opt/bitnami/scripts/minio/run.sh"));
+            minio.withEnv("MINIO_ROOT_USER", minio.getUserName())
+                    .withEnv("MINIO_ROOT_PASSWORD", minio.getPassword())
+                    .withCreateContainerCmdModifier(cmd -> cmd.withCmd("/opt/bitnami/scripts/minio/run.sh"));
         }
         try {
             minio.start();
@@ -83,11 +85,37 @@ class MinioStorageIT {
                 .httpClientBuilder(UrlConnectionHttpClient.builder())
                 .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
                 .responseChecksumValidation(ResponseChecksumValidation.WHEN_REQUIRED).build();
+        awaitCredentials();
         admin.createBucket(b -> b.bucket(UPLOADS));
         admin.createBucket(b -> b.bucket(MEDIA));
         S3Presigner presigner = S3Presigner.builder().region(Region.AP_SOUTH_1).credentialsProvider(credentials)
                 .endpointOverride(URI.create(minio.getS3URL())).serviceConfiguration(config).build();
         storage = new S3MediaStorage(admin, presigner, UPLOADS, MEDIA);
+    }
+
+    /**
+     * Bitnami's image answers its health check while its setup still restarts MinIO with the
+     * root user, so the first calls can be refused as an unknown access key. Wait up to 60 s
+     * for the configured credentials to be accepted.
+     */
+    static void awaitCredentials() {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
+        while (true) {
+            try {
+                admin.listBuckets();
+                return;
+            } catch (software.amazon.awssdk.core.exception.SdkException e) {
+                if (System.nanoTime() > deadline) {
+                    throw e;
+                }
+                try {
+                    Thread.sleep(500);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+            }
+        }
     }
 
     @AfterAll
