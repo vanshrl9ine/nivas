@@ -3,10 +3,10 @@ Receipt: {{params.packageName}}
 Thank you for your payment.
 
 Plan: {{params.packageName}}
-Amount: {{params.currency}} {{params.amount}}
-Order reference: {{params.orderId}}
-{{#params.invoiceNumber}}Invoice: {{params.invoiceNumber}}
-{{/params.invoiceNumber}}
+{{#params.paymentAmountText}}Amount: {{params.paymentAmountText}}
+{{/params.paymentAmountText}}{{#params.invoiceText}}Invoice: {{params.invoiceText}}
+{{/params.invoiceText}}{{^params.invoiceText}}Reference: your order
+{{/params.invoiceText}}
 Keep this email for your records.
 {{#cta}}
 

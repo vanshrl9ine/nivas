@@ -74,7 +74,9 @@ public class EmailRenderer {
      * @param recipientId the account it goes to, when known (category unsubscribe needs it)
      */
     public EmailContent render(UUID deliveryId, String templateId, UUID recipientId, Map<String, String> params) {
-        Map<String, String> values = new HashMap<>(params == null ? Map.of() : params);
+        // PM-SELLER-06: the receipt's rupee amount and invoice wording, for the layout too.
+        Map<String, String> values = new HashMap<>(TemplateRegistry.derived(templateId,
+                params == null ? Map.of() : params));
         String campaign = templateId == null ? "notification" : templateId.replaceAll("[^A-Za-z0-9]+", "_");
         // The registry text names {{url}}: make it absolute before it is used anywhere.
         String link = absolute(values.get("url"), campaign);

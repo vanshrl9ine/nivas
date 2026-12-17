@@ -104,10 +104,11 @@ public class TemplateRegistry {
                     "{{matchCount}} new {{matchCount|listing matches|listings match}} your saved search "
                             + "\"{{savedSearchName}}\". "
                             + "Have a look before someone else does.", ALERTS)),
+            // PM-SELLER-06: {{paymentAmount}} and {{receiptReference}} are derived in render().
             Map.entry("billing.receipt", new Template(
                     "Receipt: {{packageName}}",
-                    "Thank you for your payment of {{currency}} {{amount}} for {{packageName}}. "
-                            + "Order reference: {{orderId}}. Keep this message for your records.")),
+                    "Thank you for your payment{{paymentAmount}} for {{packageName}}. "
+                            + "Reference: {{receiptReference}}. Keep this message for your records.")),
             Map.entry("listing.expiring", new Template(
                     "\"{{listingTitle}}\" expires on {{expiresOn}}",
                     "Your listing \"{{listingTitle}}\" in {{city}} stops being shown in search on {{expiresOn}}. "
@@ -214,7 +215,7 @@ public class TemplateRegistry {
     }
 
     public RenderedMessage render(String templateId, Map<String, String> params, NotificationChannel channel) {
-        Map<String, String> values = params == null ? Map.of() : params;
+        Map<String, String> values = derived(templateId, params == null ? Map.of() : params);
         Template template = templateId == null ? null : TEMPLATES.get(templateId);
         boolean fallback = template == null;
         if (fallback) {
@@ -259,6 +260,34 @@ public class TemplateRegistry {
         }
         matcher.appendTail(out);
         return out.toString();
+    }
+
+    /**
+     * Wording worked out from the producer's raw values (PM-SELLER-06). A receipt
+     * shows the amount as {@code ₹3,499} (Indian grouping, no {@code .00} when
+     * whole; from {@code amountPaise} if sent, else {@code amount} in rupees) and
+     * the invoice number, never the order's internal id: without
+     * {@code invoiceNumber} it says "your order". The email layout reads
+     * {@code paymentAmountText} and {@code invoiceText}, each set only when known.
+     */
+    public static Map<String, String> derived(String templateId, Map<String, String> params) {
+        if (!"billing.receipt".equals(templateId)) {
+            return params;
+        }
+        Map<String, String> values = new java.util.HashMap<>(params);
+        values.remove("paymentAmountText");
+        values.remove("invoiceText");
+        java.util.Optional<String> amount = Money.rupees(params.get("amountPaise"), params.get("amount"))
+                .map(rupees -> Money.format(rupees, params.get("currency")));
+        amount.ifPresent(text -> values.put("paymentAmountText", text));
+        values.put("paymentAmount", amount.map(text -> " of " + text).orElse(""));
+        String invoice = params.get("invoiceNumber");
+        boolean hasInvoice = invoice != null && !invoice.isBlank();
+        if (hasInvoice) {
+            values.put("invoiceText", invoice.strip());
+        }
+        values.put("receiptReference", hasInvoice ? "invoice " + invoice.strip() : "your order");
+        return values;
     }
 
     /** Templates whose parameters are secrets and must not outlive the delivery. */
