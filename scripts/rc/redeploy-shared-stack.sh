@@ -195,6 +195,9 @@ build_env() {
     # A Mailpit started without MP_SMTP_AUTH_ACCEPT_ANY (DEC-110 b) offers no AUTH, and notification's default
     # mail.smtp.auth=true then fails every send as "SMTP authentication failed". No username, no AUTH.
     [ -n "${ENV_VAL[NIVAS_SMTP_USERNAME]:-}" ] || setenv NIVAS_SMTP_AUTH false
+    # Production needs NIVAS_PUBLIC_API_URL with SMTP (OPS-2): without it alerts carry only a mailto
+    # List-Unsubscribe (no RFC 8058 one-click URL, no List-Unsubscribe-Post) and SMS asks for no status callback.
+    [ -n "${ENV_VAL[NIVAS_PUBLIC_API_URL]:-}" ] || setenv NIVAS_PUBLIC_API_URL "$API"
   else
     MAILPIT=no; setenv NIVAS_EMAIL_PROVIDER logging
   fi
