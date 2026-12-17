@@ -18,60 +18,63 @@
         },
         "body": [
           {
+            "id": "bbcc91b8-0000-4000-8000-000000000001",
             "code": "FREE_LISTING",
             "name": "Free listing",
-            "price": 0,
+            "description": "One live listing, so you can try the platform before paying for it.",
+            "packageType": "LISTING",
+            "pricePaise": 0,
+            "priceRupees": 0.0,
+            "currency": "INR",
             "durationDays": 365,
-            "surfaces": [],
-            "eligible": null,
-            "ineligibleReason": null,
-            "preview": []
+            "listingQuota": 1,
+            "autoVerify": false,
+            "slotsPerSurface": {},
+            "freeSlots": null,
+            "eligible": true,
+            "ineligibleReason": null
           },
           {
+            "id": "bbcc91b8-0000-4000-8000-000000000002",
             "code": "BOOST_SEARCH",
             "name": "Top of search",
-            "price": 499,
+            "description": "Your listing at the top of matching searches for 30 days.",
+            "packageType": "BOOST",
+            "pricePaise": 49900,
+            "priceRupees": 499.0,
+            "currency": "INR",
             "durationDays": 30,
-            "surfaces": [
-              "SEARCH_TOP"
-            ],
-            "eligible": null,
-            "ineligibleReason": null,
-            "preview": [
-              {
-                "surface": "SEARCH_TOP",
-                "scopeKey": "bengaluru",
-                "scopeName": "Bengaluru",
-                "capacity": 3,
-                "freeSlots": 2,
-                "text": "Your 2 BHK in Koramangala will appear at the top of rent searches in Bengaluru that match it"
-              }
-            ]
+            "listingQuota": null,
+            "autoVerify": false,
+            "slotsPerSurface": {
+              "SEARCH_TOP": 1
+            },
+            "freeSlots": {},
+            "eligible": true,
+            "ineligibleReason": null
           },
           {
+            "id": "bbcc91b8-0000-4000-8000-000000000003",
             "code": "BOOST_LOCALITY",
             "name": "Top of locality",
-            "price": 299,
+            "description": "Your listing first on its locality page for 30 days.",
+            "packageType": "BOOST",
+            "pricePaise": 29900,
+            "priceRupees": 299.0,
+            "currency": "INR",
             "durationDays": 30,
-            "surfaces": [
-              "LOCALITY_TOP"
-            ],
-            "eligible": null,
-            "ineligibleReason": null,
-            "preview": [
-              {
-                "surface": "LOCALITY_TOP",
-                "scopeKey": "bengaluru-koramangala",
-                "scopeName": "Koramangala, Bengaluru",
-                "capacity": 2,
-                "freeSlots": 0,
-                "text": "Both spots in Koramangala are taken until 15 Jan"
-              }
-            ]
+            "listingQuota": null,
+            "autoVerify": false,
+            "slotsPerSurface": {
+              "LOCALITY_TOP": 1
+            },
+            "freeSlots": {},
+            "eligible": true,
+            "ineligibleReason": null
           }
         ]
       },
-      "notes": "gated packages are omitted (PL-10)"
+      "notes": "gated packages are omitted (PL-10); no preview without listingId"
     },
     "packages.for-listing": {
       "shape": "Packages",
@@ -90,23 +93,40 @@
         },
         "body": [
           {
+            "id": "bbcc91b8-0000-4000-8000-000000000001",
             "code": "FREE_LISTING",
             "name": "Free listing",
-            "price": 0,
+            "description": "One live listing, so you can try the platform before paying for it.",
+            "packageType": "LISTING",
+            "pricePaise": 0,
+            "priceRupees": 0.0,
+            "currency": "INR",
             "durationDays": 365,
-            "surfaces": [],
-            "eligible": null,
-            "ineligibleReason": null,
-            "preview": []
+            "listingQuota": 1,
+            "autoVerify": false,
+            "slotsPerSurface": {},
+            "freeSlots": null,
+            "eligible": true,
+            "ineligibleReason": null
           },
           {
+            "id": "bbcc91b8-0000-4000-8000-000000000002",
             "code": "BOOST_SEARCH",
             "name": "Top of search",
-            "price": 499,
+            "description": "Your listing at the top of matching searches for 30 days.",
+            "packageType": "BOOST",
+            "pricePaise": 49900,
+            "priceRupees": 499.0,
+            "currency": "INR",
             "durationDays": 30,
-            "surfaces": [
-              "SEARCH_TOP"
-            ],
+            "listingQuota": null,
+            "autoVerify": false,
+            "slotsPerSurface": {
+              "SEARCH_TOP": 1
+            },
+            "freeSlots": {
+              "SEARCH_TOP": 2
+            },
             "eligible": true,
             "ineligibleReason": null,
             "preview": [
@@ -121,13 +141,23 @@
             ]
           },
           {
+            "id": "bbcc91b8-0000-4000-8000-000000000003",
             "code": "BOOST_LOCALITY",
             "name": "Top of locality",
-            "price": 299,
+            "description": "Your listing first on its locality page for 30 days.",
+            "packageType": "BOOST",
+            "pricePaise": 29900,
+            "priceRupees": 299.0,
+            "currency": "INR",
             "durationDays": 30,
-            "surfaces": [
-              "LOCALITY_TOP"
-            ],
+            "listingQuota": null,
+            "autoVerify": false,
+            "slotsPerSurface": {
+              "LOCALITY_TOP": 1
+            },
+            "freeSlots": {
+              "LOCALITY_TOP": 0
+            },
             "eligible": false,
             "ineligibleReason": "sold_out",
             "preview": [
@@ -142,7 +172,8 @@
             ]
           }
         ]
-      }
+      },
+      "notes": "freeSlots and preview are in the listing's own scope"
     },
     "packages.scope": {
       "shape": "Packages",
@@ -160,29 +191,29 @@
         },
         "body": [
           {
+            "id": "bbcc91b8-0000-4000-8000-000000000003",
             "code": "BOOST_LOCALITY",
             "name": "Top of locality",
-            "price": 299,
+            "description": "Your listing first on its locality page for 30 days.",
+            "packageType": "BOOST",
+            "pricePaise": 29900,
+            "priceRupees": 299.0,
+            "currency": "INR",
             "durationDays": 30,
-            "surfaces": [
-              "LOCALITY_TOP"
-            ],
-            "eligible": false,
-            "ineligibleReason": "sold_out",
-            "preview": [
-              {
-                "surface": "LOCALITY_TOP",
-                "scopeKey": "bengaluru-koramangala",
-                "scopeName": "Koramangala, Bengaluru",
-                "capacity": 2,
-                "freeSlots": 0,
-                "text": "Both spots in Koramangala are taken until 15 Jan"
-              }
-            ]
+            "listingQuota": null,
+            "autoVerify": false,
+            "slotsPerSurface": {
+              "LOCALITY_TOP": 1
+            },
+            "freeSlots": {
+              "LOCALITY_TOP": 0
+            },
+            "eligible": true,
+            "ineligibleReason": null
           }
         ]
       },
-      "notes": "T-05: scope is the global locality slug"
+      "notes": "T-05: scope is the global locality slug; freeSlots in that scope"
     },
     "checkout": {
       "shape": "Checkout",

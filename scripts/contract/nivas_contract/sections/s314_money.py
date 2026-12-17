@@ -8,7 +8,7 @@ import json
 
 from .. import gstin as gst
 from ..runner import LiveCheck, NotRun
-from ..schema import Any, Arr, Bool, Check, Const, Int, Nullable, Num, Obj, Str
+from ..schema import Any, Arr, Bool, Check, Const, Int, MapOf, Nullable, Num, Obj, Str
 from .common import DATE, DATETIME, MONEY, NO_STORE, SURFACES_ALL, UUID, ZERO_ID, err, fx
 from .data import LISTINGS, ORDER_IDS, PLACEMENT_IDS
 
@@ -28,14 +28,36 @@ def _no_verified_promise(v):
     return None
 
 
+# §3.14 as amended by DEC-108 (d) to the as-built shape the web reads: pricePaise/priceRupees (no price),
+# slotsPerSurface {surface: slots} (no surfaces list), freeSlots {surface: free} or null for a listing pack,
+# preview only with ?listingId=.
+SURFACE_KEY = "^(" + "|".join(SURFACES_ALL) + ")$"
+PREVIEW = Obj(required={"surface": Str(enum=SURFACES_ALL), "scopeKey": Str(r"^([a-z0-9]+(-[a-z0-9]+)*)?$"),
+                        "scopeName": Str(), "capacity": Int(min=0), "freeSlots": Int(min=0), "text": Str()})
+
+
+def _package_rules(v):
+    for p in v:
+        if p.get("priceRupees") is not None and isinstance(p.get("pricePaise"), int) \
+                and round(p["priceRupees"] * 100) != p["pricePaise"]:
+            return f"package {p.get('code')}: priceRupees {p['priceRupees']} != pricePaise {p['pricePaise']} / 100"
+        if p.get("packageType") == "LISTING" and (p.get("slotsPerSurface") != {} or p.get("freeSlots") is not None):
+            return f"listing pack {p.get('code')}: slotsPerSurface must be {{}} and freeSlots null"
+        extra = set(p.get("freeSlots") or {}) - set(p.get("slotsPerSurface") or {})
+        if extra:
+            return f"package {p.get('code')}: freeSlots names surfaces it does not sell: {sorted(extra)}"
+    return _no_verified_promise(v)
+
+
 PACKAGE = Obj(required={
-    "code": Str(r"^[A-Z][A-Z0-9_]*$"), "name": Str(), "price": MONEY, "durationDays": Int(min=1),
-    "surfaces": Arr(Str(enum=SURFACES_ALL)), "eligible": Nullable(Bool()),
-    "ineligibleReason": Nullable(Str(enum=INELIGIBLE)),
-    "preview": Arr(Obj(required={"surface": Str(enum=SURFACES_ALL), "scopeKey": Str(r"^([a-z0-9]+(-[a-z0-9]+)*)?$"),
-                                 "scopeName": Str(), "capacity": Int(min=0), "freeSlots": Int(min=0),
-                                 "text": Str()}))})
-PACKAGES = Check(Arr(PACKAGE), _no_verified_promise, "DEC-05")
+    "id": UUID, "code": Str(r"^[A-Z][A-Z0-9_]*$"), "name": Str(), "description": Str(), "packageType": Str(),
+    "pricePaise": Int(min=0), "priceRupees": MONEY, "currency": Const("INR"), "durationDays": Int(min=1),
+    "listingQuota": Nullable(Int(min=0)), "autoVerify": Bool(),
+    "slotsPerSurface": MapOf(Int(min=0), key_pattern=SURFACE_KEY),
+    "freeSlots": Nullable(MapOf(Int(min=0), key_pattern=SURFACE_KEY)),
+    "eligible": Bool(), "ineligibleReason": Nullable(Str(enum=INELIGIBLE))},
+    optional={"preview": Arr(PREVIEW)}, forbid=("price", "surfaces"))
+PACKAGES = Check(Arr(PACKAGE), _package_rules, "DEC-05, DEC-108 d")
 CHECKOUT_REQ = Obj(required={"packageCode": Str()},
                    optional={"listingId": UUID, "couponCode": Nullable(Str()),
                              "analytics": Obj(required={"gaClientId": Str()})}, forbid=("scope", "scopeKey", "amount"))
@@ -151,25 +173,39 @@ EXAMPLES = {"razorpayWebhook": webhook_example(),
 
 def _fixtures():
     F = {}
-    pk = [
-        {"code": "FREE_LISTING", "name": "Free listing", "price": 0, "durationDays": 365, "surfaces": [],
-         "eligible": None, "ineligibleReason": None, "preview": []},
-        {"code": "BOOST_SEARCH", "name": "Top of search", "price": 499, "durationDays": 30, "surfaces": ["SEARCH_TOP"],
-         "eligible": True, "ineligibleReason": None,
-         "preview": [_preview("SEARCH_TOP", "bengaluru", "Bengaluru", 3, 2,
-                              "Your 2 BHK in Koramangala will appear at the top of rent searches in Bengaluru "
-                              "that match it")]},
-        {"code": "BOOST_LOCALITY", "name": "Top of locality", "price": 299, "durationDays": 30,
-         "surfaces": ["LOCALITY_TOP"], "eligible": False, "ineligibleReason": "sold_out",
-         "preview": [_preview("LOCALITY_TOP", "bengaluru-koramangala", "Koramangala, Bengaluru", 2, 0,
-                              "Both spots in Koramangala are taken until 15 Jan")]},
-    ]
-    F["packages"] = fx("Packages", 200, [dict(p, eligible=None, ineligibleReason=None) for p in pk],
-                       path="/api/v1/packages", notes="gated packages are omitted (PL-10)")
-    F["packages.for-listing"] = fx("Packages", 200, pk, path="/api/v1/packages",
-                                   query={"listingId": LISTINGS["RENT2"][0]}, auth="S")
-    F["packages.scope"] = fx("Packages", 200, [pk[2]], path="/api/v1/packages",
-                             query={"scope": "bengaluru-koramangala"}, notes="T-05: scope is the global locality slug")
+    def pack(pid, code, name, desc, ptype, paise, days, quota, slots, free, eligible=True, reason=None, preview=None):
+        p = {"id": pid, "code": code, "name": name, "description": desc, "packageType": ptype,
+             "pricePaise": paise, "priceRupees": paise / 100, "currency": "INR", "durationDays": days,
+             "listingQuota": quota, "autoVerify": False, "slotsPerSurface": slots, "freeSlots": free,
+             "eligible": eligible, "ineligibleReason": reason}
+        if preview is not None:
+            p["preview"] = preview
+        return p
+
+    FREE = ("bbcc91b8-0000-4000-8000-000000000001", "FREE_LISTING", "Free listing",
+            "One live listing, so you can try the platform before paying for it.", "LISTING", 0, 365, 1, {}, None)
+    SEARCH = ("bbcc91b8-0000-4000-8000-000000000002", "BOOST_SEARCH", "Top of search",
+              "Your listing at the top of matching searches for 30 days.", "BOOST", 49900, 30, None,
+              {"SEARCH_TOP": 1})
+    LOCALITY = ("bbcc91b8-0000-4000-8000-000000000003", "BOOST_LOCALITY", "Top of locality",
+                "Your listing first on its locality page for 30 days.", "BOOST", 29900, 30, None,
+                {"LOCALITY_TOP": 1})
+    # DEC-108 d: without a scope, freeSlots covers only unscoped surfaces ({} here: both are scoped).
+    F["packages"] = fx("Packages", 200, [pack(*FREE), pack(*SEARCH, {}), pack(*LOCALITY, {})],
+                       path="/api/v1/packages", notes="gated packages are omitted (PL-10); no preview without listingId")
+    F["packages.for-listing"] = fx("Packages", 200, [
+        pack(*FREE),
+        pack(*SEARCH, {"SEARCH_TOP": 2}, preview=[_preview(
+            "SEARCH_TOP", "bengaluru", "Bengaluru", 3, 2,
+            "Your 2 BHK in Koramangala will appear at the top of rent searches in Bengaluru that match it")]),
+        pack(*LOCALITY, {"LOCALITY_TOP": 0}, eligible=False, reason="sold_out", preview=[_preview(
+            "LOCALITY_TOP", "bengaluru-koramangala", "Koramangala, Bengaluru", 2, 0,
+            "Both spots in Koramangala are taken until 15 Jan")])],
+        path="/api/v1/packages", query={"listingId": LISTINGS["RENT2"][0]}, auth="S",
+        notes="freeSlots and preview are in the listing's own scope")
+    F["packages.scope"] = fx("Packages", 200, [pack(*LOCALITY, {"LOCALITY_TOP": 0})], path="/api/v1/packages",
+                             query={"scope": "bengaluru-koramangala"},
+                             notes="T-05: scope is the global locality slug; freeSlots in that scope")
     F["checkout"] = fx("Checkout", 201, _checkout("PENDING"), method="POST", path="/api/v1/checkout", auth="S",
                        req={"packageCode": "BOOST_SEARCH", "listingId": LISTINGS["RENT2"][0],
                             "analytics": {"gaClientId": "1234567890.1797433200"}},
@@ -340,17 +376,21 @@ def c_packages(ctx, a):
     a.status(r, 200)
     a.shape(r, PACKAGES)
     a.no_exponent(r)
+    for p in r.json or []:
+        a.that("preview" not in p, f"{p.get('code')}: preview without ?listingId=")
 
 
 def c_packages_scope(ctx, a):
+    """DEC-108 d: with ?scope=, freeSlots covers every surface of each placement package in that scope."""
     r = ctx.get("/packages", {"scope": "bengaluru-koramangala"})
     a.status(r, 200)
     a.shape(r, PACKAGES)
     for p in r.json or []:
-        for pv in p.get("preview", []):
-            if pv.get("surface") == "LOCALITY_TOP":
-                a.that(pv.get("scopeKey") == "bengaluru-koramangala",
-                       f"LOCALITY_TOP preview scopeKey {pv.get('scopeKey')!r} (T-05)")
+        if p.get("packageType") == "LISTING":
+            continue
+        missing = set(p.get("slotsPerSurface") or {}) - set(p.get("freeSlots") or {})
+        a.that(not missing, f"{p.get('code')}: freeSlots lacks {sorted(missing)} with ?scope=")
+        a.that("preview" not in p, f"{p.get('code')}: preview without ?listingId=")
 
 
 def c_checkout_anon(ctx, a):
@@ -370,7 +410,7 @@ def c_checkout_listing_mismatch(ctx, a):
     first, second = _own_active_listing(ctx)[:2]
     r = ctx.request("POST", "/checkout", auth="owner", body={"packageCode": "BOOST_CITY_HOME",
                                                              "listingId": first["id"], "propertyId": second["id"]},
-                    headers={"Idempotency-Key": f"qa1-contract-mismatch-{first['id'][:8]}"})
+                    headers={"Idempotency-Key": f"qa1-contract-mismatch-{ctx.run_id}-{first['id'][:8]}"})
     a.problem(r, 400, "invalid_parameter")
 
 
@@ -381,7 +421,7 @@ def c_checkout_city_ignored(ctx, a):
         other = "mumbai" if listing.get("citySlug") != "mumbai" else "pune"
         r = ctx.request("POST", "/checkout", auth="owner", body={"packageCode": "BOOST_CITY_HOME",
                                                                  "listingId": listing["id"], "city": other},
-                        headers={"Idempotency-Key": f"qa1-contract-city-{listing['id'][:8]}"})
+                        headers={"Idempotency-Key": f"qa1-contract-city-{ctx.run_id}-{listing['id'][:8]}"})
         if r.status == 409 and (r.json or {}).get("code") in ("sold_out", "slot_unavailable", "slots_unavailable"):
             full.append(listing.get("citySlug"))
             continue

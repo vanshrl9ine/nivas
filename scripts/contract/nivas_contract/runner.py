@@ -186,6 +186,8 @@ class Ctx:
     client: Client = field(init=False)
     _tokens: dict = field(default_factory=dict)
     _cache: dict = field(default_factory=dict)
+    # Unique per run, for Idempotency-Keys: a fixed key replays an earlier run's (since cancelled) order.
+    run_id: str = field(default_factory=lambda: time.strftime("%Y%m%d%H%M%S", time.gmtime()))
 
     def __post_init__(self):
         self.client = Client(self.base_url)
