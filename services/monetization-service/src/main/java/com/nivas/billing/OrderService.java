@@ -662,6 +662,9 @@ public class OrderService {
         params.put("invoiceNumber", invoice.getInvoiceNumber());
         params.put("packageCode", salesPackage.getCode());
         params.put("packageName", salesPackage.getName());
+        // PM-SELLER-06: amountPaise is what the template formats (₹3,499); amount
+        // (rupees, "3499.00") stays for anything that already reads it.
+        params.put("amountPaise", Long.toString(order.getAmountPaise()));
         params.put("amount", amount.toPlainString());
         params.put("currency", order.getCurrency());
         params.put("paidAt", order.getPaidAt().toString());
@@ -670,6 +673,7 @@ public class OrderService {
         if (order.getCouponCode() != null) {
             params.put("couponCode", order.getCouponCode());
             params.put("discount", BigDecimal.valueOf(order.getDiscountPaise()).movePointLeft(2).toPlainString());
+            params.put("discountPaise", Long.toString(order.getDiscountPaise()));
         }
         // The dedupe key makes a re-sent request a single receipt; the order can
         // only be paid once anyway, but notification-service should not have to
