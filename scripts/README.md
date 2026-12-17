@@ -151,6 +151,8 @@ Stack (`redeploy-shared-stack.sh`), steps `build stage stop backup start backfil
    with `--only backfill,verify`.
 6. **verify**: readiness of every service and the gateway's public `/actuator/health`.
 
+`--services listing-service` redeploys only the named services (Maven `-am -pl`); verify still checks all ten.
+
 Every service gets `infra/env/local-stack` (BE1-13, the same list `scripts/env.sh stack` exports, with
 localhost for the container names) plus: `NIVAS_ENV=local`, the edge key (from that file, or
 `$NIVAS_EDGE_TRUSTED_KEY`; at least 32 characters), `NIVAS_LOG_OTP_CODES=true`, `NIVAS_ALLOWED_ORIGINS` for
