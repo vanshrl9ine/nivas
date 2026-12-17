@@ -570,9 +570,16 @@ prune_releases() {
 preflight
 want build && step_build
 if want start && ! want stage; then
+  # The newest staged release that holds every selected service's jar: a --services release (one service)
+  # must not hide the full release the others run from.
+  RELEASE_DIR=""
   # shellcheck disable=SC2012  # release names are <sha>-<time>, written by this script
-  RELEASE_DIR="$(ls -1dt "$RUN_DIR"/releases/*/ 2>/dev/null | head -1 | sed 's:/$::')"
-  [ -n "$RELEASE_DIR" ] || die "no staged release in $RUN_DIR/releases; include the stage step"
+  while IFS= read -r _rel; do
+    _all=1
+    for _svc in "${SERVICES[@]}"; do [ -f "$_rel/$_svc.jar" ] || { _all=0; break; }; done
+    if [ "$_all" = 1 ]; then RELEASE_DIR="$_rel"; break; fi
+  done < <(ls -1dt "$RUN_DIR"/releases/*/ 2>/dev/null | sed 's:/$::')
+  [ -n "$RELEASE_DIR" ] || die "no staged release in $RUN_DIR/releases holds ${SERVICES[*]}; include the stage step"
 fi
 want stage && step_stage
 want stop && step_stop
