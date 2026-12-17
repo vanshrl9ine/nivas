@@ -28,6 +28,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -198,6 +199,37 @@ class SearchContractIT {
             assertThat(cityHome.getStatusCode().value()).as("%s: %s", spelling, cityHome.getBody()).isEqualTo(200);
             assertThat(JSON.readTree(cityHome.getBody()).get("city").get("slug").asString()).isEqualTo(citySlug);
             assertThat(cityHome.getHeaders().getCacheControl()).contains("public", "max-age=60", "s-maxage=300");
+        }
+    }
+
+    /**
+     * W3-QA1-BE2-3, §3.0.1 (smoke.cache.home): home pages carry a strong ETag and a Last-Modified, and a matching
+     * If-None-Match gets 304 with no body and the same cache headers.
+     */
+    @Test
+    void homePagesRevalidate() {
+        for (String path : List.of("/api/v1/home", "/api/v1/home/" + citySlug)) {
+            ResponseEntity<String> first = get(path, null);
+            assertThat(first.getStatusCode().value()).as("%s: %s", path, first.getBody()).isEqualTo(200);
+            String etag = first.getHeaders().getETag();
+            assertThat(etag).as(path).isNotBlank().startsWith("\"").endsWith("\"");
+            assertThat(first.getHeaders().getLastModified()).as(path).isPositive();
+            ResponseEntity<String> again = get(path, null);
+            assertThat(again.getHeaders().getETag()).as(path).isEqualTo(etag);
+            assertThat(again.getBody()).as(path).isEqualTo(first.getBody());
+
+            ResponseEntity<String> notModified = http.get().uri(path).header(HttpHeaders.IF_NONE_MATCH, etag)
+                    .retrieve().toEntity(String.class);
+            assertThat(notModified.getStatusCode().value()).as(path).isEqualTo(304);
+            assertThat(notModified.getBody()).as(path).isNull();
+            assertThat(notModified.getHeaders().getETag()).as(path).isEqualTo(etag);
+            assertThat(notModified.getHeaders().getCacheControl()).as(path)
+                    .contains("public", "max-age=60", "s-maxage=300");
+
+            ResponseEntity<String> stale = http.get().uri(path).header(HttpHeaders.IF_NONE_MATCH, "\"home-stale\"")
+                    .retrieve().toEntity(String.class);
+            assertThat(stale.getStatusCode().value()).as(path).isEqualTo(200);
+            assertThat(stale.getBody()).as(path).isEqualTo(first.getBody());
         }
     }
 
