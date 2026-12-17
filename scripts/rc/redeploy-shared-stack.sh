@@ -192,6 +192,9 @@ build_env() {
   # Mailpit and MinIO only when they answer; otherwise the in-process fallbacks.
   if port_open 1025 && curl -fs -m 3 -o /dev/null http://localhost:8025/api/v1/info; then
     MAILPIT=yes
+    # A Mailpit started without MP_SMTP_AUTH_ACCEPT_ANY (DEC-110 b) offers no AUTH, and notification's default
+    # mail.smtp.auth=true then fails every send as "SMTP authentication failed". No username, no AUTH.
+    [ -n "${ENV_VAL[NIVAS_SMTP_USERNAME]:-}" ] || setenv NIVAS_SMTP_AUTH false
   else
     MAILPIT=no; setenv NIVAS_EMAIL_PROVIDER logging
   fi
@@ -255,7 +258,7 @@ preflight() {
   fi
 
   build_env
-  note "Mailpit: $MAILPIT$([ "$MAILPIT" = no ] && echo ' -> NIVAS_EMAIL_PROVIDER=logging')"
+  note "Mailpit: $MAILPIT$([ "$MAILPIT" = no ] && echo ' -> NIVAS_EMAIL_PROVIDER=logging')$([ "${ENV_VAL[NIVAS_SMTP_AUTH]:-}" = false ] && echo ' (SMTP without AUTH)')"
   note "MinIO: $MINIO$([ "$MINIO" = no ] && echo ' -> NIVAS_MEDIA_UPLOADS_ENABLED=false')"
   note "payments: $PAYMENTS"
 
