@@ -166,7 +166,8 @@ def owner_listing(ctx, label: str, price: int = 38000) -> str:
 def saved_search(ctx, auth: str, frequency: str, email: bool = True, max_price: int = 45000) -> str:
     r = ctx.request("POST", "/saved-searches", auth=auth, body={
         "name": f"UAT qa1-{ctx.run_id} {frequency.lower()} 2 BHK rent Bengaluru",
-        "criteria": {"city": "bengaluru", "listingType": "RENT", "bedrooms": 2, "maxPrice": max_price},
+        # The criteria are the /search request (§3.15): bedrooms is a list.
+        "criteria": {"city": "bengaluru", "listingType": "RENT", "bedrooms": [2], "maxPrice": max_price},
         "alertFrequency": frequency, "channels": {"email": email, "inApp": True}})
     if r.status not in (200, 201):
         raise Stop(f"could not create a {frequency} saved search: HTTP {r.status} {r.text[:200]}")
@@ -186,7 +187,8 @@ def _(ctx, a):
     owner_listing(ctx, "alerted", price=60000)  # buys the receipt-producing plan first
     lid = ctx._cache["listing:alerted"]
     lead = ctx.request("POST", f"/properties/{lid}/leads", auth=seeker, body={
-        "name": "UAT qa1 seeker", "phone": fake_phone(1), "message": f"UAT qa1-{ctx.run_id} is it available?"})
+        "name": "UAT qa1 seeker", "email": seeker_email, "phone": fake_phone(1),  # email is required (LeadDtos)
+        "message": f"UAT qa1-{ctx.run_id} is it available?"})
     a.that(lead.status in (200, 201, 202), f"enquiry: HTTP {lead.status} {lead.text[:150]}")
     saved_search(ctx, seeker, "INSTANT")
     owner_listing(ctx, "matching", price=39000)
