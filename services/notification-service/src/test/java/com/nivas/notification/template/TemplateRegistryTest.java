@@ -208,10 +208,22 @@ class TemplateRegistryTest {
                 "slot_unavailable", "reason", "The slot you booked was taken before your payment arrived.",
                 "url", "/dashboard/orders/ord_42"), NotificationChannel.IN_APP);
         assertThat(refund.title()).isEqualTo("Refund: Search boost");
-        assertThat(refund.body()).startsWith("The slot you booked was taken before your payment arrived. Your payment "
-                + "of INR 4999.00 for Search boost is being refunded").contains("ord_42").doesNotContain("slot_unavailable");
+        // PM-SELLER-06 (TD): rupees in Indian format and no order id; no invoice number sent → "your order".
+        assertThat(refund.body()).isEqualTo("The slot you booked was taken before your payment arrived. Your payment "
+                + "of ₹4,999 for Search boost is being refunded in full and should reach you within 5–7 working "
+                + "days. Refund for your order.");
         assertThat(refund.link()).isEqualTo("/dashboard/orders/ord_42");
         assertThat(registry.knows("billing.refund")).isFalse();
+
+        // With the refunded payment's invoice number; monetization's reasons have no full stop of their own.
+        for (NotificationChannel channel : List.of(NotificationChannel.IN_APP, NotificationChannel.EMAIL)) {
+            RenderedMessage cited = registry.render("billing.refund_issued", Map.of("orderId", "ord_42",
+                    "invoiceNumber", "NIV/2026-27/000001", "packageName", "Featured", "amount", "125000.50",
+                    "currency", "INR", "reason", "The promotion slot was sold while you were paying"), channel);
+            assertThat(cited.body()).isEqualTo("The promotion slot was sold while you were paying. Your payment "
+                    + "of ₹1,25,000.50 for Featured is being refunded in full and should reach you within 5–7 "
+                    + "working days. Refund for invoice NIV/2026-27/000001.");
+        }
     }
 
     @Test
