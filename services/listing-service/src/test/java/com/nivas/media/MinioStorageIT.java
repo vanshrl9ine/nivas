@@ -42,7 +42,10 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 @RequiresDocker
 class MinioStorageIT {
 
-    static final String IMAGE = "minio/minio:RELEASE.2025-04-22T22-12-26Z";
+    // Docker Hub no longer serves minio/minio, so the default comes from MinIO's
+    // own registry on quay.io; NIVAS_MINIO_IMAGE overrides it (e.g. a mirror).
+    static final String IMAGE = System.getenv().getOrDefault("NIVAS_MINIO_IMAGE",
+            "quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z");
     static final String UPLOADS = "nivas-uploads";
     static final String MEDIA = "nivas-media";
 
@@ -52,7 +55,7 @@ class MinioStorageIT {
 
     @BeforeAll
     static void start() {
-        minio = new MinIOContainer(DockerImageName.parse(IMAGE));
+        minio = new MinIOContainer(DockerImageName.parse(IMAGE).asCompatibleSubstituteFor("minio/minio"));
         try {
             minio.start();
         } catch (RuntimeException e) {
