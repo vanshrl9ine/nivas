@@ -127,15 +127,22 @@ class LeadVerificationTest {
         assertThat(required().check(PHONE, null, null, userId).phoneVerified()).isTrue();
     }
 
+    /** RC-BE-CORRECTNESS-3 (DEC-109 b): a replica that never catches up is 503, as for a reveal. */
     @Test
-    void aReplicaThatNeverCatchesUpStillNeedsACode() {
+    void aReplicaThatNeverCatchesUpIsTemporarilyUnavailable() {
         UUID userId = UUID.randomUUID();
         when(identity.verifiedNow(userId)).thenReturn(true);
         when(users.find(userId)).thenReturn(Optional.of(
                 new UserContact(userId, "Una", null, null, false, Role.SEEKER, null, true)));
 
-        assertThatThrownBy(() -> required().check(PHONE, null, null, userId))
-                .isInstanceOfSatisfying(ApiException.class, ex -> assertThat(ex.getCode()).isEqualTo("otp_required"));
+        for (LeadVerification verification : java.util.List.of(required(), verification(false, "logging", "test"))) {
+            assertThatThrownBy(() -> verification.check(PHONE, null, null, userId))
+                    .isInstanceOfSatisfying(ApiException.class, ex -> {
+                        assertThat(ex.getCode()).isEqualTo("temporarily_unavailable");
+                        assertThat(ex.getStatus().value()).isEqualTo(503);
+                    });
+        }
+        verify(otp, never()).verify(anyString(), anyString());
     }
 
     @Test
