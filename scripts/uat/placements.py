@@ -122,8 +122,8 @@ def free_slots(ctx: UatCtx) -> dict:
 
 
 def scope_free(package: dict, scope: str) -> dict:
-    """{surface: free slots} for a /packages?scope= row: from `preview` (tech-design §3.14) or, as built,
-    from `freeSlots` (W3-QA1-BE2-3 tracks the shape)."""
+    """{surface: free slots} for a /packages row: `freeSlots` (§3.14 as amended by DEC-108 d; in the ?scope= scope,
+    or the unscoped surfaces without one), or the `preview` a ?listingId= read adds."""
     out = {v.get("surface"): v["freeSlots"] for v in package.get("preview") or []
            if isinstance(v, dict) and "freeSlots" in v and v.get("scopeKey") in (scope, None, "")}
     if not out and isinstance(package.get("freeSlots"), dict):
@@ -635,7 +635,8 @@ def _(ctx, a):
 def _(ctx, a):
     need_listed(ctx, "ALERT_SPONSOR")
     rows = [p for p in packages(ctx) if p.get("code") == "ALERT_SPONSOR"]
-    free = next((v.get("freeSlots") for p in rows for v in p.get("preview") or []), None)
+    # ALERT_EMAIL is national (unscoped): /packages without a scope carries its freeSlots (DEC-108 d).
+    free = next((scope_free(p, "").get("ALERT_EMAIL") for p in rows), None)
     if free:
         placement(ctx, "ALERT_SPONSOR", "P1")
     r = ctx.request("POST", "/checkout", auth="fixture-agent",
