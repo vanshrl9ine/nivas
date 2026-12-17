@@ -494,7 +494,10 @@ class AuthFlowIT {
         JsonNode keys = jwks.getBody().get("keys");
         assertThat(keys.size()).isEqualTo(1);
         JsonNode key = keys.get(0);
-        assertThat(key.get("kid").asString()).isEqualTo("it-key");
+        // No signing key is configured here, so the key is ephemeral and its id is its
+        // thumbprint, not the configured "it-key" (DEC-108 g): new on every start.
+        assertThat(key.get("kid").asString()).isNotEqualTo("it-key").isEqualTo(
+                com.nimbusds.jose.jwk.JWK.parse(key.toString()).computeThumbprint().toString());
         assertThat(key.get("kty").asString()).isEqualTo("RSA");
         assertThat(key.get("alg").asString()).isEqualTo("RS256");
         assertThat(key.get("use").asString()).isEqualTo("sig");
@@ -509,7 +512,7 @@ class AuthFlowIT {
             userId = UUID.fromString(body.get("user").get("id").asString());
             access = body.get("accessToken").asString();
         }
-        assertThat(SignedJWT.parse(access).getHeader().getKeyID()).isEqualTo("it-key");
+        assertThat(SignedJWT.parse(access).getHeader().getKeyID()).isEqualTo(key.get("kid").asString());
         assertThat(SignedJWT.parse(access).getHeader().getAlgorithm().getName()).isEqualTo("RS256");
 
         Jwt jwt = viaJwks.decode(access);
