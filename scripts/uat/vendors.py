@@ -151,6 +151,7 @@ def owner_listing(ctx, label: str, price: int = 38000, owner_label: str = "owner
         raise Stop(f"could not create listing {label}: HTTP {r.status} {r.text[:200]}")
     lid = r.json["id"]
     ctx.made.setdefault("listings", []).append(lid)
+    ctx._cache.setdefault("listing-owner", {})[lid] = owner   # teardown archives it as its own owner
     ctx.request("PATCH", f"/properties/{lid}/status", auth=owner, body={"status": "PENDING_REVIEW"})
     deadline = time.monotonic() + 30
     while True:
@@ -609,9 +610,9 @@ def _(ctx, a):
                         body={"reason": f"UAT qa1-{ctx.run_id} teardown"})
         except NotRun as e:
             a.note(f"placement {pid} not cancelled: {e}")
-    owner = "tagged-owner"
+    owners = ctx._cache.get("listing-owner", {})
     for lid in ctx.made.get("listings", []):
-        r = ctx.request("DELETE", f"/properties/{lid}", auth=owner)
+        r = ctx.request("DELETE", f"/properties/{lid}", auth=owners.get(lid, "tagged-owner"))
         if r.status not in (204, 404):
             ctx.made.setdefault("listings-left", []).append(lid)
     for auth, sid in ctx.made.get("saved-searches", []):
