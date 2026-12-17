@@ -14,6 +14,15 @@ spring:
       connection-timeout: 10000
   flyway:
     locations: classpath:db/messaging,classpath:db/migration
+  data:
+    redis:
+      host: ${NIVAS_REDIS_HOST:localhost}
+      port: ${NIVAS_REDIS_PORT:6379}
+      timeout: 2s
+      lettuce:
+        pool:
+          enabled: true
+          max-wait: 2s
   kafka:
     bootstrap-servers: ${NIVAS_KAFKA_SERVERS:localhost:29092}
     producer:
@@ -27,6 +36,21 @@ spring:
       ack-mode: record
   jackson:
     default-property-inclusion: always
+
+  # SMTP (BE3-08, tech-design A5.1); used only when NIVAS_EMAIL_PROVIDER=smtp.
+  mail:
+    host: ${NIVAS_SMTP_HOST:localhost}
+    port: ${NIVAS_SMTP_PORT:587}
+    username: ${NIVAS_SMTP_USERNAME:}
+    password: ${NIVAS_SMTP_PASSWORD:}
+    default-encoding: UTF-8
+    properties:
+      mail.smtp.auth: ${NIVAS_SMTP_AUTH:true}
+      mail.smtp.starttls.enable: ${NIVAS_SMTP_STARTTLS:true}
+      mail.smtp.starttls.required: ${NIVAS_SMTP_STARTTLS:true}
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 10000
+      mail.smtp.writetimeout: 10000
 
 server:
   port: ${NIVAS_PORT:8088}
@@ -43,6 +67,16 @@ management:
     health:
       probes:
         enabled: true
+      group:
+        readiness:
+          # "sms|email|whatsapp: enabled|disabled" only; never a host, key or number.
+          include: readinessState,sms,email,whatsapp
+          show-details: always
+  health:
+    # Boot's own mail check would connect to the SMTP host on every probe; the
+    # "email" indicator reports configuration only.
+    mail:
+      enabled: false
   metrics:
     tags:
       application: ${spring.application.name}
@@ -54,20 +88,75 @@ nivas:
   security:
     issuer: nivas
     jwk-set-uri: ${NIVAS_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+  # Signed-token purposes this service signs or checks (commons SignedTokens):
+  # with NIVAS_ENV=production each needs its secret set, or start-up fails.
+  tokens:
+    required-purposes: unsub,smscb
   outbox:
-    # notification-service publishes nothing; it uses only the inbox table.
-    relay-enabled: false
+    # Publishes one thing: the EMAIL impression of an alert's sponsored home
+    # (PromotionEvent on nivas.promotion.v1, BE3-11), so the relay runs.
+    relay-enabled: true
   notification:
     # Print OTP codes in delivery logs. Local development only: with logging
     # providers standing in for a real SMS vendor, the log is the only place a
     # developer can read the code. Never enable it anywhere logs are shipped.
     log-otp-codes: ${NIVAS_LOG_OTP_CODES:false}
-    max-attempts: 5
-    # First retry after this, doubling each attempt (30s, 1m, 2m, 4m).
+    # NIVAS_NOTIFY_MAX_ATTEMPTS: attempts before a delivery is given up (DEAD).
+    # Email retries follow their own schedule (1m, 5m, 15m, 1h, 2h, 2h).
+    max-attempts: ${NIVAS_NOTIFY_MAX_ATTEMPTS:6}
+    # Other channels: first retry after this, doubling each attempt.
     retry-initial-backoff: 30s
     retry-max-backoff: 30m
     retry-interval: PT15S
     retry-batch-size: 50
+  # Email (BE3-08, tech-design A5.1). Off by default: the logging provider
+  # writes a masked line. NIVAS_EMAIL_PROVIDER=smtp sends through spring.mail.
+  email:
+    provider: ${NIVAS_EMAIL_PROVIDER:logging}
+    from: ${NIVAS_EMAIL_FROM:no-reply@nivas.example}
+    reply-to: ${NIVAS_EMAIL_REPLY_TO:}
+    site-url: ${NIVAS_SITE_URL:http://localhost:3000}
+    # Required in production (BE1-08 guard); shown in every email footer.
+    postal-address: ${NIVAS_POSTAL_ADDRESS:}
+    # Public API base for one-click unsubscribe links (same variable as the SMS callback).
+    api-base-url: ${NIVAS_PUBLIC_API_URL:}
+  # SMS (BE3-07, tech-design §A5.2). Off by default: the logging provider
+  # writes messages to the log. It counts as "enabled" only when NIVAS_ENV is
+  # local, ci, test or unset; elsewhere phone codes answer 503 sms_unavailable.
+  sms:
+    environment: ${nivas.env:${NIVAS_ENV:}}
+    provider: ${NIVAS_SMS_PROVIDER:logging}
+    base-url: ${NIVAS_SMS_BASE_URL:https://api.exotel.com}
+    account-sid: ${NIVAS_SMS_ACCOUNT_SID:}
+    api-key: ${NIVAS_SMS_API_KEY:}
+    api-token: ${NIVAS_SMS_API_TOKEN:}
+    sender-id: ${NIVAS_SMS_SENDER_ID:}
+    dlt-entity-id: ${NIVAS_SMS_DLT_ENTITY_ID:}
+    # template=dltTemplateId,... e.g. otp.sign_in=1107...,otp.verify_phone=1107...
+    dlt-template-ids: ${NIVAS_SMS_DLT_TEMPLATE_IDS:}
+    daily-cap: ${NIVAS_SMS_DAILY_CAP:2000}
+    per-destination-hourly: 5
+    per-destination-daily: 10
+    # Public base of the API, for the delivery-status callback URL. Empty: no
+    # callback is requested.
+    callback-base-url: ${NIVAS_PUBLIC_API_URL:}
+  # WhatsApp (BE3-20, tech-design §A5.5). Off by default (DEC-04): nothing is
+  # sent, and a code asked for on WhatsApp answers 400 channel_unavailable.
+  # Other messages go only to people with a stored WhatsApp opt-in.
+  whatsapp:
+    enabled: ${NIVAS_WHATSAPP_ENABLED:false}
+    api-base: ${NIVAS_WHATSAPP_API_BASE:https://graph.facebook.com/v21.0}
+    phone-number-id: ${NIVAS_WHATSAPP_PHONE_NUMBER_ID:}
+    token: ${NIVAS_WHATSAPP_TOKEN:}
+    app-secret: ${NIVAS_WHATSAPP_APP_SECRET:}
+    verify-token: ${NIVAS_WHATSAPP_VERIFY_TOKEN:}
+    # ourTemplate=approvedName[:language],... e.g. otp.sign_in=nivas_sign_in_code,lead.new=nivas_new_enquiry
+    templates: ${NIVAS_WHATSAPP_TEMPLATES:}
+    daily-cap: ${NIVAS_WHATSAPP_DAILY_CAP:2000}
+    # Larger status-webhook bodies are 413 and never read whole (review B3-W3-1).
+    webhook-max-bytes: ${NIVAS_WHATSAPP_WEBHOOK_MAX_BYTES:65536}
+    per-destination-hourly: 5
+    per-destination-daily: 10
 
 springdoc:
   swagger-ui:

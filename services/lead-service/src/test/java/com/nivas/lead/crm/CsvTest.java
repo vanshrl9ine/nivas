@@ -32,6 +32,21 @@ class CsvTest {
         assertThat(Csv.cell("\tcmd")).isEqualTo("'\tcmd");
     }
 
+    /** PM-SELLER-07: every Indian mobile in the export reads as the web shows it, still guarded. */
+    @Test
+    void leadPhonesAreExportedInOneFormat() {
+        for (String typed : new String[] { "9876500011", "+919876500011", "919876500011", "+91 98765-00011" }) {
+            assertThat(LeadCrmService.exportPhone(typed)).as(typed).isEqualTo("+91 98765 00011");
+            assertThat(Csv.cell(LeadCrmService.exportPhone(typed))).as(typed).isEqualTo("'+91 98765 00011");
+        }
+        // Not an Indian mobile (a landline, a foreign number, junk): left as typed, and still guarded.
+        assertThat(LeadCrmService.exportPhone("08041234567")).isEqualTo("08041234567");
+        assertThat(LeadCrmService.exportPhone("5876500011")).isEqualTo("5876500011");
+        assertThat(LeadCrmService.exportPhone(" +14155550100 ")).isEqualTo("+14155550100");
+        assertThat(Csv.cell(LeadCrmService.exportPhone("=HYPERLINK(1)"))).isEqualTo("'=HYPERLINK(1)");
+        assertThat(LeadCrmService.exportPhone(null)).isNull();
+    }
+
     @Test
     void neutralisedFormulaIsStillQuotedWhenNeeded() {
         assertThat(Csv.cell("=HYPERLINK(\"http://x\",\"y\")"))

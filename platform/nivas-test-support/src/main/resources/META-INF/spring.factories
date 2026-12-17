@@ -1,0 +1,3 @@
+# Tests run with NIVAS_ENV=test unless they set it (B1-W1-10).
+org.springframework.boot.EnvironmentPostProcessor=\
+com.nivas.testsupport.TestEnvironmentDefaults

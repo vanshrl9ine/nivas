@@ -57,6 +57,11 @@ management:
     health:
       probes:
         enabled: true
+      group:
+        readiness:
+          # "media: enabled|disabled" only; never a host, bucket or key.
+          include: readinessState,media
+          show-details: always
   metrics:
     tags:
       application: ${spring.application.name}
@@ -71,14 +76,61 @@ nivas:
   cache:
     default-ttl: 60s
     ttls:
-      property-detail: 10m
+      property-public: 10m
       localities: 6h
+  # Calls to other services: search-service's price stats for the publish
+  # checks (BE1-18), and identity's phone verification for a reporter whose
+  # replica row says unverified (W3-QA1-BE1-1, DEC-108 b). The client is the
+  # identity-registered listing-service.
+  client:
+    id: listing-service
+    secret: ${NIVAS_CLIENT_SECRET:dev-listing-secret}
+    token-uri: ${NIVAS_TOKEN_URI:http://localhost:8081/oauth2/token}
+  services:
+    search: ${NIVAS_SEARCH_URL:http://localhost:8083}
+    identity: ${NIVAS_IDENTITY_URL:http://localhost:8081}
   listing:
     active-period: 60d
     refresh-cooldown: 24h
     expiry-interval: PT10M
+    # States (codes such as MH, or names) where an under-construction sale needs a
+    # project RERA id (F-30). Legal confirms the list; empty means none.
+    rera-required-states: ${NIVAS_RERA_REQUIRED_STATES:}
+    identity-check-timeout: PT0.5S
+    # The price outlier check gives search-service this long, then skips (§3.12).
+    price-stats-timeout: PT0.3S
   analytics:
     view-flush-interval: 30000
+    # Server-side GA4 listing_published (BE1-20, F-36). Off by default; sends
+    # only for a listing created with a consented GA client id. The secret
+    # comes from the environment only and is never logged.
+    ga-mp:
+      enabled: ${NIVAS_GA_MP_ENABLED:false}
+      measurement-id: ${NIVAS_GA_MEASUREMENT_ID:}
+      api-secret: ${NIVAS_GA_API_SECRET:}
+      base-url: ${NIVAS_GA_MP_BASE_URL:https://www.google-analytics.com}
+  moderation:
+    # An open report nobody acknowledged for this long shows as overdue (T-21).
+    report-ack-sla: ${NIVAS_REPORT_ACK_SLA:PT24H}
+  # Photo uploads (BE1-14, §A5.4). Off unless storage is configured.
+  media:
+    uploads-enabled: ${NIVAS_MEDIA_UPLOADS_ENABLED:false}
+    s3:
+      # Empty means AWS itself; MinIO and other S3-compatible stores set it.
+      endpoint: ${NIVAS_MEDIA_S3_ENDPOINT:}
+      # The address browsers PUT to, when it differs from the one this service uses (compose).
+      presign-endpoint: ${NIVAS_MEDIA_S3_PRESIGN_ENDPOINT:}
+      region: ${NIVAS_MEDIA_S3_REGION:ap-south-1}
+      path-style: ${NIVAS_MEDIA_S3_PATH_STYLE:false}
+      # Optional: without them the AWS default credentials chain (instance role) is used.
+      access-key: ${NIVAS_MEDIA_S3_ACCESS_KEY:}
+      secret-key: ${NIVAS_MEDIA_S3_SECRET_KEY:}
+    bucket-uploads: ${NIVAS_MEDIA_BUCKET_UPLOADS:nivas-uploads}
+    bucket-public: ${NIVAS_MEDIA_BUCKET_PUBLIC:nivas-media}
+    base-url: ${NIVAS_MEDIA_BASE_URL:http://localhost:9000/nivas-media}
+    orphan-ttl: ${NIVAS_MEDIA_ORPHAN_TTL:PT24H}
+    # Hosts a pasted https image link may come from (comma separated).
+    image-url-hosts: ${NIVAS_IMAGE_URL_HOSTS:images.unsplash.com}
 
 springdoc:
   swagger-ui:

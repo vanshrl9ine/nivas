@@ -1,5 +1,6 @@
 package com.nivas.billing;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -10,7 +11,11 @@ import java.util.UUID;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,13 +36,21 @@ import com.nivas.billing.dto.BillingDtos.EntitlementsResponse;
 import com.nivas.billing.dto.BillingDtos.InvoiceResponse;
 import com.nivas.billing.dto.BillingDtos.OrderResponse;
 import com.nivas.billing.dto.BillingDtos.PackageResponse;
+import com.nivas.billing.invoice.Invoice;
+import com.nivas.billing.invoice.InvoicePdf;
 import com.nivas.common.PageResponse;
+import com.nivas.common.exception.NotFoundException;
 import com.nivas.placement.PlacementService;
+import com.nivas.billing.dto.BillingDtos.ConfirmRequest;
+import com.nivas.billing.dto.BillingDtos.OrderStatusResponse;
+import com.nivas.billing.webhook.WebhookIntakeFilter;
+import com.nivas.contracts.identity.Role;
 import com.nivas.security.AppUserPrincipal;
 import com.nivas.security.CurrentUser;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 
 @RestController
@@ -48,14 +61,21 @@ public class BillingController {
     private final BillingService billingService;
     private final OrderService orderService;
     private final PlacementService placementService;
+    private final SaleGate saleGate;
+    private final PackagePreviews packagePreviews;
+    private final InvoicePdf invoicePdf;
 
     private final Clock clock;
 
     public BillingController(BillingService billingService, OrderService orderService,
-            PlacementService placementService, Clock clock) {
+            PlacementService placementService, SaleGate saleGate, PackagePreviews packagePreviews,
+            InvoicePdf invoicePdf, Clock clock) {
+        this.packagePreviews = packagePreviews;
+        this.invoicePdf = invoicePdf;
         this.billingService = billingService;
         this.orderService = orderService;
         this.placementService = placementService;
+        this.saleGate = saleGate;
         this.clock = clock;
     }
 
@@ -65,6 +85,9 @@ public class BillingController {
      * <p>Passing a city turns this into a live inventory view: placement
      * packages report how many slots are actually free, so a sold-out audience
      * maximizer can be shown as sold out rather than discovered at checkout.
+     *
+     * <p>Only what is on sale is listed: a package whose surface has not been
+     * delivered yet is left out (PL-10, {@link SaleGate}).
      */
     @GetMapping("/packages")
     @Operation(summary = "Everything available to buy, with live slot availability")
@@ -77,12 +100,26 @@ public class BillingController {
              * callers should send `scope`.
              */
             @RequestParam(required = false) String scope,
-            @Deprecated @RequestParam(required = false) String city) {
+            @Deprecated @RequestParam(required = false) String city,
+            /*
+             * One of the caller's listings (BE2-20): each placement package then
+             * says whether it can promote it, and previews where it would appear,
+             * in the listing's own scope. Needs a signed-in caller.
+             */
+            @RequestParam(required = false) UUID listingId,
+            @CurrentUser AppUserPrincipal principal) {
 
         String effectiveScope = scope != null && !scope.isBlank() ? scope : city;
         LocalDate from = LocalDate.ofInstant(clock.instant(), ZoneId.of("Asia/Kolkata"));
 
-        return billingService.catalogue().stream()
+        if (listingId != null) {
+            if (principal == null) {
+                throw new SignInRequiredException("Sign in to see packages for a listing");
+            }
+            return packagePreviews.forListing(saleGate.onSale(billingService.catalogue()), listingId,
+                    principal.getId(), from);
+        }
+        return saleGate.onSale(billingService.catalogue()).stream()
                 .map(salesPackage -> PackageResponse.from(salesPackage,
                         freeSlots(salesPackage, effectiveScope, from)))
                 .toList();
@@ -118,8 +155,9 @@ public class BillingController {
     @PreAuthorize("hasAnyRole('OWNER', 'AGENT', 'ADMIN')")
     @Operation(summary = "Create an order and get what the payment widget needs")
     public CheckoutResponse checkout(@Valid @RequestBody CheckoutRequest request,
-            @CurrentUser AppUserPrincipal principal) {
-        return orderService.checkout(principal.getId(), request);
+            @CurrentUser AppUserPrincipal principal,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
+        return orderService.checkout(principal.getId(), request, idempotencyKey);
     }
 
     @GetMapping("/orders")
@@ -130,15 +168,51 @@ public class BillingController {
     }
 
     @GetMapping("/orders/{orderId}")
-    @Operation(summary = "One order, for polling after checkout")
+    @Operation(summary = "One order with its placements and credit notes; the buyer's or, for an admin, any")
     public OrderResponse order(@PathVariable UUID orderId, @CurrentUser AppUserPrincipal principal) {
-        return orderService.get(orderId, principal.getId());
+        return orderService.get(orderId, principal.getId(), principal.getRole() == Role.ADMIN);
     }
 
     @GetMapping("/orders/{orderId}/invoice")
     @Operation(summary = "The tax invoice for a paid order, with its GST breakdown")
     public InvoiceResponse invoice(@PathVariable UUID orderId, @CurrentUser AppUserPrincipal principal) {
         return orderService.invoice(orderId, principal.getId());
+    }
+
+    /**
+     * The invoice as a PDF (BE2-21), for the buyer or an admin; 404 for anyone
+     * else and before payment. Printed from what the invoice was issued with.
+     */
+    @GetMapping(value = "/orders/{orderId}/invoice.pdf", produces = MediaType.APPLICATION_PDF_VALUE)
+    @Operation(summary = "The tax invoice as a PDF; the buyer's or, for an admin, any")
+    public ResponseEntity<byte[]> invoicePdf(@PathVariable UUID orderId, @CurrentUser AppUserPrincipal principal) {
+        Invoice invoice = orderService.issuedInvoice(orderId, principal.getId(), principal.getRole() == Role.ADMIN);
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .cacheControl(CacheControl.noStore().cachePrivate())
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                        .filename(InvoicePdf.fileName(invoice)).build().toString())
+                .body(invoicePdf.render(invoice));
+    }
+
+    @PostMapping("/orders/{orderId}/confirm")
+    @Operation(summary = "Back from the payment page: verify its signature and check the payment with the provider")
+    public OrderStatusResponse confirm(@PathVariable UUID orderId, @Valid @RequestBody ConfirmRequest request,
+            @CurrentUser AppUserPrincipal principal) {
+        return orderService.confirm(orderId, principal.getId(), request);
+    }
+
+    @PostMapping("/orders/{orderId}/cancel")
+    @Operation(summary = "Give up on an order waiting for payment")
+    public OrderStatusResponse cancel(@PathVariable UUID orderId, @CurrentUser AppUserPrincipal principal) {
+        return orderService.cancel(orderId, principal.getId());
+    }
+
+    @PostMapping("/orders/{orderId}/retry")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "A new order for the same purchase as a failed, expired or cancelled one")
+    public CheckoutResponse retry(@PathVariable UUID orderId, @CurrentUser AppUserPrincipal principal) {
+        return orderService.retry(orderId, principal.getId());
     }
 
     /**
@@ -150,20 +224,34 @@ public class BillingController {
      * the exact bytes sent; re-serialising a parsed object would change
      * whitespace and key order and break verification.
      *
-     * <p>Always answers 200. A provider that receives an error will retry, and
-     * for a body we have already processed or deliberately ignore, retrying
-     * forever helps nobody. What happened is recorded in {@code payment_events}.
+     * <p>A delivery whose signature does not verify is 401 {@code
+     * invalid_signature}: the provider retries it, which is what recovers
+     * deliveries made while a secret was being rotated. Every verified
+     * delivery is 200, also one that is a replay or that we deliberately
+     * ignore: retrying it forever would help nobody. What happened is recorded
+     * in {@code payment_events}.
      */
     @PostMapping(value = "/payments/webhook", consumes = "application/json")
     @Operation(summary = "Payment provider webhook (signature-verified, idempotent)")
-    public ResponseEntity<Map<String, Object>> webhook(
-            @RequestBody String rawBody,
-            @RequestHeader(value = "X-Razorpay-Signature", required = false) String razorpaySignature,
-            @RequestHeader(value = "X-Nivas-Signature", required = false) String mockSignature) {
+    public ResponseEntity<Map<String, Object>> webhook(@RequestHeader HttpHeaders headers,
+            HttpServletRequest request) throws java.io.IOException {
 
-        String signature = razorpaySignature != null ? razorpaySignature : mockSignature;
-        boolean fulfilled = orderService.handleWebhook(rawBody, signature);
+        // RC-BE-SECURITY-2: only a request that passed WebhookIntakeFilter (size
+        // cap, bad-signature limit) is handled. Any other is 404 not_found, as
+        // if the route did not exist, and its body is never read. The body is
+        // read here, not bound with @RequestBody, so the check comes first;
+        // after the filter it is the capped, already-buffered copy.
+        String clientIp = (String) request.getAttribute(WebhookIntakeFilter.CLIENT_IP);
+        if (clientIp == null) {
+            throw new NotFoundException("No such endpoint");
+        }
+        String rawBody = new String(request.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
 
-        return ResponseEntity.ok(Map.of("received", true, "fulfilled", fulfilled));
+        OrderService.WebhookOutcome outcome = orderService.handleWebhook(rawBody, headers, clientIp);
+        if (outcome == OrderService.WebhookOutcome.REJECTED) {
+            throw PaymentSignatureException.webhook();
+        }
+        return ResponseEntity.ok(Map.of("received", true,
+                "fulfilled", outcome == OrderService.WebhookOutcome.FULFILLED));
     }
 }

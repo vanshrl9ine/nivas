@@ -3,6 +3,7 @@ package com.nivas.auth.domain;
 import com.nivas.contracts.identity.Role;
 
 import java.util.Objects;
+import java.time.Instant;
 import java.util.UUID;
 
 import com.nivas.common.AuditableEntity;
@@ -65,6 +66,23 @@ public class User extends AuditableEntity {
      */
     @Column(name = "phone_verified", nullable = false)
     private boolean phoneVerified = false;
+
+    /** Set once, when the owner deletes the account; the row is anonymised at the same moment. */
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
+
+    /** Agent profile (F-30, BE3-16): self-declared; shown on an agent's listings. */
+    @Column(name = "agency_name", length = 120)
+    private String agencyName;
+
+    @Column(name = "agent_rera_number", length = 50)
+    private String agentReraNumber;
+
+    @Column(name = "agent_rera_state", length = 40)
+    private String agentReraState;
+
+    /** Shown wherever a deleted account's name is still referenced. */
+    public static final String DELETED_NAME = "Deleted user";
 
     protected User() {
         // for JPA
@@ -153,6 +171,65 @@ public class User extends AuditableEntity {
         User user = new User(null, null, fullName, phone, role);
         user.phoneVerified = true;
         return user;
+    }
+
+    /**
+     * Deletes the account the way F-31 means it: everything that identifies the
+     * person is cleared, the account is disabled for good, and the id stays so
+     * leads, listings and the audit that refer to it still resolve.
+     */
+    public void anonymise(Instant now) {
+        this.email = null;
+        this.passwordHash = null;
+        this.fullName = DELETED_NAME;
+        this.phone = null;
+        this.phoneVerified = false;
+        this.emailVerified = false;
+        this.enabled = false;
+        this.deletedAt = now;
+        this.agencyName = null;
+        this.agentReraNumber = null;
+        this.agentReraState = null;
+    }
+
+    public boolean isDeleted() {
+        return deletedAt != null;
+    }
+
+    public Instant getDeletedAt() {
+        return deletedAt;
+    }
+
+    public boolean hasPassword() {
+        return passwordHash != null;
+    }
+
+    /**
+     * Replaces the email with one whose verification link was just confirmed
+     * (BE3-16). The address and its verified flag change together, never apart
+     * (review B3-W0-3).
+     */
+    public void confirmEmail(String email) {
+        this.email = normaliseEmail(email);
+        this.emailVerified = true;
+    }
+
+    public String getAgencyName() {
+        return agencyName;
+    }
+
+    public String getAgentReraNumber() {
+        return agentReraNumber;
+    }
+
+    public String getAgentReraState() {
+        return agentReraState;
+    }
+
+    public void setAgentProfile(String agencyName, String agentReraNumber, String agentReraState) {
+        this.agencyName = agencyName;
+        this.agentReraNumber = agentReraNumber;
+        this.agentReraState = agentReraState;
     }
 
     public boolean isEmailVerified() {

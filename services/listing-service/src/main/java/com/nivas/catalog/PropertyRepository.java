@@ -10,6 +10,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -39,13 +40,37 @@ public interface PropertyRepository extends JpaRepository<Property, UUID> {
     @Query("SELECT p FROM Property p WHERE p.id = :id")
     Optional<Property> findByIdWithDetail(@Param("id") UUID id);
 
+    /** The few columns a view beacon needs, without loading the aggregate. */
+    interface ViewTargetRow {
+        UUID getOwnerId();
+
+        String getCity();
+
+        PropertyStatus getStatus();
+    }
+
+    Optional<ViewTargetRow> findViewTargetById(UUID id);
+
+    @EntityGraph(attributePaths = { "locality" })
+    @Query("SELECT p FROM Property p WHERE p.publicRef = :ref")
+    Optional<Property> findByPublicRef(@Param("ref") String ref);
+
     @EntityGraph(attributePaths = { "locality", "images" })
     Page<Property> findByOwnerId(UUID ownerId, Pageable pageable);
 
     @EntityGraph(attributePaths = { "locality", "images" })
     Page<Property> findByOwnerIdAndStatus(UUID ownerId, PropertyStatus status, Pageable pageable);
 
+    /** The seller's listings in these states, locked: a deactivated seller's are archived (B1-W2-3). */
+    @Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Property p WHERE p.ownerId = :ownerId AND p.status IN :statuses ORDER BY p.id")
+    List<Property> lockByOwnerIdAndStatusIn(@Param("ownerId") UUID ownerId,
+            @Param("statuses") java.util.Collection<PropertyStatus> statuses);
+
     Optional<Property> findByIdAndOwnerId(UUID id, UUID ownerId);
+
+    /** Whether the seller ever had a listing go live (first listings go to the NEW_SELLERS queue). */
+    boolean existsByOwnerIdAndPublishedAtIsNotNull(UUID ownerId);
 
     /**
      * Relative increment, so concurrent flushes compose instead of clobbering.
@@ -54,6 +79,8 @@ public interface PropertyRepository extends JpaRepository<Property, UUID> {
      * is not an edit, and bumping the version would both invalidate other writers'
      * optimistic locks and trigger a pointless reindex.
      */
+    boolean existsByPublicRef(String publicRef);
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(value = "UPDATE properties SET view_count = view_count + :delta WHERE id = :id", nativeQuery = true)
     int incrementViewCount(@Param("id") UUID id, @Param("delta") long delta);

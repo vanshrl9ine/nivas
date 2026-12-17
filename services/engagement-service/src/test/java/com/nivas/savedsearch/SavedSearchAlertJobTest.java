@@ -95,8 +95,38 @@ class SavedSearchAlertJobTest {
 
         assertThat(job.dispatch(saved)).isEqualTo(SavedSearchAlertJob.Outcome.SENT);
 
-        verify(notifier).notifyNewMatches(any(), any(), anyString());
+        verify(notifier).notifyNewMatches(any(), any(), any(), any(), any(), anyString());
         assertThat(saved.getLastAlertedAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    @DisplayName("a digest run sends whatever is new without waiting out the interval; the sweep waits")
+    void digestRunsIgnoreTheIntervalTheSweepDoesNot() {
+        saved.markAlerted(NOW.minusSeconds(3_600));
+        UUID listing = UUID.randomUUID();
+        when(repository.findAlertCandidates(org.mockito.ArgumentMatchers.eq(AlertFrequency.DAILY), any()))
+                .thenReturn(List.of(saved));
+        when(repository.findAlertCandidateIds(AlertFrequency.DAILY)).thenReturn(List.of(saved.getId()));
+        when(repository.findAllById(List.of(saved.getId()))).thenReturn(List.of(saved));
+        when(search.trySearch(any())).thenReturn(Optional.of(response(listing)));
+        when(quota.claim(any(), any())).thenReturn(List.of(listing));
+        when(quota.tryConsumeDaily(saved.getUserId())).thenReturn(true);
+
+        assertThat(job.run(AlertFrequency.DAILY, false)).as("an hour after the last: not due").isZero();
+        verifyNoInteractions(notifier);
+
+        assertThat(job.run(AlertFrequency.DAILY, true)).isEqualTo(1);
+        verify(notifier).notifyNewMatches(org.mockito.ArgumentMatchers.eq(saved), any(), any(),
+                org.mockito.ArgumentMatchers.eq(1L), any(), anyString());
+    }
+
+    @Test
+    @DisplayName("the fixed-delay sweep only looks at INSTANT searches")
+    void theSweepIsInstantOnly() {
+        job.dispatchDueAlerts();
+
+        verify(repository).findAlertCandidates(org.mockito.ArgumentMatchers.eq(AlertFrequency.INSTANT), any());
+        verify(repository, never()).findAlertCandidates(org.mockito.ArgumentMatchers.eq(AlertFrequency.DAILY), any());
     }
 
     @Test
@@ -123,6 +153,42 @@ class SavedSearchAlertJobTest {
         verify(quota).unclaim(saved.getId(), List.of(listing));
         verifyNoInteractions(notifier);
         assertThat(saved.getLastAlertedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("review B3-W2-4: a search another instance is alerting is skipped, untouched")
+    void aSearchLeasedElsewhereIsSkipped() {
+        AlertLease lease = mock(AlertLease.class);
+        job.setLease(lease);
+        when(lease.take(saved.getId(), null)).thenReturn(false);
+
+        assertThat(job.dispatch(saved)).isEqualTo(SavedSearchAlertJob.Outcome.BUSY);
+
+        verifyNoInteractions(search, quota, notifier);
+        verify(repository, never()).save(any());
+        verify(lease, never()).release(any());
+        assertThat(saved.getLastAlertedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("review B3-W2-4: the lease is released after the search, also when it fails")
+    void theLeaseIsReleasedAfterwards() {
+        AlertLease lease = mock(AlertLease.class);
+        job.setLease(lease);
+        when(lease.take(saved.getId(), null)).thenReturn(true);
+        UUID listing = UUID.randomUUID();
+        when(search.trySearch(any())).thenReturn(Optional.of(response(listing)));
+        when(quota.claim(any(), any())).thenReturn(List.of(listing));
+        when(quota.tryConsumeDaily(saved.getUserId())).thenReturn(true);
+
+        assertThat(job.dispatch(saved)).isEqualTo(SavedSearchAlertJob.Outcome.SENT);
+        verify(lease).release(saved.getId());
+
+        when(lease.take(saved.getId(), NOW)).thenReturn(true);
+        when(search.trySearch(any())).thenThrow(new IllegalStateException("boom"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> job.dispatch(saved))
+                .isInstanceOf(IllegalStateException.class);
+        verify(lease, org.mockito.Mockito.times(2)).release(saved.getId());
     }
 
     private static SearchResponse response(UUID... ids) {

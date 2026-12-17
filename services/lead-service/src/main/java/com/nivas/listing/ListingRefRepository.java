@@ -24,23 +24,37 @@ public interface ListingRefRepository extends JpaRepository<ListingRef, UUID> {
      */
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(value = """
-            INSERT INTO listing_ref (id, owner_id, title, city, status, version, updated_at)
-            VALUES (:id, :ownerId, :title, :city, :status, :version, now())
+            INSERT INTO listing_ref (id, owner_id, title, city, status, seller_type, version, updated_at,
+                                     ref, slug, locality_name, price, cover_image_url)
+            VALUES (:id, :ownerId, :title, :city, :status, :sellerType, :version, now(),
+                    :ref, :slug, :localityName, :price, :coverImageUrl)
             ON CONFLICT (id) DO UPDATE SET
                 owner_id = EXCLUDED.owner_id,
                 title = EXCLUDED.title,
                 city = EXCLUDED.city,
                 status = EXCLUDED.status,
+                seller_type = EXCLUDED.seller_type,
+                ref = EXCLUDED.ref,
+                slug = EXCLUDED.slug,
+                locality_name = EXCLUDED.locality_name,
+                price = EXCLUDED.price,
+                cover_image_url = EXCLUDED.cover_image_url,
                 version = EXCLUDED.version,
                 updated_at = now()
             WHERE listing_ref.version < EXCLUDED.version
             """, nativeQuery = true)
     int upsert(@Param("id") UUID id, @Param("ownerId") UUID ownerId, @Param("title") String title,
-            @Param("city") String city, @Param("status") String status, @Param("version") long version);
+            @Param("city") String city, @Param("status") String status, @Param("sellerType") String sellerType,
+            @Param("version") long version, @Param("ref") String ref, @Param("slug") String slug,
+            @Param("localityName") String localityName, @Param("price") java.math.BigDecimal price,
+            @Param("coverImageUrl") String coverImageUrl);
 
     default int upsert(ListingSnapshot snapshot) {
         return upsert(snapshot.id(), snapshot.ownerId(), truncate(snapshot.title(), 180),
-                truncate(snapshot.city(), 80), snapshot.status().name(), snapshot.version());
+                truncate(snapshot.city(), 80), snapshot.status().name(),
+                snapshot.sellerType() == null ? null : snapshot.sellerType().name(), snapshot.version(),
+                truncate(snapshot.ref(), 16), truncate(snapshot.slug(), 200), truncate(snapshot.localityName(), 120),
+                snapshot.price(), truncate(snapshot.coverImageUrl(), 500));
     }
 
     private static String truncate(String value, int max) {

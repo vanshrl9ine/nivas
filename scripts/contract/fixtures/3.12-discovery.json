@@ -1,0 +1,439 @@
+{
+  "formatVersion": 1,
+  "section": "3.12",
+  "title": "Discovery",
+  "ticket": "QA1-H",
+  "generatedBy": "python3 scripts/contract/run.py --build-fixtures",
+  "fixtures": {
+    "relaxations": {
+      "shape": "Relaxations",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/relaxations",
+        "query": {
+          "city": "bengaluru",
+          "listingType": "RENT",
+          "localitySlugs": "bengaluru-koramangala",
+          "bedrooms": 3,
+          "maxPrice": 40000
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "total": 0,
+          "removeFilters": [
+            {
+              "param": "bedrooms",
+              "label": "3 BHK",
+              "count": 12
+            }
+          ],
+          "widenBudget": {
+            "maxPrice": 48000,
+            "count": 5
+          },
+          "nearbyLocalities": [
+            {
+              "slug": "bengaluru-hsr-layout",
+              "urlSlug": "hsr-layout",
+              "name": "HSR Layout",
+              "count": 3
+            }
+          ]
+        }
+      }
+    },
+    "stats.city": {
+      "shape": "AreaStats",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/stats",
+        "query": {
+          "citySlug": "bengaluru"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=600"
+        },
+        "body": {
+          "asOf": "2026-12-16",
+          "live": {
+            "rent": 14,
+            "sale": 6
+          },
+          "medianRentByBhk": [
+            {
+              "bedrooms": 2,
+              "median": 52000,
+              "count": 9
+            }
+          ],
+          "salePrice": {
+            "min": 9500000,
+            "max": 31000000,
+            "count": 6
+          },
+          "typeMix": [
+            {
+              "propertyType": "APARTMENT",
+              "count": 17
+            },
+            {
+              "propertyType": "VILLA",
+              "count": 3
+            }
+          ],
+          "ownerListings": {
+            "rent": 5,
+            "sale": 2
+          }
+        }
+      }
+    },
+    "stats.thin-locality": {
+      "shape": "AreaStats",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/stats",
+        "query": {
+          "citySlug": "bengaluru",
+          "localitySlug": "bengaluru-hebbal"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=600"
+        },
+        "body": {
+          "asOf": "2026-12-16",
+          "live": {
+            "rent": 2,
+            "sale": 0
+          },
+          "medianRentByBhk": [],
+          "salePrice": null,
+          "typeMix": [
+            {
+              "propertyType": "APARTMENT",
+              "count": 1
+            },
+            {
+              "propertyType": "VILLA",
+              "count": 1
+            }
+          ],
+          "ownerListings": {
+            "rent": 2,
+            "sale": 0
+          }
+        }
+      },
+      "state": "THIN_LOCALITY"
+    },
+    "stats.unknown": {
+      "shape": "problem:place_not_found:404",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/stats",
+        "query": {
+          "citySlug": "zz-nowhere"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "detail": "No such place",
+          "code": "place_not_found",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "nearby": {
+      "shape": "NearbyLocalities",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/nearby-localities",
+        "query": {
+          "localitySlug": "bengaluru-koramangala",
+          "size": 6
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=3600"
+        },
+        "body": [
+          {
+            "slug": "bengaluru-hsr-layout",
+            "urlSlug": "hsr-layout",
+            "name": "HSR Layout",
+            "distanceKm": 2.6,
+            "liveListings": 1,
+            "medianRent2Bhk": null
+          },
+          {
+            "slug": "bengaluru-indiranagar",
+            "urlSlug": "indiranagar",
+            "name": "Indiranagar",
+            "distanceKm": 4.8,
+            "liveListings": 0,
+            "medianRent2Bhk": null
+          },
+          {
+            "slug": "bengaluru-hebbal",
+            "urlSlug": "hebbal",
+            "name": "Hebbal",
+            "distanceKm": 11.3,
+            "liveListings": 2,
+            "medianRent2Bhk": null
+          }
+        ]
+      }
+    },
+    "internal.price-stats": {
+      "shape": "InternalPriceStats",
+      "request": {
+        "method": "GET",
+        "path": "/internal/search/price-stats",
+        "query": {
+          "citySlug": "bengaluru",
+          "localitySlug": "bengaluru-koramangala",
+          "listingType": "RENT",
+          "propertyType": "APARTMENT",
+          "bedrooms": 2
+        },
+        "auth": "service"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "count": 9,
+          "median": 52000,
+          "p10": 41000,
+          "p90": 68000
+        }
+      }
+    },
+    "map.clusters": {
+      "shape": "MapClusters",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/map",
+        "query": {
+          "city": "bengaluru",
+          "bbox": "77.4,12.8,77.8,13.1",
+          "zoom": 11
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "total": 134,
+          "clusters": [
+            {
+              "lat": 12.94,
+              "lon": 77.62,
+              "count": 80
+            },
+            {
+              "lat": 13.03,
+              "lon": 77.6,
+              "count": 54
+            }
+          ]
+        }
+      }
+    },
+    "map.pins": {
+      "shape": "MapPins",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/map",
+        "query": {
+          "city": "bengaluru",
+          "localitySlugs": "bengaluru-koramangala",
+          "bbox": "77.6,12.92,77.65,12.95",
+          "zoom": 15
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "total": 3,
+          "pins": [
+            {
+              "id": "5f1e0000-0000-4000-8000-000000000002",
+              "ref": "p2rnt7km",
+              "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+              "lat": 12.94,
+              "lon": 77.62,
+              "price": 63500,
+              "bedrooms": 2,
+              "listingType": "RENT"
+            },
+            {
+              "id": "5f1e0000-0000-4000-8000-000000000008",
+              "ref": "q7rnt2kb",
+              "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+              "lat": 12.94,
+              "lon": 77.62,
+              "price": 42000,
+              "bedrooms": 2,
+              "listingType": "RENT"
+            },
+            {
+              "id": "5f1e0000-0000-4000-8000-000000000009",
+              "ref": "w4rnt9hs",
+              "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+              "lat": 12.94,
+              "lon": 77.62,
+              "price": 44000,
+              "bedrooms": 2,
+              "listingType": "RENT"
+            }
+          ]
+        }
+      }
+    },
+    "map.needs-bbox": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/map",
+        "query": {
+          "city": "bengaluru"
+        },
+        "absent": [
+          "bbox"
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "bbox and zoom are required",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "notes": "also without zoom (DEC-90 a)"
+    },
+    "map.polygon": {
+      "shape": "MapPins",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/map",
+        "query": {
+          "city": "bengaluru",
+          "bbox": "77.4,12.8,77.8,13.1",
+          "zoom": 15,
+          "polygon": "12.90,77.58;12.97,77.58;12.97,77.66;12.90,77.66"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=60"
+        },
+        "body": {
+          "total": 3,
+          "pins": [
+            {
+              "id": "5f1e0000-0000-4000-8000-000000000002",
+              "ref": "p2rnt7km",
+              "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+              "lat": 12.94,
+              "lon": 77.62,
+              "price": 63500,
+              "bedrooms": 2,
+              "listingType": "RENT"
+            },
+            {
+              "id": "5f1e0000-0000-4000-8000-000000000008",
+              "ref": "q7rnt2kb",
+              "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+              "lat": 12.94,
+              "lon": 77.62,
+              "price": 42000,
+              "bedrooms": 2,
+              "listingType": "RENT"
+            },
+            {
+              "id": "5f1e0000-0000-4000-8000-000000000009",
+              "ref": "w4rnt9hs",
+              "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+              "lat": 12.94,
+              "lon": 77.62,
+              "price": 44000,
+              "bedrooms": 2,
+              "listingType": "RENT"
+            }
+          ]
+        }
+      },
+      "notes": "draw-to-search: 3 to 20 lat,lon points, works on /search too (DEC-90 c)"
+    },
+    "map.polygon-too-short": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/search/map",
+        "query": {
+          "city": "bengaluru",
+          "bbox": "77.4,12.8,77.8,13.1",
+          "zoom": 15,
+          "polygon": "12.9,77.6;12.95,77.65"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "polygon needs 3 to 20 points",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    }
+  }
+}

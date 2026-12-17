@@ -59,6 +59,8 @@ import com.nivas.testsupport.TestTokens;
 class EngagementFlowIT {
 
     private static final Duration WAIT = Duration.ofSeconds(30);
+    /** The seller of the compared listing; it must never show in a compare payload (BE3-18). */
+    private static final UUID OWNER = UUID.randomUUID();
 
     @Autowired
     private KafkaTemplate<String, String> kafka;
@@ -81,7 +83,8 @@ class EngagementFlowIT {
         Instant now = Instant.now();
 
         // rented: v2 (RENTED) first, then a late v1 (ACTIVE). Newest must win.
-        sendSnapshot(TestListings.with(TestListings.listing(live), "title", "Sunny 2 BHK"));
+        sendSnapshot(TestListings.with(TestListings.listing(live), "title", "Sunny 2 BHK", "ref", "NVCMP0001",
+                "slug", "2-bhk-flat-for-rent-in-koramangala-bengaluru", "ownerId", OWNER.toString()));
         sendSnapshot(TestListings.with(TestListings.listing(rented), "version", 2, "status", "RENTED",
                 "title", "Gone already"));
         sendSnapshot(TestListings.with(TestListings.listing(rented), "version", 1, "status", "ACTIVE"));
@@ -139,11 +142,24 @@ class EngagementFlowIT {
                 .andExpect(jsonPath("$[0].id").value(live.toString())));
 
         // Compare is public and shows the off-market listing rather than failing.
-        mvc.perform(get("/api/v1/compare").param("ids", live.toString(), rented.toString()))
+        String compared = mvc.perform(get("/api/v1/compare").param("ids", live.toString(), rented.toString()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.listings.length()").value(2))
                 .andExpect(jsonPath("$.rows[0].label").value("Availability"))
-                .andExpect(jsonPath("$.rows[0].differs").value(true));
+                .andExpect(jsonPath("$.rows[0].differs").value(true))
+                // DEC-05, DEC-112 b: no "Verified" row, and no card claims it.
+                .andExpect(jsonPath("$.rows[?(@.label == 'Verified')]").isEmpty())
+                .andExpect(jsonPath("$.listings[?(@.verified == true)]").isEmpty())
+                // BE3-18 (F-38): each item links by ref and slug.
+                .andExpect(jsonPath("$.listings[?(@.id == '" + live + "')].ref").value("NVCMP0001"))
+                .andExpect(jsonPath("$.listings[?(@.id == '" + live + "')].slug")
+                        .value("2-bhk-flat-for-rent-in-koramangala-bengaluru"))
+                .andReturn().getResponse().getContentAsString();
+        // ...and nothing about the seller: no owner id, phone number or email anywhere in the raw body.
+        assertThat(compared).doesNotContain(OWNER.toString())
+                .doesNotContainPattern("(?i)\"(owner|ownerId|phone|email|sellerPhone)\"")
+                .doesNotContainPattern("\\+?91[ -]?[6-9][0-9]{4}[ -]?[0-9]{5}")
+                .doesNotContainPattern("[\\w.+-]+@[\\w-]+\\.[\\w.]+");
     }
 
     @Test
@@ -181,11 +197,13 @@ class EngagementFlowIT {
                     WHERE topic = :topic AND aggregate_id = :user
                     """).param("topic", Topics.NOTIFICATION).param("user", recipient)
                     .query(String.class).list();
-            assertThat(alerts).hasSize(1);
-            assertThat(alerts.getFirst())
-                    .contains("saved-search.alert")
+            // One request per channel (BE3-10: email and in-app by default).
+            assertThat(alerts).hasSize(2).allSatisfy(alert -> assertThat(alert)
+                    .contains("saved_search.alert")
                     .contains(matching.toString())
-                    .doesNotContain(tooDear.toString());
+                    .doesNotContain(tooDear.toString()));
+            assertThat(alerts).anySatisfy(alert -> assertThat(alert).contains("\"channel\": \"EMAIL\""))
+                    .anySatisfy(alert -> assertThat(alert).contains("\"channel\": \"IN_APP\""));
         });
     }
 

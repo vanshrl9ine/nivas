@@ -1,0 +1,792 @@
+{
+  "formatVersion": 1,
+  "section": "3.7",
+  "title": "Identity and gateway",
+  "ticket": "QA1-B",
+  "generatedBy": "python3 scripts/contract/run.py --build-fixtures",
+  "fixtures": {
+    "auth.login": {
+      "shape": "Login",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/login",
+        "body": {
+          "email": "seeker@nivas.test",
+          "password": "…"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "accessToken": "qa1-fixture-access-token",
+          "refreshToken": "qa1-fixture-refresh",
+          "tokenType": "Bearer",
+          "expiresInSeconds": 900,
+          "user": {
+            "id": "5ee40000-0000-4000-8000-000000000001",
+            "email": "seeker@nivas.test",
+            "fullName": "Test Seeker",
+            "phone": "+919000000003",
+            "role": "SEEKER",
+            "emailVerified": true,
+            "phoneVerified": true,
+            "createdAt": "2026-12-01T10:00:00Z",
+            "hasPassword": true,
+            "sellerType": null,
+            "agencyName": null,
+            "agentReraNumber": null,
+            "agentReraState": null
+          }
+        }
+      },
+      "private": true,
+      "notes": "the mock accepts any credentials; tokens are opaque strings; its accounts have verified phones, so a reveal answers 200"
+    },
+    "auth.me": {
+      "shape": "Me",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/auth/me",
+        "auth": "U"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "id": "5ee40000-0000-4000-8000-000000000001",
+          "email": "seeker@nivas.test",
+          "fullName": "Test Seeker",
+          "phone": "+919000000003",
+          "role": "SEEKER",
+          "emailVerified": true,
+          "phoneVerified": false,
+          "createdAt": "2026-12-01T10:00:00Z",
+          "hasPassword": true,
+          "sellerType": null,
+          "agencyName": null,
+          "agentReraNumber": null,
+          "agentReraState": null
+        }
+      },
+      "private": true
+    },
+    "auth.me.agent": {
+      "shape": "Me",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/auth/me",
+        "auth": "U"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "id": "a6e40000-0000-4000-8000-000000000001",
+          "email": "agent@nivas.test",
+          "fullName": "Test Agent",
+          "phone": "+919000000003",
+          "role": "AGENT",
+          "emailVerified": true,
+          "phoneVerified": true,
+          "createdAt": "2026-12-01T10:00:00Z",
+          "hasPassword": true,
+          "sellerType": "AGENT",
+          "agencyName": "Southside Homes",
+          "agentReraNumber": "PRM/KA/RERA/1251/309/AG/180223/001234",
+          "agentReraState": "Karnataka"
+        }
+      },
+      "private": true,
+      "state": "AGENT",
+      "scenario": "auth.me.agent"
+    },
+    "auth.me.phone-only": {
+      "shape": "Me",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/auth/me",
+        "auth": "U"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "id": "5ee40000-0000-4000-8000-000000000001",
+          "email": null,
+          "fullName": "Test Seeker",
+          "phone": "+919000000003",
+          "role": "SEEKER",
+          "emailVerified": false,
+          "phoneVerified": true,
+          "createdAt": "2026-12-01T10:00:00Z",
+          "hasPassword": false,
+          "sellerType": null,
+          "agencyName": null,
+          "agentReraNumber": null,
+          "agentReraState": null
+        }
+      },
+      "private": true,
+      "state": "PHONE_ONLY",
+      "scenario": "auth.me.phone-only"
+    },
+    "auth.password.forgot": {
+      "shape": "Empty",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/password/forgot",
+        "body": {
+          "email": "nobody@nivas.test"
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      },
+      "notes": "202 {} always"
+    },
+    "auth.password.reset": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/password/reset",
+        "body": {
+          "token": "…",
+          "newPassword": "a-long-new-passphrase"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      }
+    },
+    "auth.password.reset.invalid_token": {
+      "shape": "problem:invalid_token:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/password/reset",
+        "body": {
+          "token": "qa1-not-a-token",
+          "newPassword": "qa1-Long-pass-1234"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "This link has expired",
+          "code": "invalid_token",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "auth.password.reset.validation_failed": {
+      "shape": "problem:validation_failed:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/password/reset"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "Some fields need attention",
+          "code": "validation_failed",
+          "timestamp": "2026-12-16T15:00:00Z",
+          "errors": [
+            {
+              "field": "newPassword",
+              "code": "too_short",
+              "message": "Use at least 12 characters"
+            }
+          ]
+        }
+      }
+    },
+    "auth.phone.request": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/me/phone/request",
+        "body": {
+          "phone": "+919000000003"
+        },
+        "auth": "U"
+      },
+      "response": {
+        "status": 202,
+        "headers": {},
+        "body": null
+      }
+    },
+    "auth.phone.request.rate_limited": {
+      "shape": "problem:rate_limited:429",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/me/phone/request",
+        "auth": "U"
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Too Many Requests",
+          "status": 429,
+          "detail": "rate limited",
+          "code": "rate_limited",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "auth.phone.request.sms_unavailable": {
+      "shape": "problem:sms_unavailable:503",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/me/phone/request",
+        "auth": "U"
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Service Unavailable",
+          "status": 503,
+          "detail": "sms unavailable",
+          "code": "sms_unavailable",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "auth.phone.request.sms_unavailable"
+    },
+    "auth.phone.verify.phone_in_use": {
+      "shape": "problem:phone_in_use:409",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/me/phone/verify",
+        "auth": "U"
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Conflict",
+          "status": 409,
+          "detail": "This number is on another account",
+          "code": "phone_in_use",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "auth.phone.verify": {
+      "shape": "Me",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/me/phone/verify",
+        "body": {
+          "phone": "+919000000003",
+          "code": "123456"
+        },
+        "auth": "U"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "5ee40000-0000-4000-8000-000000000001",
+          "email": "seeker@nivas.test",
+          "fullName": "Test Seeker",
+          "phone": "+919000000003",
+          "role": "SEEKER",
+          "emailVerified": true,
+          "phoneVerified": true,
+          "createdAt": "2026-12-01T10:00:00Z",
+          "hasPassword": true,
+          "sellerType": null,
+          "agencyName": null,
+          "agentReraNumber": null,
+          "agentReraState": null
+        }
+      },
+      "private": true
+    },
+    "auth.phone.verify.invalid_code": {
+      "shape": "problem:invalid_code:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/me/phone/verify",
+        "auth": "U"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "That code is not right",
+          "code": "invalid_code",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "auth.phone.verify.invalid_code"
+    },
+    "auth.login.rate_limited": {
+      "shape": "problem:rate_limited:429",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/login"
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "Content-Type": "application/problem+json",
+          "Retry-After": "900"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Too Many Requests",
+          "status": 429,
+          "detail": "Too many attempts",
+          "code": "rate_limited",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "auth.login.invalid_credentials": {
+      "shape": "problem:invalid_credentials:401",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/login"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Unauthorized",
+          "status": 401,
+          "detail": "Invalid email or password",
+          "code": "invalid_credentials",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "notes": "identical for unknown email and wrong password",
+      "scenario": "auth.login.invalid_credentials"
+    },
+    "auth.profile": {
+      "shape": "Me",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/auth/me/profile",
+        "body": {
+          "fullName": "Test Seeker Two"
+        },
+        "auth": "U"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "5ee40000-0000-4000-8000-000000000001",
+          "email": "seeker@nivas.test",
+          "fullName": "Test Seeker Two",
+          "phone": "+919000000003",
+          "role": "SEEKER",
+          "emailVerified": true,
+          "phoneVerified": false,
+          "createdAt": "2026-12-01T10:00:00Z",
+          "hasPassword": true,
+          "sellerType": null,
+          "agencyName": null,
+          "agentReraNumber": null,
+          "agentReraState": null
+        }
+      },
+      "private": true
+    },
+    "auth.profile.invalid_rera_number": {
+      "shape": "problem:invalid_rera_number:400",
+      "request": {
+        "method": "PATCH",
+        "path": "/api/v1/auth/me/profile",
+        "auth": "U"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "Check the RERA number",
+          "code": "invalid_rera_number",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "auth.email.change": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/me/email",
+        "body": {
+          "email": "new@nivas.test"
+        },
+        "auth": "U"
+      },
+      "response": {
+        "status": 202,
+        "headers": {},
+        "body": null
+      }
+    },
+    "auth.email.change.email_in_use": {
+      "shape": "problem:email_in_use:409",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/me/email",
+        "auth": "U"
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Conflict",
+          "status": 409,
+          "detail": "That email is in use",
+          "code": "email_in_use",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "auth.email.verify": {
+      "shape": "Empty",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/email/verify",
+        "body": {
+          "token": "…"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {}
+      }
+    },
+    "auth.email.verify.invalid_token": {
+      "shape": "problem:invalid_token:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/email/verify"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "This link has expired",
+          "code": "invalid_token",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "auth.password.change": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/me/password",
+        "auth": "U"
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      }
+    },
+    "auth.password.change.weak_password": {
+      "shape": "problem:weak_password:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/me/password",
+        "auth": "U"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "Choose a longer password",
+          "code": "weak_password",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "auth.password.change.weak_password"
+    },
+    "auth.password.change.reauth_required": {
+      "shape": "problem:reauth_required:403",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/me/password",
+        "auth": "U"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "Confirm it's you first",
+          "code": "reauth_required",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "auth.password.change.reauth_required"
+    },
+    "auth.delete": {
+      "shape": "NoBody",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/v1/auth/me",
+        "body": {
+          "confirm": "DELETE"
+        },
+        "auth": "U"
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      }
+    },
+    "auth.delete.reauth_required": {
+      "shape": "problem:reauth_required:403",
+      "request": {
+        "method": "DELETE",
+        "path": "/api/v1/auth/me",
+        "auth": "U"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "Confirm it's you first",
+          "code": "reauth_required",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "admin.users.deactivate": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/users/0a4e0000-0000-4000-8000-000000000002/deactivate",
+        "auth": "A"
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      }
+    },
+    "admin.users.deactivate.forbidden": {
+      "shape": "problem:forbidden:403",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/users/0a4e0000-0000-4000-8000-000000000002/deactivate",
+        "auth": "U"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "Admins only",
+          "code": "forbidden",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "admin.users.seller-type": {
+      "shape": "AdminSellerType",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/users/0a4e0000-0000-4000-8000-000000000002/seller-type",
+        "body": {
+          "sellerType": "AGENT",
+          "reason": "Lists for several owners"
+        },
+        "auth": "A"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "0a4e0000-0000-4000-8000-000000000002",
+          "sellerType": "AGENT"
+        }
+      }
+    },
+    "auth.otp.request.channel_unavailable": {
+      "shape": "problem:channel_unavailable:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/otp/request",
+        "body": {
+          "phone": "+919000000003",
+          "channel": "WHATSAPP"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "WhatsApp codes are off",
+          "code": "channel_unavailable",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "auth.otp.request.sms_unavailable": {
+      "shape": "problem:sms_unavailable:503",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/auth/otp/request"
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Service Unavailable",
+          "status": 503,
+          "detail": "We can't send codes right now",
+          "code": "sms_unavailable",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "gateway.internal": {
+      "shape": "problem:not_found:404",
+      "request": {
+        "method": "GET",
+        "path": "/internal/places"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "detail": "No such endpoint",
+          "code": "not_found",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "notes": "every /internal/** path is 404 at the gateway"
+    },
+    "gateway.prometheus": {
+      "shape": "problem:not_found:404",
+      "request": {
+        "method": "GET",
+        "path": "/actuator/prometheus"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "detail": "No such endpoint",
+          "code": "not_found",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    }
+  }
+}

@@ -7,8 +7,10 @@ import org.springframework.data.elasticsearch.core.geo.GeoPoint;
 import org.springframework.data.elasticsearch.core.suggest.Completion;
 import org.springframework.stereotype.Component;
 
+import com.nivas.common.Slugs;
 import com.nivas.contracts.events.ListingSnapshot;
 import com.nivas.contracts.listing.Amenity;
+import com.nivas.places.PlacesClient;
 import com.nivas.search.document.PropertyDocument;
 
 /**
@@ -25,6 +27,12 @@ import com.nivas.search.document.PropertyDocument;
  */
 @Component
 public class PropertyDocumentMapper {
+
+    private final PlacesClient places;
+
+    public PropertyDocumentMapper(PlacesClient places) {
+        this.places = places;
+    }
 
     public PropertyDocument toDocument(ListingSnapshot s) {
         PropertyDocument doc = new PropertyDocument();
@@ -75,10 +83,12 @@ public class PropertyDocumentMapper {
             doc.setLocalityName(s.localityName());
         }
 
-        // Stored as the seller wrote it: results and cards show it. Filters,
-        // facets and the suggester's city context still see it lowercased,
-        // because the mapping's keyword normaliser applies to the indexed term.
+        // Stored as listing-service sends it (the canonical name once BE1-02 is
+        // in). Filters, facets and the suggester's city context still see it
+        // lowercased, because the mapping's keyword normaliser applies to the
+        // indexed term.
         doc.setCity(s.city());
+        applyPlaceSlugs(doc, s);
         doc.setState(s.state());
         doc.setPincode(s.pincode());
         doc.setAddressLine(s.addressLine());
@@ -96,8 +106,56 @@ public class PropertyDocumentMapper {
         doc.setPublishedAt(s.publishedAt());
         doc.setUpdatedAt(s.updatedAt());
 
+        doc.setRef(s.ref());
+        doc.setSlug(s.slug() != null ? s.slug()
+                : Slugs.listingSlug(s.bedrooms(), s.propertyType(), s.listingType(),
+                        doc.getLocalityUrlSlug(), doc.getCitySlug()));
+        doc.setSellerType(s.sellerType() == null ? null : s.sellerType().name());
+        doc.setAddressVisibility(s.addressVisibility() == null ? null : s.addressVisibility().name());
+        doc.setConquestOptOut(s.conquestOptOut());
+
         doc.setSuggest(buildSuggest(s));
         return doc;
+    }
+
+    /**
+     * Canonical place keys.
+     *
+     * <p>Snapshots from listing-service before BE1-02 carry no {@code citySlug}
+     * or {@code localityUrlSlug}; until the backfill (BE1-03) and the rebuild
+     * after it, they are derived here so the city filter, the locality facet and
+     * the sitemap buckets already work: the city slug from the city name, the
+     * locality's short slug by dropping the city prefix from the global slug.
+     * When the snapshot carries them they win.
+     *
+     * <p>If the places directory knows the city slug, the display name becomes
+     * the directory's canonical name, so "bengaluru" and "Bengaluru" written by
+     * different sellers read the same on every card. Only the cached copy is
+     * consulted: indexing never waits on another service.
+     */
+    private void applyPlaceSlugs(PropertyDocument doc, ListingSnapshot s) {
+        String citySlug = s.citySlug() != null && !s.citySlug().isBlank()
+                ? s.citySlug()
+                : emptyToNull(Slugs.slugify(s.city()));
+        doc.setCitySlug(citySlug);
+        places.cachedCity(citySlug).ifPresent(city -> {
+            doc.setCitySlug(city.slug());
+            doc.setCity(city.name());
+        });
+
+        String localityUrlSlug = s.localityUrlSlug();
+        if ((localityUrlSlug == null || localityUrlSlug.isBlank()) && s.localitySlug() != null) {
+            String prefix = doc.getCitySlug() == null ? null : doc.getCitySlug() + "-";
+            localityUrlSlug = prefix != null && s.localitySlug().startsWith(prefix)
+                    && s.localitySlug().length() > prefix.length()
+                            ? s.localitySlug().substring(prefix.length())
+                            : s.localitySlug();
+        }
+        doc.setLocalityUrlSlug(doc.getLocalitySlug() == null ? null : localityUrlSlug);
+    }
+
+    private static String emptyToNull(String value) {
+        return value == null || value.isEmpty() ? null : value;
     }
 
     /**

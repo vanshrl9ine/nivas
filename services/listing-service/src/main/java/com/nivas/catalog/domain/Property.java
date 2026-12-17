@@ -196,6 +196,48 @@ public class Property extends AuditableEntity {
     @Column(name = "closed_reason", length = 32)
     private String closedReason;
 
+    /** When the listing last left the market (SOLD, RENTED, ARCHIVED, EXPIRED); null while it is not closed. */
+    @Column(name = "closed_at")
+    private Instant closedAt;
+
+    /**
+     * When reports took the listing out of public view for moderation (BE1-11);
+     * null otherwise. While set, the seller cannot publish it again: only a
+     * moderator's decision (BE1-15) releases it.
+     */
+    @Column(name = "held_for_review_at")
+    private Instant heldForReviewAt;
+
+    /** Why a moderator took the listing down (BE1-15); null otherwise. */
+    @Column(name = "takedown_reason", length = 32)
+    private String takedownReason;
+
+    /**
+     * The permanent public reference in the web URL ({@code /properties/{slug}-{ref}}).
+     * Assigned once and never changed: the slug may change with the listing, the
+     * ref is what identifies it.
+     */
+    @Column(name = "public_ref", length = 8)
+    private String publicRef;
+
+    /** SimHash of the description for the copied-text check (BE1-18); null under 200 characters. */
+    @Column(name = "description_simhash")
+    private Long descriptionSimhash;
+
+    /** Whether the street address may be shown publicly (F-27, BE1-16). */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "address_visibility", nullable = false, length = 8)
+    private AddressVisibility addressVisibility = AddressVisibility.PRIVATE;
+
+    /** How the seller wants to be contacted (F-46, BE1-22). */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "contact_preference", nullable = false, length = 20)
+    private ContactPreference contactPreference = ContactPreference.PHONE_AND_ENQUIRY;
+
+    /** The seller opted out of competitors' promoted homes on this listing's page (F-46, BE1-22). */
+    @Column(name = "conquest_opt_out", nullable = false)
+    private boolean conquestOptOut;
+
     /*
      * Both collections are batch-fetched rather than joined into the same query
      * as each other. Two collection joins in one select produce a Cartesian
@@ -223,6 +265,10 @@ public class Property extends AuditableEntity {
      */
     @jakarta.persistence.Transient
     private boolean searchRelevantVersion;
+
+    /** The statuses in which a listing is off the market and has a {@link #closedAt}. */
+    private static final Set<PropertyStatus> CLOSED = EnumSet.of(PropertyStatus.SOLD, PropertyStatus.RENTED,
+            PropertyStatus.ARCHIVED, PropertyStatus.EXPIRED);
 
     protected Property() {
         // for JPA
@@ -257,6 +303,14 @@ public class Property extends AuditableEntity {
         // means the constraint never actually fires in normal operation.
         if (target == PropertyStatus.ACTIVE && publishedAt == null) {
             publishedAt = Instant.now();
+        }
+        // Closed time starts when the listing leaves the market (SOLD then
+        // ARCHIVED keeps the first time) and is cleared when it comes back (a
+        // repost), so it always describes the current close.
+        if (!CLOSED.contains(target)) {
+            closedAt = null;
+        } else if (!CLOSED.contains(status) || closedAt == null) {
+            closedAt = Instant.now();
         }
         this.status = target;
         this.searchRelevantVersion = true;
@@ -309,6 +363,110 @@ public class Property extends AuditableEntity {
 
     public Instant getExpiresAt() {
         return expiresAt;
+    }
+
+    public Instant getClosedAt() {
+        return closedAt;
+    }
+
+    public Instant getHeldForReviewAt() {
+        return heldForReviewAt;
+    }
+
+    public boolean isHeldForReview() {
+        return heldForReviewAt != null;
+    }
+
+    /**
+     * Takes a live listing out of public view until a moderator looks at it
+     * (auto-hide on reports, DEC-15). It goes back to PENDING_REVIEW, which the
+     * seller's own state machine never allows from ACTIVE, so this is the only
+     * way there. Not a close: {@link #closedAt} stays empty and the public page
+     * answers 404, not 410.
+     */
+    public void holdForReview(Instant at) {
+        if (status != PropertyStatus.ACTIVE) {
+            throw new IllegalStateException("Only a live listing can be held for review, not " + status);
+        }
+        this.status = PropertyStatus.PENDING_REVIEW;
+        this.heldForReviewAt = at;
+        this.searchRelevantVersion = true;
+    }
+
+    /** A moderator's decision ends the hold (BE1-15). */
+    public void releaseHold() {
+        this.heldForReviewAt = null;
+    }
+
+    public String getTakedownReason() {
+        return takedownReason;
+    }
+
+    /**
+     * A moderator removes the listing (BE1-15). It is archived with a closed
+     * time, so its page answers 410 like any closed listing, and the seller
+     * cannot bring it back: ARCHIVED is final for them.
+     */
+    public void takeDown(String reasonCode, Instant at) {
+        this.status = PropertyStatus.ARCHIVED;
+        this.closedReason = "TAKEN_DOWN";
+        if (this.closedAt == null) {
+            this.closedAt = at;
+        }
+        this.takedownReason = reasonCode;
+        this.heldForReviewAt = null;
+        this.searchRelevantVersion = true;
+    }
+
+    /**
+     * The seller's account was deactivated or deleted (B1-W2-3, BE1-19): the
+     * listing is archived for good with a closed time, so a published one
+     * answers 410 and search, enquiries and placements let it go. The seller
+     * cannot bring it back.
+     */
+    public void archiveForDisabledSeller(Instant at) {
+        this.status = PropertyStatus.ARCHIVED;
+        this.closedReason = "SELLER_DISABLED";
+        if (this.closedAt == null) {
+            this.closedAt = at;
+        }
+        this.heldForReviewAt = null;
+        this.searchRelevantVersion = true;
+    }
+
+    /**
+     * A moderator puts the listing back live (BE1-15), whatever state it was
+     * left in: held by reports or taken down. A listing whose period ran out
+     * meanwhile gets a fresh one, as a repost would.
+     */
+    public void restore(java.time.Duration activePeriod, Instant at) {
+        this.status = PropertyStatus.ACTIVE;
+        this.closedAt = null;
+        this.closedReason = null;
+        this.takedownReason = null;
+        this.heldForReviewAt = null;
+        if (this.publishedAt == null) {
+            this.publishedAt = at;
+        }
+        if (this.expiresAt == null || !this.expiresAt.isAfter(at)) {
+            this.expiresAt = at.plus(activePeriod);
+        }
+        this.searchRelevantVersion = true;
+    }
+
+    public String getPublicRef() {
+        return publicRef;
+    }
+
+    /**
+     * Gives the listing its public reference; a no-op if it has one, since a
+     * ref never changes.
+     */
+    public void assignPublicRef(String ref) {
+        if (publicRef == null) {
+            this.publicRef = ref;
+            this.searchRelevantVersion = true;
+        }
     }
 
     public Instant getRefreshedAt() {
@@ -692,6 +850,41 @@ public class Property extends AuditableEntity {
 
     public void setReraId(String reraId) {
         this.reraId = reraId;
+    }
+
+    public Long getDescriptionSimhash() {
+        return descriptionSimhash;
+    }
+
+    public void setDescriptionSimhash(Long descriptionSimhash) {
+        this.descriptionSimhash = descriptionSimhash;
+    }
+
+    public AddressVisibility getAddressVisibility() {
+        return addressVisibility;
+    }
+
+    /** Snapshot consumers hold the public projection, so a change here is one they must see. */
+    public void setAddressVisibility(AddressVisibility addressVisibility) {
+        AddressVisibility next = Objects.requireNonNull(addressVisibility, "addressVisibility");
+        this.searchRelevantVersion |= this.addressVisibility != next;
+        this.addressVisibility = next;
+    }
+
+    public ContactPreference getContactPreference() {
+        return contactPreference;
+    }
+
+    public boolean isConquestOptOut() {
+        return conquestOptOut;
+    }
+
+    /** Both travel in the snapshot (search serves the rails from it), so a change is one consumers must see. */
+    public void setContactSettings(ContactPreference contactPreference, boolean conquestOptOut) {
+        ContactPreference next = Objects.requireNonNull(contactPreference, "contactPreference");
+        this.searchRelevantVersion |= this.contactPreference != next || this.conquestOptOut != conquestOptOut;
+        this.contactPreference = next;
+        this.conquestOptOut = conquestOptOut;
     }
 
     public boolean isVerified() {

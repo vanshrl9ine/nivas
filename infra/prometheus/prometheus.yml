@@ -12,10 +12,11 @@ scrape_configs:
   # One job per service. host.docker.internal covers services run on the host
   # with spring-boot:run; the compose names cover the "apps" profile. Targets
   # that are not up are simply reported down.
+  # The gateway serves metrics on its management port only (never at the edge).
   - job_name: gateway
     metrics_path: /actuator/prometheus
     static_configs:
-      - targets: ["gateway:8080", "host.docker.internal:8080"]
+      - targets: ["gateway:8180", "host.docker.internal:8180"]
         labels:
           application: gateway
 

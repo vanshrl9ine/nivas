@@ -57,9 +57,9 @@ class CacheSerializerRoundTripTest {
         // first thing to fail in production.
         List<LocalityResponse> localities = List.of(
                 new LocalityResponse(UUID.randomUUID(), "bengaluru-koramangala", "Koramangala",
-                        "Bengaluru", "Karnataka", 12.9352, 77.6245),
+                        "Bengaluru", "Karnataka", 12.9352, 77.6245, "koramangala"),
                 new LocalityResponse(UUID.randomUUID(), "bengaluru-indiranagar", "Indiranagar",
-                        "Bengaluru", "Karnataka", 12.9784, 77.6408));
+                        "Bengaluru", "Karnataka", 12.9784, 77.6408, "indiranagar"));
 
         assertThat(roundTrip(localities)).isEqualTo(localities);
     }
@@ -94,7 +94,7 @@ class CacheSerializerRoundTripTest {
                 1100, 1350,
                 (short) 4, (short) 10, (short) 6,
                 new LocalityResponse(UUID.randomUUID(), "bengaluru-koramangala", "Koramangala",
-                        "Bengaluru", "Karnataka", 12.9352, 77.6245),
+                        "Bengaluru", "Karnataka", 12.9352, 77.6245, "koramangala"),
                 "80 Feet Road", "Bengaluru", "Karnataka", "560095",
                 12.9352, 77.6245,
                 null,
@@ -110,7 +110,12 @@ class CacheSerializerRoundTripTest {
                 Instant.parse("2026-07-01T10:00:00Z"),
                 Instant.parse("2026-08-30T10:00:00Z"),
                 Instant.parse("2026-06-01T10:00:00Z"),
-                Instant.parse("2026-07-15T10:00:00Z"));
+                Instant.parse("2026-07-15T10:00:00Z"),
+                "k7m2x9qa", "2-bhk-apartment-for-rent-in-koramangala-bengaluru", "bengaluru", "koramangala",
+                new com.nivas.seller.SellerSummary("Priya S.", com.nivas.contracts.listing.SellerType.OWNER, true,
+                        null, null, null),
+                com.nivas.contracts.listing.AddressVisibility.PUBLIC,
+                com.nivas.contracts.listing.ContactPreference.ENQUIRY_ONLY, true);
 
         PropertyDetailResponse read = roundTrip(detail);
 

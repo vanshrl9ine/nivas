@@ -220,6 +220,32 @@ class PropertyQueryBuilderTest {
         }
 
         @Test
+        @DisplayName("a city matches by canonical slug or by name, whatever the case (BE2-01)")
+        void cityMatchesSlugOrName() {
+            String upper = filtersOf(request().city("BENGALURU").build()).toString();
+            String name = filtersOf(request().city("Bengaluru").build()).toString();
+            String slug = filtersOf(request().city("bengaluru").build()).toString();
+
+            assertThat(upper).isEqualTo(name).isEqualTo(slug);
+            assertThat(slug).contains("\"citySlug\"").contains("\"city\"");
+        }
+
+        @Test
+        @DisplayName("a multi-word city name matches its hyphenated slug")
+        void multiWordCityUsesTheSlug() {
+            assertThat(filtersOf(request().city("New Delhi").build()).toString())
+                    .contains("\"new-delhi\"").contains("\"new delhi\"");
+        }
+
+        @Test
+        @DisplayName("sellerType filters on the indexed seller type (F-19)")
+        void sellerTypeFilter() {
+            assertThat(filtersOf(request().sellerType(com.nivas.contracts.listing.SellerType.OWNER).build())
+                    .toString()).contains("sellerType").contains("OWNER");
+            assertThat(filtersOf(request().build()).toString()).doesNotContain("sellerType");
+        }
+
+        @Test
         @DisplayName("the top bedroom bucket becomes an open-ended range")
         void topBedroomBucketIsOpenEnded() {
             String filters = filtersOf(request().bedrooms((short) 2, (short) 4).build()).toString();
@@ -322,6 +348,19 @@ class PropertyQueryBuilderTest {
     void aggregationsCoverFilters() {
         assertThat(builder.aggregations()).containsKeys(
                 "propertyType", "bedrooms", "furnishing", "localityName", "amenities", "verified",
-                "priceStats");
+                "priceStats", "localities", "priceMedian");
+    }
+
+    @Test
+    @DisplayName("the localities facet is keyed by slug and carries the url slug and name (BE2-01)")
+    void localitiesFacetIsKeyedBySlug() {
+        JsonNode localities = toJson(builder.aggregations().get("localities"));
+        assertThat(localities.path("terms").path("field").asText()).isEqualTo("localitySlug");
+        assertThat(localities.path("aggregations").path("urlSlug").path("terms").path("field").asText())
+                .isEqualTo("localityUrlSlug");
+        assertThat(localities.path("aggregations").path("name").path("terms").path("field").asText())
+                .isEqualTo("localityName");
+        assertThat(toJson(builder.aggregations().get("priceMedian")).path("percentiles").path("field").asText())
+                .isEqualTo("price");
     }
 }

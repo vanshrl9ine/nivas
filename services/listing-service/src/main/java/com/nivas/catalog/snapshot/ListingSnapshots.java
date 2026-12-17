@@ -8,6 +8,7 @@ import java.util.List;
 
 import org.springframework.stereotype.Component;
 
+import com.nivas.catalog.ListingSlugs;
 import com.nivas.catalog.PropertyPriceChangeRepository;
 import com.nivas.catalog.domain.Locality;
 import com.nivas.catalog.domain.Property;
@@ -15,7 +16,11 @@ import com.nivas.catalog.domain.PropertyImage;
 import com.nivas.contracts.events.EventTypes;
 import com.nivas.contracts.events.ListingSnapshot;
 import com.nivas.contracts.events.Topics;
+import com.nivas.contracts.listing.SellerType;
 import com.nivas.messaging.OutboxRecorder;
+import com.nivas.place.PlaceDirectory;
+import com.nivas.seller.SellerProfile;
+import com.nivas.seller.SellerProfileRepository;
 
 /**
  * Builds the {@link ListingSnapshot} other services see, and records it.
@@ -33,11 +38,16 @@ public class ListingSnapshots {
     private final PropertyPriceChangeRepository priceChanges;
     private final OutboxRecorder outbox;
     private final Clock clock;
+    private final PlaceDirectory places;
+    private final SellerProfileRepository sellers;
 
-    public ListingSnapshots(PropertyPriceChangeRepository priceChanges, OutboxRecorder outbox, Clock clock) {
+    public ListingSnapshots(PropertyPriceChangeRepository priceChanges, OutboxRecorder outbox, Clock clock,
+            PlaceDirectory places, SellerProfileRepository sellers) {
         this.priceChanges = priceChanges;
         this.outbox = outbox;
         this.clock = clock;
+        this.places = places;
+        this.sellers = sellers;
     }
 
     /** Records the current state in the outbox, in the caller's transaction. */
@@ -50,6 +60,12 @@ public class ListingSnapshots {
     public ListingSnapshot of(Property p) {
         Locality locality = p.getLocality();
         PropertyImage cover = p.coverImage();
+        ListingSlugs.Identity identity = ListingSlugs.identity(p, places);
+        // OWNER until the seller's profile has been replicated: anyone who is
+        // not an agent sells as an owner.
+        java.util.Optional<SellerProfile> seller = sellers.findById(p.getOwnerId());
+        SellerType sellerType = seller.map(SellerProfile::getSellerType).orElse(SellerType.OWNER);
+        boolean phoneVerified = seller.map(SellerProfile::isPhoneVerified).orElse(false);
         return new ListingSnapshot(
                 p.getId(), p.getVersion(), p.getOwnerId(), p.getStatus(),
                 p.getTitle(), p.getDescription(), p.getListingType(), p.getPropertyType(),
@@ -65,8 +81,12 @@ public class ListingSnapshots {
                 p.getCity(), p.getState(), p.getPincode(), p.getAddressLine(), p.getLatitude(), p.getLongitude(),
                 p.getReraId(), p.isVerified(), p.getViewCount(), p.getImages().size(),
                 cover == null ? null : cover.getUrl(),
-                ListingQuality.assess(p).score(),
-                p.getAvailableFrom(), p.getPublishedAt(), p.getExpiresAt(), p.getCreatedAt(), p.getUpdatedAt());
+                ListingQuality.assess(p, phoneVerified).score(),
+                p.getAvailableFrom(), p.getPublishedAt(), p.getExpiresAt(), p.getCreatedAt(), p.getUpdatedAt(),
+                identity.ref(), identity.slug(), identity.citySlug(), identity.localityUrlSlug(), sellerType,
+                // With PRIVATE the snapshot constructor drops the address line and
+                // rounds the coordinates: search and every consumer get the public projection.
+                p.getAddressVisibility(), p.getContactPreference(), p.isConquestOptOut());
     }
 
     /**

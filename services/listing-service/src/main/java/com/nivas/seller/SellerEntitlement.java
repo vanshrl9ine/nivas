@@ -99,6 +99,10 @@ public class SellerEntitlement {
         return listingLimit;
     }
 
+    /**
+     * Replicated from monetization's event for completeness. Listing ignores it:
+     * a paid plan no longer grants the verified badge (DEC-05, BE1-09).
+     */
     public boolean isAutoVerify() {
         return autoVerify;
     }

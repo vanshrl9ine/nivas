@@ -19,6 +19,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.KeyUse;
@@ -44,16 +45,14 @@ public class SigningKeys {
     private final JWKSet publicSet;
 
     public SigningKeys(IdentityProperties properties) {
-        KeyPair pair = properties.signingKey() == null || properties.signingKey().isBlank()
-                ? generate()
-                : load(properties.signingKey());
+        boolean ephemeral = properties.signingKey() == null || properties.signingKey().isBlank();
+        KeyPair pair = ephemeral ? generate() : load(properties.signingKey());
 
-        this.current = new RSAKey.Builder((RSAPublicKey) pair.getPublic())
+        RSAKey.Builder builder = new RSAKey.Builder((RSAPublicKey) pair.getPublic())
                 .privateKey((RSAPrivateKey) pair.getPrivate())
-                .keyID(properties.keyId())
                 .keyUse(KeyUse.SIGNATURE)
-                .algorithm(JWSAlgorithm.RS256)
-                .build();
+                .algorithm(JWSAlgorithm.RS256);
+        this.current = (ephemeral ? withThumbprintKeyId(builder) : builder.keyID(properties.keyId())).build();
 
         List<com.nimbusds.jose.jwk.JWK> published = new ArrayList<>();
         published.add(current.toPublicJWK());
@@ -83,6 +82,21 @@ public class SigningKeys {
     /** The public keys only — never the private one, whatever toJSONObject's defaults become. */
     public Map<String, Object> publicJwkSet() {
         return publicSet.toPublicJWKSet().toJSONObject();
+    }
+
+    /**
+     * An ephemeral key is new on every start, so it cannot keep the configured
+     * key id: a service that cached the previous key under that id would never
+     * refetch the JWK set and would reject every new token. Its RFC 7638
+     * thumbprint is unique to the key, so an unknown id makes them refetch
+     * (W3-QA1-BE3-2, DEC-108 g).
+     */
+    private static RSAKey.Builder withThumbprintKeyId(RSAKey.Builder builder) {
+        try {
+            return builder.keyIDFromThumbprint();
+        } catch (JOSEException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     private static KeyPair generate() {

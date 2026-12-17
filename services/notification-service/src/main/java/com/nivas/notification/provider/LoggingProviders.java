@@ -10,29 +10,17 @@ import com.nivas.notification.NotificationProperties;
 import com.nivas.notification.template.OtpMasking;
 
 /**
- * Stand-ins for the SMS, email and push vendors: they write the message to the
- * log and report success.
- *
- * <p>No vendor is integrated yet. Swapping one in is a new
- * {@link NotificationProvider} bean for that channel; nothing else changes,
- * because the dispatcher picks providers by channel.
+ * The push stand-in: it writes the message to the log and reports success.
+ * Email ({@code email/}: this logging provider by default, SMTP when
+ * configured) and SMS ({@code sms/}) choose their own; {@link LoggingProvider}
+ * is the shared logging implementation.
  *
  * <p>OTP codes are masked unless {@code nivas.notification.log-otp-codes} is
  * set, which only local development should do: there the log is the only way
- * to read a code.
+ * to read a code. A lead alert's buyer name, phone and message are always masked.
  */
 @Configuration(proxyBeanMethods = false)
 public class LoggingProviders {
-
-    @Bean
-    NotificationProvider smsProvider(NotificationProperties properties) {
-        return new LoggingProvider(NotificationChannel.SMS, properties.logOtpCodes());
-    }
-
-    @Bean
-    NotificationProvider emailProvider(NotificationProperties properties) {
-        return new LoggingProvider(NotificationChannel.EMAIL, properties.logOtpCodes());
-    }
 
     @Bean
     NotificationProvider pushProvider(NotificationProperties properties) {
@@ -65,9 +53,10 @@ public class LoggingProviders {
                     printable(out.message().body(), out));
         }
 
-        /** What may be written to the log for this text. */
+        /** What may be written to the log for this text: never a buyer's details, codes only if asked. */
         String printable(String text, OutgoingMessage out) {
-            return logOtpCodes ? text : OtpMasking.mask(text, out.params());
+            String withoutPeople = OtpMasking.maskPersonal(text, out.params());
+            return logOtpCodes ? withoutPeople : OtpMasking.mask(withoutPeople, out.params());
         }
     }
 }

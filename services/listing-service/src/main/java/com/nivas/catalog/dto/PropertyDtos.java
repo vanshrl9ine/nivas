@@ -36,16 +36,26 @@ public final class PropertyDtos {
     private PropertyDtos() {
     }
 
+    /**
+     * One photo: either an uploaded one by {@code mediaId} (BE1-14) or a pasted
+     * link by {@code url}.
+     */
     public record ImagePayload(
             /**
              * http(s) only: the URL is rendered as an image source and a link, so
              * {@code javascript:} or {@code data:} would be stored script.
              */
-            @NotBlank @Size(max = 2000)
+            @Size(max = 2000)
             @Pattern(regexp = "(?i)https?://\\S+", message = "must be an http or https link") String url,
             @Size(max = 180) String caption,
             @Min(1) Integer width,
-            @Min(1) Integer height) {
+            @Min(1) Integer height,
+            java.util.UUID mediaId) {
+
+        /** A link only, as before uploads. */
+        public ImagePayload(String url, String caption, Integer width, Integer height) {
+            this(url, caption, width, height, null);
+        }
     }
 
     public record UpsertPropertyRequest(
@@ -82,7 +92,33 @@ public final class PropertyDtos {
             @Min(-90) @Max(90) Double latitude,
             @Min(-180) @Max(180) Double longitude,
 
+            /**
+             * A RERA registration number, checked against {@link com.nivas.catalog.ReraIds} (DEC-82).
+             * Required for an under-construction sale in a state listed in
+             * {@code NIVAS_RERA_REQUIRED_STATES} ({@code project_rera_required}).
+             */
             @Size(max = 64) String reraId,
+            /**
+             * Whether the street address is shown publicly (F-27). Left out on
+             * create: PRIVATE for an owner, PUBLIC for an agent; left out on
+             * update: unchanged.
+             */
+            AddressVisibility addressVisibility,
+            /**
+             * F-46: ENQUIRY_ONLY sellers never have their number revealed. Left
+             * out on create: PHONE_AND_ENQUIRY; on update: unchanged.
+             */
+            ContactPreference contactPreference,
+            /**
+             * F-46: no competitors' promoted homes on this listing's page. Left
+             * out on create: false; on update: unchanged.
+             */
+            Boolean conquestOptOut,
+            /**
+             * Warnings the seller has seen and confirmed (F-26): {@code PRICE_OUTLIER}
+             * publishes an outlier price and flags it for review.
+             */
+            @Size(max = 5) List<@Size(max = 32) String> confirmWarnings,
 
             /** Defaults to READY_TO_MOVE when a seller does not say. */
             PossessionStatus possessionStatus,
@@ -91,7 +127,19 @@ public final class PropertyDtos {
             Facing facing,
 
             Set<Amenity> amenities,
-            @Valid @Size(max = 30) List<ImagePayload> images) {
+            // More than 20 is refused with too_many_images; this only bounds the request.
+            @Valid @Size(max = 100) List<ImagePayload> images,
+
+            /**
+             * BE1-20 (F-36): {@code {gaClientId}}, sent by the browser only with
+             * analytics consent. Read on create only; an id not of GA's shape is
+             * ignored.
+             */
+            ListingAnalytics analytics) {
+    }
+
+    /** {@code analytics} on a listing create: GA's client id, nothing else. */
+    public record ListingAnalytics(@Size(max = 64) String gaClientId) {
     }
 
     /**
@@ -124,12 +172,18 @@ public final class PropertyDtos {
             String city,
             String state,
             Double latitude,
-            Double longitude) {
+            Double longitude,
+            String urlSlug) {
 
         public static LocalityResponse from(Locality locality) {
             return new LocalityResponse(locality.getId(), locality.getSlug(), locality.getName(),
                     locality.getCity(), locality.getState(),
-                    locality.getLatitude(), locality.getLongitude());
+                    locality.getLatitude(), locality.getLongitude(), locality.getUrlSlug());
+        }
+
+        public static LocalityResponse from(com.nivas.place.PlaceDirectory.Locality locality) {
+            return new LocalityResponse(locality.id(), locality.slug(), locality.name(), locality.cityName(),
+                    locality.state(), locality.latitude(), locality.longitude(), locality.urlSlug());
         }
     }
 
@@ -181,22 +235,50 @@ public final class PropertyDtos {
             TenantPreference tenantPreference,
             Facing facing,
             boolean verified,
-            long viewCount,
+            /** The owner's views only; left out of the public payload. */
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            Long viewCount,
             Set<Amenity> amenities,
             List<ImageResponse> images,
+            /** The owner's views only: the public payload has {@link #seller} instead. */
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
             OwnerResponse owner,
 
             Instant publishedAt,
             Instant expiresAt,
             Instant createdAt,
-            Instant updatedAt) implements Serializable {
+            Instant updatedAt,
+
+            /** Permanent public reference; null only for a listing created before refs, until the backfill. */
+            String ref,
+            /** Computed from structured fields (§3.2); the web URL is {@code /properties/{slug}-{ref}}. */
+            String slug,
+            String citySlug,
+            String localityUrlSlug,
+            com.nivas.seller.SellerSummary seller,
+            /** PRIVATE: no address line and coordinates to 2 decimals on public payloads (F-27). */
+            AddressVisibility addressVisibility,
+            ContactPreference contactPreference,
+            boolean conquestOptOut) implements Serializable {
 
         /**
          * @param seller the local replica of the owner's profile; null when the
          *               user event has not arrived yet, in which case the owner
          *               block carries the id alone rather than failing the read
          */
-        public static PropertyDetailResponse from(Property property, com.nivas.seller.SellerProfile seller) {
+        public static PropertyDetailResponse from(Property property, com.nivas.seller.SellerProfile seller,
+                com.nivas.catalog.ListingSlugs.Identity identity) {
+            return from(property, seller, identity, false);
+        }
+
+        /**
+         * @param forPublic true for {@code GET /properties/{id}}: no owner block
+         *                  and no view count, and the address projection of
+         *                  {@link com.nivas.catalog.PublicLocation}; false for
+         *                  the owner's and admins' views
+         */
+        public static PropertyDetailResponse from(Property property, com.nivas.seller.SellerProfile seller,
+                com.nivas.catalog.ListingSlugs.Identity identity, boolean forPublic) {
             var locality = property.getLocality() == null
                     ? null
                     : LocalityResponse.from(property.getLocality());
@@ -205,10 +287,11 @@ public final class PropertyDtos {
             // listing: reaching the owner is the point of the product. Email is
             // not exposed — enquiries go through the lead endpoint so they can be
             // rate limited and attributed.
-            var owner = new OwnerResponse(
+            var owner = forPublic ? null : new OwnerResponse(
                     property.getOwnerId(),
                     seller == null ? null : seller.getFullName(),
                     seller == null ? null : seller.getPhone());
+            var location = com.nivas.catalog.PublicLocation.of(property);
 
             return new PropertyDetailResponse(
                     property.getId(),
@@ -233,25 +316,33 @@ public final class PropertyDtos {
                     property.getTotalFloors(),
                     property.getAgeYears(),
                     locality,
-                    property.getAddressLine(),
+                    forPublic ? location.addressLine() : property.getAddressLine(),
                     property.getCity(),
                     property.getState(),
                     property.getPincode(),
-                    property.getLatitude(),
-                    property.getLongitude(),
+                    forPublic ? location.latitude() : property.getLatitude(),
+                    forPublic ? location.longitude() : property.getLongitude(),
                     property.getReraId(),
                     property.getPossessionStatus(),
                     property.getTenantPreference(),
                     property.getFacing(),
                     property.isVerified(),
-                    property.getViewCount(),
+                    forPublic ? null : property.getViewCount(),
                     Set.copyOf(property.getAmenities()),
                     property.getImages().stream().map(ImageResponse::from).toList(),
                     owner,
                     property.getPublishedAt(),
                     property.getExpiresAt(),
                     property.getCreatedAt(),
-                    property.getUpdatedAt());
+                    property.getUpdatedAt(),
+                    identity.ref(),
+                    identity.slug(),
+                    identity.citySlug(),
+                    identity.localityUrlSlug(),
+                    com.nivas.seller.SellerSummary.of(seller),
+                    location.addressVisibility(),
+                    property.getContactPreference(),
+                    property.isConquestOptOut());
         }
     }
 
@@ -270,9 +361,13 @@ public final class PropertyDtos {
             Instant expiresAt,
             String closedReason,
             Instant updatedAt,
-            Instant refreshedAt) {
+            Instant refreshedAt,
+            String ref,
+            String slug,
+            String citySlug,
+            String localityUrlSlug) {
 
-        public static OwnerListingResponse from(Property property) {
+        public static OwnerListingResponse from(Property property, com.nivas.catalog.ListingSlugs.Identity identity) {
             return new OwnerListingResponse(
                     property.getId(),
                     property.getTitle(),
@@ -287,7 +382,11 @@ public final class PropertyDtos {
                     property.getExpiresAt(),
                     property.getClosedReason(),
                     property.getUpdatedAt(),
-                    property.getRefreshedAt());
+                    property.getRefreshedAt(),
+                    identity.ref(),
+                    identity.slug(),
+                    identity.citySlug(),
+                    identity.localityUrlSlug());
         }
     }
 }

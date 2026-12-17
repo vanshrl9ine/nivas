@@ -31,7 +31,4 @@ public interface LocalityRepository extends JpaRepository<Locality, UUID> {
             ORDER BY similarity(name, :term) DESC, name ASC
             """, nativeQuery = true)
     List<Locality> searchByName(@Param("term") String term, @Param("city") String city, Pageable pageable);
-
-    @Query("SELECT DISTINCT l.city FROM Locality l ORDER BY l.city")
-    List<String> findDistinctCities();
 }

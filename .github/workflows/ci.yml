@@ -12,6 +12,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # Development secrets are only used when NIVAS_ENV is local, ci or test (B1-W1-10).
+  NIVAS_ENV: "ci"
   # Testcontainers reuse is a local developer convenience; on a fresh CI runner
   # it only adds noise to the logs.
   TESTCONTAINERS_REUSE_ENABLE: "false"
@@ -53,6 +55,8 @@ jobs:
         run: ./mvnw -B -ntp verify
         env:
           NIVAS_REQUIRE_DOCKER: "true"
+          # MinioStorageIT skips where the MinIO image cannot be pulled; never here (DEC-40).
+          NIVAS_REQUIRE_MINIO: "true"
 
       # Belt and braces: assert the integration suites actually executed, per
       # service. A future change to the skip logic, or a service whose ITs stop

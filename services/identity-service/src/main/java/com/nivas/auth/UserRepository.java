@@ -1,5 +1,6 @@
 package com.nivas.auth;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -26,6 +27,9 @@ public interface UserRepository extends JpaRepository<User, UUID> {
      * does <em>not</em> make lookups case-insensitive through an ORM.
      */
     Optional<User> findByEmail(String email);
+
+    /** Keyset page for the replica republish (B3-W1-2). */
+    List<User> findTop500ByIdGreaterThanOrderByIdAsc(UUID after);
 
     boolean existsByEmail(String email);
 

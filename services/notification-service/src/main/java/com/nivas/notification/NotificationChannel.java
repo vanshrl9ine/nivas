@@ -8,7 +8,9 @@ public enum NotificationChannel {
     SMS,
     EMAIL,
     PUSH,
-    IN_APP;
+    IN_APP,
+    /** Approved template messages, only to people who opted in (BE3-20, off by default). */
+    WHATSAPP;
 
     /**
      * The channel to use for a request: the producer's choice when it named a

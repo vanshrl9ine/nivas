@@ -25,6 +25,11 @@ spring:
       enable-auto-commit: false
     listener:
       ack-mode: record
+  data:
+    redis:
+      host: ${NIVAS_REDIS_HOST:localhost}
+      port: ${NIVAS_REDIS_PORT:6379}
+      timeout: 500ms
   jackson:
     default-property-inclusion: always
 
@@ -55,12 +60,32 @@ nivas:
     issuer: nivas
     jwk-set-uri: ${NIVAS_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
   outbox:
-    # analytics publishes nothing; the inbox is all it needs from nivas-messaging.
-    relay-enabled: false
+    # The weekly seller digest (BE2-28) is the one thing analytics publishes:
+    # notification commands, through the outbox like every other service.
+    relay-enabled: true
   analytics:
     # Which calendar a "day" belongs to. Sellers read their charts in Indian
     # time, and a view at 00:30 IST must not land on yesterday's bar.
     zone: Asia/Kolkata
+    digest:
+      # The weekly seller digest (BE2-28): Monday 09:00 in the zone above, for
+      # the Monday-to-Sunday week before. Off: only the admin trigger runs it.
+      enabled: ${NIVAS_WEEKLY_DIGEST_ENABLED:true}
+      cron: ${NIVAS_WEEKLY_DIGEST_CRON:0 0 9 * * MON}
+    promotion:
+      # More events than this from one IP in a minute are dropped (still 202).
+      ip-events-per-minute: ${NIVAS_PROMOTION_IP_EVENTS_PER_MINUTE:120}
+      # One counted click per token in this window (T-06).
+      click-window: PT10M
+      # A lead is credited to a placement when it arrives within this time of
+      # the recorded click (DEC-31).
+      attribution-window: PT24H
+      # promotion_seen and recorded clicks are deleted after this (PL-9).
+      retention: PT48H
+      purge-interval: PT1H
+  tokens:
+    # Verified here: promotion impression and click tokens (DEC-35, BE1-08).
+    required-purposes: promo
 
 springdoc:
   swagger-ui:

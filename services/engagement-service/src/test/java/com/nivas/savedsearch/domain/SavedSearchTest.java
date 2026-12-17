@@ -51,7 +51,7 @@ class SavedSearchTest {
     @Test
     @DisplayName("a NONE search is never due")
     void noneNeverAlerts() {
-        SavedSearch saved = savedSearch(AlertFrequency.NONE);
+        SavedSearch saved = savedSearch(AlertFrequency.OFF);
 
         assertThat(saved.getAlertFrequency().alerts()).isFalse();
         assertThat(saved.isDueAt(CREATED.plus(Duration.ofDays(365)))).isFalse();
@@ -110,9 +110,9 @@ class SavedSearchTest {
     }
 
     @Test
-    @DisplayName("a null frequency degrades to NONE rather than throwing")
-    void nullFrequencyBecomesNone() {
+    @DisplayName("a null frequency degrades to OFF rather than throwing")
+    void nullFrequencyBecomesOff() {
         assertThat(new SavedSearch(UUID.randomUUID(), "Untitled", "{}", null).getAlertFrequency())
-                .isEqualTo(AlertFrequency.NONE);
+                .isEqualTo(AlertFrequency.OFF);
     }
 }

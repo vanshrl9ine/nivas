@@ -40,6 +40,7 @@ import com.nivas.messaging.OutboxRecorder;
 @Component
 public class ListingExpiryNotices {
 
+    static final String TEMPLATE_LIVE = "listing.live";
     static final String TEMPLATE_EXPIRING = "listing.expiring";
     static final String TEMPLATE_EXPIRED = "listing.expired";
     /** How long before expiry the seller is reminded. */
@@ -111,37 +112,79 @@ public class ListingExpiryNotices {
         if (claimed.isEmpty()) {
             return false; // refreshed, closed or already reminded since the scan
         }
-        Map<String, Object> listing = jdbc.queryForMap("SELECT owner_id, title, city FROM properties WHERE id = ?",
-                id);
+        Map<String, Object> listing = jdbc.queryForMap(
+                "SELECT owner_id, title, city, public_ref FROM properties WHERE id = ?", id);
         Instant expiresAt = ((Timestamp) claimed.getFirst().get("expires_at")).toInstant();
-        record(TEMPLATE_EXPIRING, id, (UUID) listing.get("owner_id"), (String) listing.get("title"),
-                (String) listing.get("city"), expiresAt);
+        Map<String, String> params = params(id, (String) listing.get("title"), (String) listing.get("city"),
+                (String) listing.get("public_ref"));
+        dated(params, expiresAt);
+        // The email's "Keep it live" opens the listing with Refresh ready (BE1-19).
+        params.put("url", "/dashboard/listings/" + id + "?action=refresh");
+        record(TEMPLATE_EXPIRING, id, (UUID) listing.get("owner_id"), "expiring:" + expiresAt.toEpochMilli(),
+                params);
         return true;
     }
 
     /** Called by the expiry itself, inside its transaction. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void expired(Property property, Instant expiresAt) {
-        record(TEMPLATE_EXPIRED, property.getId(), property.getOwnerId(), property.getTitle(), property.getCity(),
-                expiresAt);
+        Map<String, String> params = params(property.getId(), property.getTitle(), property.getCity(),
+                property.getPublicRef());
+        dated(params, expiresAt);
+        record(TEMPLATE_EXPIRED, property.getId(), property.getOwnerId(), "expired:" + expiresAt.toEpochMilli(),
+                params);
     }
 
-    private void record(String template, UUID listingId, UUID ownerId, String title, String city,
-            Instant expiresAt) {
+    /**
+     * A listing went live for the first time (BE1-19), inside the publish
+     * transaction. Once per listing: a repost or a moderator's restore is not news.
+     *
+     * @param listingPath the public page, {@code /properties/{slug}-{ref}}
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void live(Property property, String listingPath) {
+        Map<String, String> params = params(property.getId(), property.getTitle(), property.getCity(),
+                property.getPublicRef());
+        if (listingPath != null) {
+            params.put("listingUrl", listingPath);
+        }
+        record(TEMPLATE_LIVE, property.getId(), property.getOwnerId(), "live", params);
+    }
+
+    private static Map<String, String> params(UUID listingId, String title, String city, String ref) {
         Map<String, String> params = new LinkedHashMap<>();
         params.put("listingId", listingId.toString());
         params.put("listingTitle", title);
         if (city != null) {
             params.put("city", city);
         }
-        params.put("expiresAt", expiresAt.toString());
-        params.put("expiresOn", DAY.format(expiresAt));
+        if (ref != null) {
+            params.put("ref", ref);
+        }
         // A site path, never an absolute URL: a notification can only send the
         // seller somewhere on Nivas.
         params.put("url", "/dashboard/listings/" + listingId);
-        String dedupeKey = "listing:" + listingId + ":" + template.substring(template.indexOf('.') + 1) + ":"
-                + expiresAt.toEpochMilli();
-        outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, listingId.toString(), 0,
-                new NotificationRequested(dedupeKey, template, ownerId, null, "IN_APP", params));
+        return params;
     }
+
+    private static void dated(Map<String, String> params, Instant expiresAt) {
+        params.put("expiresAt", expiresAt.toString());
+        params.put("expiresOn", DAY.format(expiresAt));
+    }
+
+    /**
+     * In the app and by email (§3.17.4: LISTING_UPDATES, which the seller can
+     * turn off for email). Each channel has its own dedupe key, built from the
+     * listing and what the notice is about, so a re-run repeats neither.
+     */
+    private void record(String template, UUID listingId, UUID ownerId, String about, Map<String, String> params) {
+        String dedupeKey = "listing:" + listingId + ":" + about;
+        for (String channel : CHANNELS) {
+            String key = "IN_APP".equals(channel) ? dedupeKey : dedupeKey + ":" + channel.toLowerCase(Locale.ROOT);
+            outbox.record(Topics.NOTIFICATION, EventTypes.NOTIFICATION_REQUESTED, listingId.toString(), 0,
+                    new NotificationRequested(key, template, ownerId, null, channel, Map.copyOf(params)));
+        }
+    }
+
+    private static final List<String> CHANNELS = List.of("IN_APP", "EMAIL");
 }

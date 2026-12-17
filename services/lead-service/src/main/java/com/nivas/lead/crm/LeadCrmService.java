@@ -130,8 +130,33 @@ public class LeadCrmService {
 
     static List<Object> exportRow(Lead lead) {
         return java.util.Arrays.asList(lead.getId(), lead.getListing().getId(), lead.getListing().getTitle(),
-                lead.getName(), lead.getEmail(), lead.getPhone(), lead.getMessage(), lead.getStatus(),
+                lead.getName(), lead.getEmail(), exportPhone(lead.getPhone()), lead.getMessage(), lead.getStatus(),
                 lead.getSource(), lead.getCreatedAt(), lead.getFirstRespondedAt(), lead.getFollowUpAt());
+    }
+
+    /**
+     * An Indian mobile as an enquirer types it: ten digits from 6 to 9, after
+     * nothing, {@code 91} or {@code +91}. A leading {@code 0} is not taken: with
+     * it, {@code 080 4123 4567} (a Bengaluru landline) would read as a mobile.
+     */
+    private static final java.util.regex.Pattern INDIAN_MOBILE = java.util.regex.Pattern
+            .compile("(?:\\+?91)?([6-9][0-9]{4})([0-9]{5})");
+
+    /**
+     * PM-SELLER-07: one format for every lead phone, the one the web CRM shows,
+     * {@code +91 98765 00011}, whether the enquirer typed {@code 9876500011},
+     * {@code 919876500011} or {@code +919876500011}. Anything else (a landline,
+     * a foreign number) is left as typed. {@link Csv#cell} still prefixes the
+     * leading {@code +} with a quote, so a spreadsheet reads it as text rather
+     * than as a formula.
+     */
+    static String exportPhone(String stored) {
+        if (stored == null || stored.isBlank()) {
+            return stored;
+        }
+        String compact = stored.replaceAll("[\\s().-]", "");
+        java.util.regex.Matcher mobile = INDIAN_MOBILE.matcher(compact);
+        return mobile.matches() ? "+91 " + mobile.group(1) + " " + mobile.group(2) : stored.strip();
     }
 
     private Lead ownedLead(UUID leadId, AppUserPrincipal principal) {

@@ -73,15 +73,27 @@ public class PaymentOrder extends AuditableEntity {
     @Column(name = "buyer_state", length = 80)
     private String buyerState;
 
+    /**
+     * GA's client id from the buyer's browser, sent at checkout only with
+     * analytics consent (BE2-26); used for the server-side purchase and
+     * nothing else.
+     */
+    @Column(name = "ga_client_id", length = 64)
+    private String gaClientId;
+
     @Column(name = "currency", nullable = false, length = 3)
     private String currency = "INR";
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 16)
-    private OrderStatus status = OrderStatus.CREATED;
+    private OrderStatus status = OrderStatus.PENDING;
 
     @Column(name = "gateway", nullable = false, length = 24)
     private String gateway;
+
+    /** The buyer's Idempotency-Key for the checkout that created it (BE2-08). */
+    @Column(name = "idempotency_key", length = 80)
+    private String idempotencyKey;
 
     @Column(name = "gateway_order_id", length = 120)
     private String gatewayOrderId;
@@ -100,6 +112,14 @@ public class PaymentOrder extends AuditableEntity {
 
     @Column(name = "refunded_at")
     private Instant refundedAt;
+
+    /** Unpaid past this, the order expires (checkout time + NIVAS_ORDER_PENDING_TTL). */
+    @Column(name = "expires_at", nullable = false)
+    private Instant expiresAt;
+
+    /** The order this one retried, if any. */
+    @Column(name = "retry_of")
+    private UUID retryOf;
 
     protected PaymentOrder() {
         // for JPA
@@ -131,6 +151,68 @@ public class PaymentOrder extends AuditableEntity {
         this.couponCode = couponCode;
         this.discountPaise = discountPaise;
         this.amountPaise = listPricePaise - discountPaise;
+    }
+
+    public void expiresAt(Instant when) {
+        this.expiresAt = when;
+    }
+
+    public void retries(UUID earlierOrderId) {
+        this.retryOf = earlierOrderId;
+    }
+
+    public void useGaClientId(String clientId) {
+        this.gaClientId = clientId;
+    }
+
+    /** Unpaid past its time. A PENDING or FAILED order expires. */
+    public boolean expire() {
+        if (status != OrderStatus.PENDING && status != OrderStatus.FAILED) {
+            return false;
+        }
+        this.status = OrderStatus.EXPIRED;
+        this.failureReason = "expired";
+        return true;
+    }
+
+    /** The buyer gave up. Only a PENDING order can be cancelled. */
+    public boolean cancel() {
+        if (status != OrderStatus.PENDING) {
+            return false;
+        }
+        this.status = OrderStatus.CANCELLED;
+        this.failureReason = "cancelled";
+        return true;
+    }
+
+    /**
+     * The buyer started again from this order with {@code /retry} (B2-W2-1).
+     * A FAILED order is still payable on its provider order, so it is closed
+     * here: any capture after this is a late capture and is refunded. EXPIRED
+     * and CANCELLED are closed already.
+     *
+     * @return whether this changed the order
+     */
+    public boolean supersede() {
+        if (status != OrderStatus.FAILED) {
+            return false;
+        }
+        this.status = OrderStatus.CANCELLED;
+        this.failureReason = "retried";
+        return true;
+    }
+
+    /**
+     * Money arrived for an order that had already expired or been cancelled:
+     * it is owed back (tech-design §A5.3).
+     */
+    public void markLateCapture(String gatewayPaymentId) {
+        if (!status.canTransitionTo(OrderStatus.REFUND_DUE)) {
+            throw new IllegalStateException("A " + status + " order cannot owe a refund for a late capture");
+        }
+        this.status = OrderStatus.REFUND_DUE;
+        this.gatewayPaymentId = gatewayPaymentId;
+        this.failureReason = "late_capture";
     }
 
     public void attachGatewayOrder(String gatewayOrderId) {
@@ -189,6 +271,14 @@ public class PaymentOrder extends AuditableEntity {
         this.refundedAt = when;
     }
 
+    public Instant getExpiresAt() {
+        return expiresAt;
+    }
+
+    public UUID getRetryOf() {
+        return retryOf;
+    }
+
     public String getGatewayRefundId() {
         return gatewayRefundId;
     }
@@ -229,6 +319,10 @@ public class PaymentOrder extends AuditableEntity {
         return buyerState;
     }
 
+    public String getGaClientId() {
+        return gaClientId;
+    }
+
     public SalesPackage getSalesPackage() {
         return salesPackage;
     }
@@ -255,6 +349,14 @@ public class PaymentOrder extends AuditableEntity {
 
     public String getGateway() {
         return gateway;
+    }
+
+    public void useIdempotencyKey(String key) {
+        this.idempotencyKey = key;
+    }
+
+    public String getIdempotencyKey() {
+        return idempotencyKey;
     }
 
     public String getGatewayOrderId() {

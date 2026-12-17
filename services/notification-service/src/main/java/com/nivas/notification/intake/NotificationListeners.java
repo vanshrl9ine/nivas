@@ -22,6 +22,9 @@ import com.nivas.notification.NotificationChannel;
 import com.nivas.notification.delivery.DeliveryDispatcher;
 import com.nivas.notification.delivery.DeliveryLog;
 import com.nivas.notification.delivery.RecipientContacts;
+import com.nivas.notification.preferences.NotificationPreferences;
+import com.nivas.notification.template.TemplateRegistry;
+import com.nivas.notification.whatsapp.WhatsAppSender;
 
 /**
  * Turns {@code notification.requested} commands into deliveries.
@@ -51,9 +54,14 @@ public class NotificationListeners {
     private final DeliveryLog deliveries;
     private final DeliveryDispatcher dispatcher;
     private final RecipientContacts contacts;
+    private final NotificationPreferences preferences;
+    private final WhatsAppSender whatsApp;
 
     public NotificationListeners(EventCodec codec, InboxGuard inbox, DeliveryLog deliveries,
-            DeliveryDispatcher dispatcher, RecipientContacts contacts) {
+            DeliveryDispatcher dispatcher, RecipientContacts contacts, NotificationPreferences preferences,
+            WhatsAppSender whatsApp) {
+        this.preferences = preferences;
+        this.whatsApp = whatsApp;
         this.codec = codec;
         this.inbox = inbox;
         this.deliveries = deliveries;
@@ -89,6 +97,15 @@ public class NotificationListeners {
                 : "event:" + event.eventId();
         String template = request.template() == null ? "unknown" : request.template();
 
+        // BE3-17: the recipient's preferences for this template's category and channel.
+        // BE3-20: WhatsApp also only while it is switched on with an approved template.
+        boolean wanted = preferences.allows(request.recipientId(), TemplateRegistry.category(template), channel);
+        if (!wanted || channel == NotificationChannel.WHATSAPP && !whatsApp.canSend(template)) {
+            deliveries.enqueueSkipped(dedupeKey, template, channel, request.recipientId(), event.eventId());
+            log.debug("Notification {} ({}) on {} skipped: {}", dedupeKey, template, channel,
+                    wanted ? "the channel is off" : "turned off by the recipient");
+            return;
+        }
         Optional<UUID> created = deliveries.enqueue(dedupeKey, template, channel, request.recipientId(),
                 request.address(), request.params(), event.eventId());
         if (created.isEmpty()) {

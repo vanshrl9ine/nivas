@@ -18,6 +18,8 @@ spring:
       ddl-auto: validate
   flyway:
     locations: classpath:db/messaging,classpath:db/migration
+    # V1_1 (review B3-W2-1) arrived after V2/V3 were applied on wave-2 databases.
+    out-of-order: true
   data:
     redis:
       host: ${NIVAS_REDIS_HOST:localhost}
@@ -68,6 +70,10 @@ nivas:
   security:
     issuer: nivas
     jwk-set-uri: ${NIVAS_JWKS_URI:http://localhost:8081/.well-known/jwks.json}
+  # Signed-token purposes this service signs or checks (commons SignedTokens):
+  # with NIVAS_ENV=production each needs its secret set, or start-up fails.
+  tokens:
+    required-purposes: unsub
   cache:
     default-ttl: 60s
     ttls:
@@ -87,6 +93,11 @@ nivas:
     alert-interval: PT5M
     max-alerts-per-user-per-day: 10
     instant-alert-max-age: PT1H
+    # DAILY digests on every run, WEEKLY on the run that falls on the weekly
+    # day (BE3-10, T-15). Spring cron with seconds, in alert-digest-zone.
+    alert-digest-cron: ${NIVAS_ALERT_DIGEST_CRON:0 0 8 * * *}
+    alert-digest-zone: Asia/Kolkata
+    alert-weekly-day: ${NIVAS_ALERT_WEEKLY_DAY:MONDAY}
 
 springdoc:
   swagger-ui:

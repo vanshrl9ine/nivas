@@ -13,8 +13,10 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.nivas.common.Slugs;
 import com.nivas.contracts.events.LeadEvent;
 import com.nivas.contracts.events.ListingSnapshot;
+import com.nivas.contracts.listing.PropertyStatus;
 
 /**
  * The write side of the analytics read model.
@@ -42,10 +44,12 @@ public class FactsWriter {
         return jdbc.sql("""
                 INSERT INTO listing_facts (listing_id, owner_id, status, title, listing_type, property_type,
                         bedrooms, city, locality_id, locality_name, area_sqft, price, price_per_sqft,
-                        quality_score, verified, view_count, published_at, listing_created_at, version, updated_at)
+                        quality_score, verified, view_count, published_at, listing_created_at, version, updated_at,
+                        ref, slug, city_slug)
                 VALUES (:id, :ownerId, :status, :title, :listingType, :propertyType,
                         :bedrooms, :city, :localityId, :localityName, :area, :price, :pricePerSqft,
-                        :quality, :verified, :viewCount, :publishedAt, :createdAt, :version, now())
+                        :quality, :verified, :viewCount, :publishedAt, :createdAt, :version, now(),
+                        :ref, :slug, :citySlug)
                 ON CONFLICT (listing_id) DO UPDATE SET
                         owner_id = EXCLUDED.owner_id,
                         status = EXCLUDED.status,
@@ -65,7 +69,10 @@ public class FactsWriter {
                         published_at = EXCLUDED.published_at,
                         listing_created_at = EXCLUDED.listing_created_at,
                         version = EXCLUDED.version,
-                        updated_at = now()
+                        updated_at = now(),
+                        ref = EXCLUDED.ref,
+                        slug = EXCLUDED.slug,
+                        city_slug = EXCLUDED.city_slug
                 -- Strictly newer only. The same version arriving twice (an index
                 -- rebuild republishes snapshots) carries the same state, and an
                 -- older one arriving late must not undo a newer one.
@@ -90,7 +97,53 @@ public class FactsWriter {
                 .param("publishedAt", timestamp(s.publishedAt()))
                 .param("createdAt", timestamp(s.createdAt()))
                 .param("version", s.version())
+                .param("ref", s.ref())
+                .param("slug", slugOf(s))
+                .param("citySlug", citySlugOf(s))
                 .update() == 1;
+    }
+
+    /**
+     * Whether the listing could be served on the snapshot's day (IST), for the
+     * delivery report (BE2-16). Every snapshot writes its day; a later version
+     * on the same day wins, so a listing closed in the afternoon reads as not
+     * eligible that day.
+     */
+    public void recordStatusDay(ListingSnapshot s, LocalDate day) {
+        jdbc.sql("""
+                INSERT INTO listing_status_days (listing_id, day, eligible, version)
+                VALUES (:id, :day, :eligible, :version)
+                ON CONFLICT (listing_id, day) DO UPDATE SET eligible = EXCLUDED.eligible, version = EXCLUDED.version
+                WHERE listing_status_days.version <= EXCLUDED.version
+                """)
+                .param("id", s.id())
+                .param("day", day)
+                .param("eligible", s.status() == PropertyStatus.ACTIVE)
+                .param("version", s.version())
+                .update();
+    }
+
+    /** The city slug, derived from the city name until listing-service sends it (BE1-02). */
+    static String citySlugOf(ListingSnapshot s) {
+        if (s.citySlug() != null && !s.citySlug().isBlank()) {
+            return s.citySlug();
+        }
+        String derived = Slugs.slugify(s.city());
+        return derived.isEmpty() ? null : derived;
+    }
+
+    /** The URL slug, derived the way listing-service makes it until it is sent. */
+    static String slugOf(ListingSnapshot s) {
+        if (s.slug() != null && !s.slug().isBlank()) {
+            return s.slug();
+        }
+        String citySlug = citySlugOf(s);
+        String localityUrlSlug = s.localityUrlSlug();
+        if (localityUrlSlug == null && s.localitySlug() != null && citySlug != null
+                && s.localitySlug().startsWith(citySlug + "-")) {
+            localityUrlSlug = s.localitySlug().substring(citySlug.length() + 1);
+        }
+        return Slugs.listingSlug(s.bedrooms(), s.propertyType(), s.listingType(), localityUrlSlug, citySlug);
     }
 
     public void countView(UUID listingId, UUID ownerId, LocalDate day) {
@@ -127,9 +180,9 @@ public class FactsWriter {
         Instant createdAt = lead.createdAt() != null ? lead.createdAt() : occurredAt;
         boolean inserted = jdbc.sql("""
                 INSERT INTO lead_facts (lead_id, listing_id, owner_id, status, created_at, first_responded_at,
-                        last_event_at, last_version)
+                        last_event_at, last_version, source)
                 VALUES (:leadId, :listingId, :ownerId, :status, :createdAt, :firstRespondedAt, :occurredAt,
-                        :version)
+                        :version, :source)
                 ON CONFLICT (lead_id) DO NOTHING
                 """)
                 .param("leadId", lead.leadId())
@@ -140,6 +193,8 @@ public class FactsWriter {
                 .param("firstRespondedAt", timestamp(lead.firstRespondedAt()))
                 .param("occurredAt", timestamp(occurredAt))
                 .param("version", lead.version())
+                // How it was made (BE2-28): an enquiry or a contact reveal.
+                .param("source", lead.source().name())
                 .update() == 1;
 
         if (inserted) {

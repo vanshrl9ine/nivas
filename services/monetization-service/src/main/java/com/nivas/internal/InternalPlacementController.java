@@ -40,24 +40,31 @@ public class InternalPlacementController {
      * What search-service renders on the home pages: the listings holding a
      * surface today, best slot first, minus listings that are no longer live.
      *
-     * @param scope the city (display name is fine, keys are normalised); omit
+     * @param scope the city slug, or the global locality slug for locality
+     *              surfaces (a display name is normalised to its slug); omit
      *              for national surfaces
      */
     @GetMapping("/live")
     public LivePlacements live(@RequestParam Surface surface, @RequestParam(required = false) String scope) {
         LocalDate today = placements.today();
-        String effectiveScope = scope == null || scope.isBlank() ? null : scope.trim();
+        // Keys are slugs (BE2-14): "Bengaluru" and "bengaluru" read the same
+        // partition, and the answer names the key that was read.
+        String key = scope == null || scope.isBlank() ? null : surface.scopeKey(scope);
+        String effectiveScope = key == null || key.isEmpty() ? null : key;
 
         // A scoped surface with no scope has no partition to read; answer empty
         // rather than reading the "" partition, which belongs to nobody.
-        List<UUID> ids = surface.isScoped() && effectiveScope == null
+        List<Placement> servable = surface.isScoped() && effectiveScope == null
                 ? List.of()
-                : placements.servableListingIds(surface, effectiveScope, today);
+                : placements.servable(surface, effectiveScope, today);
+
+        List<UUID> ids = servable.stream().map(Placement::getPropertyId).distinct().toList();
+        List<LivePlacement> slots = servable.stream().map(LivePlacement::from).toList();
 
         boolean takenOver = surface == Surface.CITY_HOME_HERO && effectiveScope != null
                 && placements.isTakenOver(effectiveScope, today);
 
-        return new LivePlacements(surface.name(), effectiveScope, ids, takenOver);
+        return new LivePlacements(surface.name(), effectiveScope, ids, slots, takenOver);
     }
 
     /** The placements panel in seller analytics: what a listing currently holds. */
@@ -68,7 +75,21 @@ public class InternalPlacementController {
                 .toList();
     }
 
-    public record LivePlacements(String surface, String scope, List<UUID> listingIds, boolean takenOver) {
+    /**
+     * {@code listingIds} is kept for callers written before {@code placements}
+     * existed (backward compatible, §3.10): distinct listings in slot order.
+     */
+    public record LivePlacements(String surface, String scope, List<UUID> listingIds,
+            List<LivePlacement> placements, boolean takenOver) {
+    }
+
+    /** One sold slot being served today; {@code endsOn} is exclusive, as booked. */
+    public record LivePlacement(UUID placementId, UUID listingId, short slotIndex, LocalDate endsOn) {
+
+        static LivePlacement from(Placement placement) {
+            return new LivePlacement(placement.getId(), placement.getPropertyId(), placement.getSlotIndex(),
+                    placement.getEndsOn());
+        }
     }
 
     public record ListingPlacement(String surface, String scopeKey, short slotIndex, LocalDate startsOn,

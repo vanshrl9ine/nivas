@@ -44,8 +44,53 @@ public class ListingRef {
     @Column(name = "version", nullable = false)
     private long version;
 
+    /** {@code OWNER} or {@code AGENT} as published; null until an event carries it. */
+    @Column(name = "seller_type", length = 16)
+    private String sellerType;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    // Public display fields for "My enquiries" (BE3-14).
+    @Column(name = "ref", length = 16)
+    private String ref;
+
+    @Column(name = "slug", length = 200)
+    private String slug;
+
+    @Column(name = "locality_name", length = 120)
+    private String localityName;
+
+    @Column(name = "price", precision = 14, scale = 2)
+    private java.math.BigDecimal price;
+
+    @Column(name = "cover_image_url", length = 500)
+    private String coverImageUrl;
+
+    public String getRef() {
+        return ref;
+    }
+
+    public String getSlug() {
+        return slug;
+    }
+
+    public String getLocalityName() {
+        return localityName;
+    }
+
+    public java.math.BigDecimal getPrice() {
+        return price;
+    }
+
+    public String getCoverImageUrl() {
+        return coverImageUrl;
+    }
+
+    /** Shown in search and enquirable right now. */
+    public boolean isLive() {
+        return isEnquirable();
+    }
 
     protected ListingRef() {
         // for JPA
@@ -73,6 +118,10 @@ public class ListingRef {
 
     public long getVersion() {
         return version;
+    }
+
+    public String getSellerType() {
+        return sellerType;
     }
 
     public boolean isOwnedBy(UUID userId) {

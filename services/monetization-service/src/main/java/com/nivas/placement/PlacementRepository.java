@@ -38,13 +38,16 @@ public interface PlacementRepository extends JpaRepository<Placement, UUID> {
      * What is live on a surface right now, best slot first.
      *
      * <p>Drives the home pages. Ordering by slot index means slot 0 is the top
-     * position, which is what the hero and the first featured card use.
+     * position, which is what the hero and the first featured card use. A
+     * placement paused by a review hold keeps its slot but is not served
+     * (DEC-96).
      */
     @Query(value = """
             SELECT * FROM placements
             WHERE surface = :surface
               AND scope_key = :scopeKey
               AND status = 'ACTIVE'
+              AND paused_from IS NULL
               AND period @> CAST(:onDay AS date)
             ORDER BY slot_index
             """, nativeQuery = true)
@@ -55,6 +58,9 @@ public interface PlacementRepository extends JpaRepository<Placement, UUID> {
     List<Placement> findByPropertyIdAndStatus(UUID propertyId, PlacementStatus status);
 
     List<Placement> findByOrderId(UUID orderId);
+
+    /** A listing's placements paused by a review hold, whatever their status now (DEC-96). */
+    List<Placement> findByPropertyIdAndPausedFromIsNotNull(UUID propertyId);
 
     long countBySurfaceAndScopeKeyAndStatus(Surface surface, String scopeKey, PlacementStatus status);
 

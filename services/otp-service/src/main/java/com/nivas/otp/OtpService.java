@@ -5,6 +5,7 @@ import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -59,9 +60,11 @@ public class OtpService {
     private final DefaultRedisScript<List> verifyScript;
     private final DefaultRedisScript<List> unissueScript;
     private final MeterRegistry meters;
+    private final NotificationClient notifications;
 
     public OtpService(StringRedisTemplate redis, KafkaTemplate<String, String> kafka, EventCodec codec,
-            OtpProperties properties, MeterRegistry meters) {
+            OtpProperties properties, MeterRegistry meters, NotificationClient notifications) {
+        this.notifications = notifications;
         this.redis = redis;
         this.kafka = kafka;
         this.codec = codec;
@@ -76,7 +79,7 @@ public class OtpService {
     public Issued issue(OtpPurpose purpose, String address, String channel) {
         // Locale.ROOT: with the JVM default, a host set to e.g. mr-IN or ar-EG
         // formats the code in that script's digits, which no caller can send back.
-        String code = String.format(java.util.Locale.ROOT, "%06d", RANDOM.nextInt(1_000_000));
+        String code = String.format(Locale.ROOT, "%06d", RANDOM.nextInt(1_000_000));
         String codeKey = codeKey(purpose, address);
         String cooldownKey = PREFIX + "cooldown:" + purpose + ":" + address;
         List<String> keys = List.of(codeKey, cooldownKey, PREFIX + "quota:h:" + address, PREFIX + "quota:d:" + address);
@@ -98,8 +101,27 @@ public class OtpService {
                     Duration.ofSeconds(retryAfter));
         }
 
+        // The code and the limits are reserved first, in one atomic step, and
+        // given back if the code does not go out. Net effect: only a code that
+        // was sent is stored and counted (backlog §3.17.1), and two concurrent
+        // requests still cannot both pass the cooldown.
         try {
             deliver(purpose, address, channel, code);
+        } catch (NotificationClient.Refused refused) {
+            redis.execute(unissueScript, keys, digest);
+            meters.counter("nivas.otp.refused", "reason", refused.destinationLimited() ? "destination_limited"
+                    : refused.channelUnavailable() ? "channel_unavailable" : "sms_unavailable").increment();
+            if (refused.channelUnavailable()) {
+                throw new ChannelUnavailableException();
+            }
+            if (refused.destinationLimited()) {
+                throw new RateLimitExceededException(
+                        "Too many messages to this number. Try again in %d seconds.".formatted(
+                                Math.max(1, refused.retryAfter().toSeconds())),
+                        refused.retryAfter());
+            }
+            log.warn("OTP for {} not sent: {}", purpose, refused.getMessage());
+            throw new SmsUnavailableException();
         } catch (RuntimeException ex) {
             // Compensate: a code nobody received must not sit there blocking a
             // retry behind the cooldown, nor use up a place in the quota.
@@ -123,15 +145,24 @@ public class OtpService {
         return new Verification(outcome == 1, (int) remaining);
     }
 
-    private void deliver(OtpPurpose purpose, String address, String channel, String code) throws RuntimeException {
-        NotificationRequested request = new NotificationRequested(
-                "otp:" + purpose + ":" + address + ":" + UUID.randomUUID(),
-                "otp." + purpose.name().toLowerCase(),
-                null,
-                address,
-                channel == null ? "SMS" : channel,
+    /**
+     * SMS (the default) and WhatsApp (BE3-20) go synchronously through
+     * notification-service, which answers only once the provider has the
+     * message, or 400 channel_unavailable while WhatsApp is off. EMAIL keeps the
+     * asynchronous Kafka path: an email provider's answer says nothing about
+     * arrival anyway.
+     */
+    private void deliver(OtpPurpose purpose, String address, String channel, String code) {
+        String resolved = channel == null || channel.isBlank() ? "SMS" : channel.trim().toUpperCase(Locale.ROOT);
+        // No address in the key: the delivery log has the address already.
+        String dedupeKey = "otp:" + purpose + ":" + UUID.randomUUID();
+        if ("SMS".equals(resolved) || "WHATSAPP".equals(resolved)) {
+            notifications.sendOtp(purpose, resolved, address, code, dedupeKey, properties.codeTtl().toMinutes());
+            return;
+        }
+        NotificationRequested request = new NotificationRequested(dedupeKey, template(purpose), null, address,
+                resolved,
                 Map.of("code", code, "expiresInMinutes", Long.toString(properties.codeTtl().toMinutes())));
-
         // Sent synchronously: there is no database to put an outbox in, and the
         // caller has to know now whether the code is on its way.
         try {
@@ -144,6 +175,11 @@ public class OtpService {
         } catch (Exception ex) {
             throw new IllegalStateException(ex);
         }
+    }
+
+    /** The notification template for a purpose (backlog §3.17.4): otp.sign_in, otp.verify_phone, otp.lead_contact. */
+    static String template(OtpPurpose purpose) {
+        return "otp." + NotificationClient.wireName(purpose).toLowerCase(Locale.ROOT);
     }
 
     String digest(OtpPurpose purpose, String address, String code) {

@@ -1,0 +1,12 @@
+# DEC-76: every test context names its environment, so development fallbacks
+# (dev token and client secrets, logging SMS, the admin email waiver) apply
+# because NIVAS_ENV says "test", never because it was left unset. Loaded in
+# addition to the main application.yml (config/ wins); a test that needs
+# production sets nivas.env itself.
+nivas:
+  env: test
+  # DEC-108 b: never the shared stack's identity on 8081. Tests that exercise the
+  # phone check point this at their own stub; elsewhere nothing answers, which
+  # reads as "not verified" (fail closed), the same as before the check existed.
+  services:
+    identity: http://127.0.0.1:1

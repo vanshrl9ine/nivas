@@ -32,6 +32,26 @@ public class SellerProfile {
     @Column(name = "role", nullable = false, length = 16)
     private String role;
 
+    /**
+     * OWNER or AGENT as buyers see it. Follows the role, except that ADMIN
+     * leaves it as it was: an admin who also sells keeps their seller type, and
+     * no public payload ever says ADMIN.
+     */
+    @Column(name = "seller_type", length = 8)
+    private String sellerType;
+
+    @Column(name = "phone_verified", nullable = false)
+    private boolean phoneVerified;
+
+    @Column(name = "agency_name", length = 160)
+    private String agencyName;
+
+    @Column(name = "agent_rera_number", length = 64)
+    private String agentReraNumber;
+
+    @Column(name = "agent_rera_state", length = 80)
+    private String agentReraState;
+
     @Column(name = "source_version", nullable = false)
     private long sourceVersion;
 
@@ -46,14 +66,29 @@ public class SellerProfile {
         this.sourceVersion = -1;
     }
 
-    /** @return false when the event is older than the copy already held */
+    /** {@link #apply(String, String, String, long, boolean, String, String, String)} without the public details. */
     public boolean apply(String fullName, String phone, String role, long version) {
+        return apply(fullName, phone, role, version, false, null, null, null);
+    }
+
+    /** @return false when the event is older than the copy already held */
+    public boolean apply(String fullName, String phone, String role, long version, boolean phoneVerified,
+            String agencyName, String agentReraNumber, String agentReraState) {
         if (version < sourceVersion) {
             return false;
         }
         this.fullName = fullName;
         this.phone = phone;
         this.role = role;
+        if ("AGENT".equals(role)) {
+            this.sellerType = "AGENT";
+        } else if (!"ADMIN".equals(role) || this.sellerType == null) {
+            this.sellerType = "OWNER";
+        }
+        this.phoneVerified = phoneVerified;
+        this.agencyName = agencyName;
+        this.agentReraNumber = agentReraNumber;
+        this.agentReraState = agentReraState;
         this.sourceVersion = version;
         this.updatedAt = Instant.now();
         return true;
@@ -73,5 +108,32 @@ public class SellerProfile {
 
     public String getRole() {
         return role;
+    }
+
+    public boolean isPhoneVerified() {
+        return phoneVerified;
+    }
+
+    public String getAgencyName() {
+        return agencyName;
+    }
+
+    public String getAgentReraNumber() {
+        return agentReraNumber;
+    }
+
+    public String getAgentReraState() {
+        return agentReraState;
+    }
+
+    /** OWNER or AGENT; never ADMIN. */
+    public com.nivas.contracts.listing.SellerType getSellerType() {
+        return "AGENT".equals(sellerType) ? com.nivas.contracts.listing.SellerType.AGENT
+                : com.nivas.contracts.listing.SellerType.OWNER;
+    }
+
+    /** The identity event version this replica row was last built from. */
+    public long getSourceVersion() {
+        return sourceVersion;
     }
 }

@@ -5,10 +5,12 @@ import com.nivas.contracts.listing.ListingType;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.springframework.stereotype.Component;
 
+import com.nivas.common.Slugs;
 import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.search.dto.SearchDtos.SearchRequest;
 import com.nivas.search.dto.SearchDtos.SortOption;
@@ -16,6 +18,7 @@ import com.nivas.search.dto.SearchDtos.SortOption;
 import co.elastic.clients.elasticsearch._types.DistanceUnit;
 import co.elastic.clients.elasticsearch._types.FieldValue;
 import co.elastic.clients.elasticsearch._types.GeoDistanceType;
+import co.elastic.clients.elasticsearch._types.GeoShapeRelation;
 import co.elastic.clients.elasticsearch._types.SortOptions;
 import co.elastic.clients.elasticsearch._types.SortOrder;
 import co.elastic.clients.elasticsearch._types.Time;
@@ -27,6 +30,7 @@ import co.elastic.clients.elasticsearch._types.query_dsl.FunctionScore;
 import co.elastic.clients.elasticsearch._types.query_dsl.FunctionScoreMode;
 import co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import co.elastic.clients.elasticsearch._types.query_dsl.TextQueryType;
+import co.elastic.clients.json.JsonData;
 
 /**
  * Turns a {@link SearchRequest} into an Elasticsearch query.
@@ -58,6 +62,15 @@ public class PropertyQueryBuilder {
             "description");
 
     private static final int MAX_FACET_BUCKETS = 20;
+
+    /** A city can have many more localities than other facets have values. */
+    private static final int MAX_LOCALITY_BUCKETS = 100;
+
+    /** Facet keyed by global locality slug, with {@code urlSlug} and the name (backlog §3.4). */
+    public static final String LOCALITIES_FACET = "localities";
+    public static final String PRICE_MEDIAN = "priceMedian";
+    static final String LOCALITY_URL_SLUG = "urlSlug";
+    static final String LOCALITY_NAME = "name";
 
     /** Bedrooms at or above this are bucketed together — "4 BHK" means "4+". */
     private static final short BEDROOM_CAP = 4;
@@ -161,7 +174,10 @@ public class PropertyQueryBuilder {
             filters.add(termQuery("listingType", request.listingType().name()));
         }
         if (request.city() != null && !request.city().isBlank()) {
-            filters.add(termQuery("city", request.city().trim().toLowerCase()));
+            filters.add(cityFilter(request.city()));
+        }
+        if (request.sellerType() != null) {
+            filters.add(termQuery("sellerType", request.sellerType().name()));
         }
         if (notEmpty(request.localitySlugs())) {
             filters.add(termsQuery("localitySlug", request.localitySlugs()));
@@ -322,8 +338,48 @@ public class PropertyQueryBuilder {
         } else if (request.hasGeoPoint()) {
             filters.add(geoDistanceFilter(request));
         }
+        // A drawn area narrows whatever else applies, a box included (BE2-27).
+        if (request.hasPolygon()) {
+            filters.add(polygonFilter(request.polygonVertices()));
+        }
 
         return filters;
+    }
+
+    /**
+     * Listings inside a drawn polygon: a {@code geo_shape} query against the
+     * {@code geo_point} field (the {@code geo_polygon} query is gone from
+     * Elasticsearch 9). GeoJSON order is lon, lat, and the ring is closed here.
+     */
+    public static Query polygonFilter(List<double[]> vertices) {
+        List<List<Double>> ring = new ArrayList<>(vertices.size() + 1);
+        vertices.forEach(v -> ring.add(List.of(v[1], v[0])));
+        ring.add(List.of(vertices.getFirst()[1], vertices.getFirst()[0]));
+        Map<String, Object> shape = Map.of("type", "polygon", "coordinates", List.of(ring));
+        return Query.of(q -> q.geoShape(g -> g
+                .field("location")
+                .shape(sh -> sh.shape(JsonData.of(shape)).relation(GeoShapeRelation.Intersects))));
+    }
+
+    /**
+     * A city given as a slug or a name, in any letter case.
+     *
+     * <p>Matches the canonical slug or the lowercased display name, so
+     * {@code bengaluru}, {@code Bengaluru} and {@code BENGALURU} return the same
+     * listings, and so does a document indexed before listing-service sent a
+     * city slug. An alias ({@code bangalore}) is resolved to its canonical slug
+     * by the caller before the query is built.
+     */
+    public Query cityFilter(String city) {
+        String raw = city.trim();
+        String slug = Slugs.slugify(raw);
+        Query byName = termQuery("city", raw.toLowerCase(Locale.ROOT));
+        if (slug.isEmpty()) {
+            return byName;
+        }
+        return Query.of(q -> q.bool(b -> b
+                .should(termQuery("citySlug", slug), byName)
+                .minimumShouldMatch("1")));
     }
 
     /**
@@ -422,13 +478,27 @@ public class PropertyQueryBuilder {
         aggregations.put("bedrooms", termsAgg("bedrooms"));
         aggregations.put("furnishing", termsAgg("furnishing"));
         aggregations.put("localityName", termsAgg("localityName"));
+        aggregations.put(LOCALITIES_FACET, localitiesAgg());
         aggregations.put("amenities", termsAgg("amenities"));
         aggregations.put("verified", termsAgg("verified"));
 
         // Powers the price histogram in the filter panel.
         aggregations.put("priceStats", Aggregation.of(a -> a.stats(s -> s.field("price"))));
+        // The mean misleads on skewed prices; the page shows the median.
+        aggregations.put(PRICE_MEDIAN, Aggregation.of(a -> a.percentiles(p -> p.field("price").percents(50.0))));
 
         return aggregations;
+    }
+
+    /**
+     * Localities keyed by their global slug, carrying the city-relative slug and
+     * the name, so the web can link a locality chip without a lookup.
+     */
+    private static Aggregation localitiesAgg() {
+        return Aggregation.of(a -> a
+                .terms(t -> t.field("localitySlug").size(MAX_LOCALITY_BUCKETS))
+                .aggregations(LOCALITY_URL_SLUG, sub -> sub.terms(t -> t.field("localityUrlSlug").size(1)))
+                .aggregations(LOCALITY_NAME, sub -> sub.terms(t -> t.field("localityName").size(1))));
     }
 
     private static Aggregation termsAgg(String field) {

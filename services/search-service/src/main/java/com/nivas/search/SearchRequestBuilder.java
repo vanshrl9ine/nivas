@@ -38,6 +38,7 @@ public final class SearchRequestBuilder {
     private List<Furnishing> furnishing;
     private List<Amenity> amenities;
     private Boolean verifiedOnly;
+    private com.nivas.contracts.listing.SellerType sellerType;
     private java.time.Instant publishedAfter;
     private Double lat;
     private Double lon;
@@ -46,6 +47,7 @@ public final class SearchRequestBuilder {
     private Double topLeftLon;
     private Double bottomRightLat;
     private Double bottomRightLon;
+    private String polygon;
     private SortOption sort;
 
     private Short minBathrooms;
@@ -195,6 +197,12 @@ public final class SearchRequestBuilder {
         return this;
     }
 
+    /** A drawn area, "lat,lon;lat,lon;…" (BE2-27). */
+    public SearchRequestBuilder polygon(String value) {
+        this.polygon = value;
+        return this;
+    }
+
     public SearchRequest build() {
         return new SearchRequest(q, city, localitySlugs, listingType, propertyTypes,
                 minPrice, maxPrice, bedrooms, minAreaSqft, maxAreaSqft,
@@ -205,8 +213,8 @@ public final class SearchRequestBuilder {
                 possessionStatuses, tenantPreference, facings,
                 reraApprovedOnly, priceReducedOnly,
                 furnishing, amenities,
-                verifiedOnly, publishedAfter, lat, lon, radiusKm,
-                topLeftLat, topLeftLon, bottomRightLat, bottomRightLon,
+                verifiedOnly, sellerType, publishedAfter, lat, lon, radiusKm,
+                topLeftLat, topLeftLon, bottomRightLat, bottomRightLon, polygon,
                 sort, page, size);
     }
 
@@ -253,10 +261,16 @@ public final class SearchRequestBuilder {
         b.furnishing = existing.furnishing();
         b.amenities = existing.amenities();
         b.verifiedOnly = existing.verifiedOnly();
+        b.sellerType = existing.sellerType();
         b.publishedAfter = existing.publishedAfter();
         b.lat = existing.lat();
         b.lon = existing.lon();
         b.radiusKm = existing.radiusKm();
+        b.topLeftLat = existing.topLeftLat();
+        b.topLeftLon = existing.topLeftLon();
+        b.bottomRightLat = existing.bottomRightLat();
+        b.bottomRightLon = existing.bottomRightLon();
+        b.polygon = existing.polygon();
         b.sort = existing.sort();
         b.page = existing.page();
         b.size = existing.size();
@@ -335,6 +349,22 @@ public final class SearchRequestBuilder {
 
     public SearchRequestBuilder notGroundFloor(Boolean value) {
         this.notGroundFloor = value;
+        return this;
+    }
+
+    public SearchRequestBuilder sellerType(com.nivas.contracts.listing.SellerType value) {
+        this.sellerType = value;
+        return this;
+    }
+
+    public SearchRequestBuilder localitySlugs(String... values) {
+        this.localitySlugs = List.of(values);
+        return this;
+    }
+
+    public SearchRequestBuilder areaSqft(Integer min, Integer max) {
+        this.minAreaSqft = min;
+        this.maxAreaSqft = max;
         return this;
     }
 

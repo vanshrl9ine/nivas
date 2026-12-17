@@ -52,16 +52,25 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ProblemDetail> handleApiException(ApiException ex) {
         ProblemDetail problem = problem(ex.getStatus(), ex.getMessage(), ex.getCode());
         if (!ex.getErrors().isEmpty()) {
-            problem.setProperty("errors", ex.getErrors().stream()
-                    .map(error -> Map.of("field", error.field(), "message", error.message()))
-                    .toList());
+            problem.setProperty("errors", ex.getErrors().stream().map(GlobalExceptionHandler::fieldError).toList());
         }
+        ex.getExtraProperties().forEach(problem::setProperty);
 
         HttpHeaders headers = new HttpHeaders();
         if (ex instanceof RateLimitExceededException rateLimited) {
             headers.add(HttpHeaders.RETRY_AFTER, String.valueOf(rateLimited.getRetryAfter().toSeconds()));
         }
         return new ResponseEntity<>(problem, headers, ex.getStatus());
+    }
+
+    private static Map<String, String> fieldError(ApiException.FieldError error) {
+        Map<String, String> rendered = new java.util.LinkedHashMap<>();
+        rendered.put("field", error.field());
+        if (error.code() != null) {
+            rendered.put("code", error.code());
+        }
+        rendered.put("message", error.message());
+        return rendered;
     }
 
     /** Bean-validation failures on {@code @RequestBody} arguments. */

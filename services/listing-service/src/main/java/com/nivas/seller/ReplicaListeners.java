@@ -32,13 +32,15 @@ public class ReplicaListeners {
     private final InboxGuard inbox;
     private final SellerProfileRepository profiles;
     private final SellerEntitlementRepository entitlements;
+    private final com.nivas.catalog.PropertyService listings;
 
     public ReplicaListeners(EventCodec codec, InboxGuard inbox, SellerProfileRepository profiles,
-            SellerEntitlementRepository entitlements) {
+            SellerEntitlementRepository entitlements, com.nivas.catalog.PropertyService listings) {
         this.codec = codec;
         this.inbox = inbox;
         this.profiles = profiles;
         this.entitlements = entitlements;
+        this.listings = listings;
     }
 
     @KafkaListener(topics = Topics.USER, groupId = "listing-service.sellers")
@@ -50,8 +52,14 @@ public class ReplicaListeners {
         }
         UserChanged user = codec.payload(event, UserChanged.class);
         SellerProfile profile = profiles.findById(user.userId()).orElseGet(() -> new SellerProfile(user.userId()));
-        if (profile.apply(user.fullName(), user.phone(), user.role().name(), event.aggregateVersion())) {
+        if (profile.apply(user.fullName(), user.phone(), user.role().name(), event.aggregateVersion(),
+                user.phoneVerified(), user.agencyName(), user.agentReraNumber(), user.agentReraState())) {
             profiles.save(profile);
+            if (!user.enabled()) {
+                // Deactivated or deleted (B1-W2-3): nothing of theirs stays public.
+                int archived = listings.archiveAllOf(user.userId());
+                log.info("Seller {} was disabled; archived {} listing(s)", user.userId(), archived);
+            }
         }
     }
 

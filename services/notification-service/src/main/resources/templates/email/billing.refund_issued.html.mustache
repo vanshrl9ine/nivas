@@ -1,0 +1,9 @@
+<h1 style="margin:0 0 16px;font-size:20px;">Refund: {{params.packageName}}</h1>
+<p style="margin:0 0 16px;">{{params.reasonSentence}} Your payment is being refunded in full and should reach you within 5–7 working days.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 16px;font-size:14px;">
+<tr><td style="padding:4px 16px 4px 0;color:#57534e;">Plan</td><td>{{params.packageName}}</td></tr>
+{{#params.paymentAmountText}}<tr><td style="padding:4px 16px 4px 0;color:#57534e;">Refund</td><td>{{params.paymentAmountText}}</td></tr>{{/params.paymentAmountText}}
+{{#params.invoiceText}}<tr><td style="padding:4px 16px 4px 0;color:#57534e;">Refund for</td><td>invoice {{params.invoiceText}}</td></tr>{{/params.invoiceText}}
+{{^params.invoiceText}}<tr><td style="padding:4px 16px 4px 0;color:#57534e;">Refund for</td><td>your order</td></tr>{{/params.invoiceText}}
+</table>
+{{#cta}}<p style="margin:24px 0 0;"><a href="{{url}}" style="display:inline-block;padding:10px 18px;background:#b45309;color:#ffffff;text-decoration:none;border-radius:6px;">{{label}}</a></p>{{/cta}}

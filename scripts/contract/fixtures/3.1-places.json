@@ -1,0 +1,698 @@
+{
+  "formatVersion": 1,
+  "section": "3.1",
+  "title": "Places",
+  "ticket": "QA1-B",
+  "generatedBy": "python3 scripts/contract/run.py --build-fixtures",
+  "fixtures": {
+    "places.cities": {
+      "shape": "CityList",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/places/cities"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=3600",
+          "ETag": "W/\"places-v12\""
+        },
+        "body": [
+          {
+            "slug": "bengaluru",
+            "name": "Bengaluru",
+            "state": "Karnataka",
+            "latitude": 12.97,
+            "longitude": 77.59,
+            "active": true,
+            "pincodePrefixes": [
+              "560",
+              "561",
+              "562"
+            ]
+          },
+          {
+            "slug": "chennai",
+            "name": "Chennai",
+            "state": "Tamil Nadu",
+            "latitude": 13.08,
+            "longitude": 80.27,
+            "active": true,
+            "pincodePrefixes": [
+              "600",
+              "601",
+              "602",
+              "603"
+            ]
+          },
+          {
+            "slug": "delhi",
+            "name": "Delhi",
+            "state": "Delhi",
+            "latitude": 28.61,
+            "longitude": 77.21,
+            "active": true,
+            "pincodePrefixes": [
+              "110"
+            ]
+          },
+          {
+            "slug": "gurugram",
+            "name": "Gurugram",
+            "state": "Haryana",
+            "latitude": 28.46,
+            "longitude": 77.03,
+            "active": true,
+            "pincodePrefixes": [
+              "122"
+            ]
+          },
+          {
+            "slug": "hyderabad",
+            "name": "Hyderabad",
+            "state": "Telangana",
+            "latitude": 17.39,
+            "longitude": 78.49,
+            "active": true,
+            "pincodePrefixes": [
+              "500",
+              "501",
+              "502"
+            ]
+          },
+          {
+            "slug": "jaipur",
+            "name": "Jaipur",
+            "state": "Rajasthan",
+            "latitude": 26.91,
+            "longitude": 75.79,
+            "active": true,
+            "pincodePrefixes": [
+              "302",
+              "303"
+            ]
+          },
+          {
+            "slug": "mumbai",
+            "name": "Mumbai",
+            "state": "Maharashtra",
+            "latitude": 19.08,
+            "longitude": 72.88,
+            "active": true,
+            "pincodePrefixes": [
+              "400",
+              "401"
+            ]
+          },
+          {
+            "slug": "noida",
+            "name": "Noida",
+            "state": "Uttar Pradesh",
+            "latitude": 28.54,
+            "longitude": 77.39,
+            "active": true,
+            "pincodePrefixes": [
+              "201"
+            ]
+          },
+          {
+            "slug": "pune",
+            "name": "Pune",
+            "state": "Maharashtra",
+            "latitude": 18.52,
+            "longitude": 73.86,
+            "active": true,
+            "pincodePrefixes": [
+              "411",
+              "412"
+            ]
+          }
+        ]
+      },
+      "notes": "jaipur is an active registry city with 0 listings"
+    },
+    "places.cities.not-modified": {
+      "shape": "NoBody",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/places/cities",
+        "headers": {
+          "If-None-Match": "W/\"places-v12\""
+        }
+      },
+      "response": {
+        "status": 304,
+        "headers": {
+          "Cache-Control": "public, max-age=3600",
+          "ETag": "W/\"places-v12\""
+        },
+        "body": null
+      }
+    },
+    "localities.cities": {
+      "shape": "LocalityCityNames",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/localities/cities"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=3600",
+          "ETag": "W/\"places-v12\""
+        },
+        "body": [
+          "Bengaluru",
+          "Chennai",
+          "Delhi",
+          "Gurugram",
+          "Hyderabad",
+          "Jaipur",
+          "Mumbai",
+          "Noida",
+          "Pune"
+        ]
+      }
+    },
+    "places.resolve.ok": {
+      "shape": "PlaceResolveOk",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/places/resolve",
+        "query": {
+          "city": "bengaluru",
+          "locality": "koramangala"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=3600",
+          "ETag": "W/\"places-v12\""
+        },
+        "body": {
+          "state": "OK",
+          "city": {
+            "slug": "bengaluru",
+            "name": "Bengaluru",
+            "state": "Karnataka",
+            "latitude": 12.97,
+            "longitude": 77.59
+          },
+          "locality": {
+            "slug": "bengaluru-koramangala",
+            "urlSlug": "koramangala",
+            "name": "Koramangala",
+            "latitude": 12.935,
+            "longitude": 77.625
+          }
+        }
+      }
+    },
+    "places.resolve.case": {
+      "shape": "PlaceResolveOk",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/places/resolve",
+        "query": {
+          "city": "BENGALURU",
+          "locality": "Koramangala"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=3600",
+          "ETag": "W/\"places-v12\""
+        },
+        "body": {
+          "state": "OK",
+          "city": {
+            "slug": "bengaluru",
+            "name": "Bengaluru",
+            "state": "Karnataka",
+            "latitude": 12.97,
+            "longitude": 77.59
+          },
+          "locality": {
+            "slug": "bengaluru-koramangala",
+            "urlSlug": "koramangala",
+            "name": "Koramangala",
+            "latitude": 12.935,
+            "longitude": 77.625
+          }
+        }
+      },
+      "notes": "input is case-insensitive; output canonical"
+    },
+    "places.resolve.city-only": {
+      "shape": "PlaceResolveOk",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/places/resolve",
+        "query": {
+          "city": "bengaluru"
+        },
+        "absent": [
+          "locality"
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=3600",
+          "ETag": "W/\"places-v12\""
+        },
+        "body": {
+          "state": "OK",
+          "city": {
+            "slug": "bengaluru",
+            "name": "Bengaluru",
+            "state": "Karnataka",
+            "latitude": 12.97,
+            "longitude": 77.59
+          },
+          "locality": null
+        }
+      }
+    },
+    "places.resolve.empty-city": {
+      "shape": "PlaceResolveOk",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/places/resolve",
+        "query": {
+          "city": "jaipur"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=3600",
+          "ETag": "W/\"places-v12\""
+        },
+        "body": {
+          "state": "OK",
+          "city": {
+            "slug": "jaipur",
+            "name": "Jaipur",
+            "state": "Rajasthan",
+            "latitude": 26.91,
+            "longitude": 75.79
+          },
+          "locality": null
+        }
+      },
+      "state": "REGISTRY_CITY_NO_LISTINGS"
+    },
+    "places.resolve.moved.bangalore": {
+      "shape": "PlaceResolveMoved",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/places/resolve",
+        "query": {
+          "city": "bangalore"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=3600",
+          "ETag": "W/\"places-v12\""
+        },
+        "body": {
+          "state": "MOVED",
+          "city": {
+            "slug": "bengaluru"
+          },
+          "locality": null
+        }
+      },
+      "state": "MOVED_CITY"
+    },
+    "places.resolve.moved.gurgaon": {
+      "shape": "PlaceResolveMoved",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/places/resolve",
+        "query": {
+          "city": "gurgaon"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=3600",
+          "ETag": "W/\"places-v12\""
+        },
+        "body": {
+          "state": "MOVED",
+          "city": {
+            "slug": "gurugram"
+          },
+          "locality": null
+        }
+      },
+      "state": "MOVED_CITY"
+    },
+    "places.resolve.moved.bombay": {
+      "shape": "PlaceResolveMoved",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/places/resolve",
+        "query": {
+          "city": "bombay"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=3600",
+          "ETag": "W/\"places-v12\""
+        },
+        "body": {
+          "state": "MOVED",
+          "city": {
+            "slug": "mumbai"
+          },
+          "locality": null
+        }
+      },
+      "state": "MOVED_CITY"
+    },
+    "places.resolve.moved.madras": {
+      "shape": "PlaceResolveMoved",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/places/resolve",
+        "query": {
+          "city": "madras"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=3600",
+          "ETag": "W/\"places-v12\""
+        },
+        "body": {
+          "state": "MOVED",
+          "city": {
+            "slug": "chennai"
+          },
+          "locality": null
+        }
+      },
+      "state": "MOVED_CITY"
+    },
+    "places.resolve.moved.new-delhi": {
+      "shape": "PlaceResolveMoved",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/places/resolve",
+        "query": {
+          "city": "new-delhi"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=3600",
+          "ETag": "W/\"places-v12\""
+        },
+        "body": {
+          "state": "MOVED",
+          "city": {
+            "slug": "delhi"
+          },
+          "locality": null
+        }
+      },
+      "state": "MOVED_CITY"
+    },
+    "places.resolve.moved.with-locality": {
+      "shape": "PlaceResolveMoved",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/places/resolve",
+        "query": {
+          "city": "Bangalore",
+          "locality": "Koramangala"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "public, max-age=3600",
+          "ETag": "W/\"places-v12\""
+        },
+        "body": {
+          "state": "MOVED",
+          "city": {
+            "slug": "bengaluru"
+          },
+          "locality": {
+            "urlSlug": "koramangala"
+          }
+        }
+      },
+      "state": "MOVED_CITY",
+      "notes": "input is case-insensitive; output canonical"
+    },
+    "places.resolve.unknown-city": {
+      "shape": "problem:place_not_found:404",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/places/resolve",
+        "query": {
+          "city": "zz-nowhere"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "detail": "No city called zz-nowhere",
+          "code": "place_not_found",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "state": "UNKNOWN_CITY"
+    },
+    "places.resolve.unknown-locality": {
+      "shape": "problem:place_not_found:404",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/places/resolve",
+        "query": {
+          "city": "bengaluru",
+          "locality": "zz-nowhere"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "detail": "No locality called zz-nowhere in Bengaluru",
+          "code": "place_not_found",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "places.resolve.missing-city": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/places/resolve",
+        "absent": [
+          "city"
+        ]
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "city is required",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "localities.suggest": {
+      "shape": "LocalitySuggest",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/localities/suggest",
+        "query": {
+          "city": "bengaluru",
+          "q": "kor"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": [
+          {
+            "slug": "bengaluru-koramangala",
+            "urlSlug": "koramangala",
+            "name": "Koramangala",
+            "latitude": 12.935,
+            "longitude": 77.625
+          }
+        ]
+      }
+    },
+    "internal.places": {
+      "shape": "InternalPlaces",
+      "request": {
+        "method": "GET",
+        "path": "/internal/places",
+        "auth": "service"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "version": 12,
+          "cities": [
+            {
+              "slug": "bengaluru",
+              "name": "Bengaluru",
+              "state": "Karnataka",
+              "active": true
+            },
+            {
+              "slug": "chennai",
+              "name": "Chennai",
+              "state": "Tamil Nadu",
+              "active": true
+            },
+            {
+              "slug": "delhi",
+              "name": "Delhi",
+              "state": "Delhi",
+              "active": true
+            },
+            {
+              "slug": "gurugram",
+              "name": "Gurugram",
+              "state": "Haryana",
+              "active": true
+            },
+            {
+              "slug": "hyderabad",
+              "name": "Hyderabad",
+              "state": "Telangana",
+              "active": true
+            },
+            {
+              "slug": "jaipur",
+              "name": "Jaipur",
+              "state": "Rajasthan",
+              "active": true
+            },
+            {
+              "slug": "mumbai",
+              "name": "Mumbai",
+              "state": "Maharashtra",
+              "active": true
+            },
+            {
+              "slug": "noida",
+              "name": "Noida",
+              "state": "Uttar Pradesh",
+              "active": true
+            },
+            {
+              "slug": "pune",
+              "name": "Pune",
+              "state": "Maharashtra",
+              "active": true
+            }
+          ],
+          "localities": [
+            {
+              "slug": "bengaluru-koramangala",
+              "urlSlug": "koramangala",
+              "name": "Koramangala",
+              "citySlug": "bengaluru",
+              "latitude": 12.935,
+              "longitude": 77.625
+            },
+            {
+              "slug": "bengaluru-hsr-layout",
+              "urlSlug": "hsr-layout",
+              "name": "HSR Layout",
+              "citySlug": "bengaluru",
+              "latitude": 12.912,
+              "longitude": 77.638
+            },
+            {
+              "slug": "bengaluru-hebbal",
+              "urlSlug": "hebbal",
+              "name": "Hebbal",
+              "citySlug": "bengaluru",
+              "latitude": 13.036,
+              "longitude": 77.597
+            },
+            {
+              "slug": "bengaluru-indiranagar",
+              "urlSlug": "indiranagar",
+              "name": "Indiranagar",
+              "citySlug": "bengaluru",
+              "latitude": 12.978,
+              "longitude": 77.641
+            },
+            {
+              "slug": "mumbai-bandra-west",
+              "urlSlug": "bandra-west",
+              "name": "Bandra West",
+              "citySlug": "mumbai",
+              "latitude": 19.06,
+              "longitude": 72.836
+            },
+            {
+              "slug": "pune-baner",
+              "urlSlug": "baner",
+              "name": "Baner",
+              "citySlug": "pune",
+              "latitude": 18.559,
+              "longitude": 73.786
+            }
+          ]
+        }
+      }
+    }
+  }
+}

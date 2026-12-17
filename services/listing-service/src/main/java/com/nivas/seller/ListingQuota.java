@@ -10,7 +10,6 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.nivas.catalog.PropertyRepository;
-import com.nivas.common.exception.ConflictException;
 import com.nivas.contracts.listing.PropertyStatus;
 
 /**
@@ -49,9 +48,8 @@ public class ListingQuota {
                 .orElse(null);
         String plan = entitlement == null ? FREE_PACKAGE : entitlement.getPackageCode();
         int allowed = entitlement == null ? FREE_LISTING_LIMIT : entitlement.getListingLimit();
-        boolean autoVerify = entitlement != null && entitlement.isAutoVerify();
         long used = properties.countByOwnerIdAndStatus(sellerId, PropertyStatus.ACTIVE);
-        return new Quota(plan, allowed, used, Math.max(0, allowed - used), autoVerify);
+        return new Quota(plan, allowed, used, Math.max(0, allowed - used));
     }
 
     /**
@@ -62,8 +60,8 @@ public class ListingQuota {
      * per-seller advisory lock, held until the publishing transaction ends,
      * serialises them; each later one counts after the earlier commit.
      *
-     * @throws ConflictException when the plan is full, with a message that says
-     *                           what to do about it
+     * @throws PlanLimitReached when the plan is full: 409 {@code plan_limit_reached}, with a detail that says
+     *                           what to do about it and never mentions upgrading (DEC-112 c)
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public Quota requireCapacity(UUID sellerId) {
@@ -73,11 +71,7 @@ public class ListingQuota {
         if (quota.remaining() > 0) {
             return quota;
         }
-        throw new ConflictException(
-                ("Your %s allows %d live listing%s and you already have %d. "
-                        + "Archive one, or upgrade to publish more.")
-                        .formatted(FREE_PACKAGE.equals(quota.plan()) ? "free plan" : quota.plan() + " plan",
-                                quota.allowed(), quota.allowed() == 1 ? "" : "s", quota.used()));
+        throw new PlanLimitReached(quota.plan(), quota.allowed(), quota.used());
     }
 
     /** One advisory-lock key per seller. A collision only serialises two sellers' publishes. */
@@ -85,6 +79,7 @@ public class ListingQuota {
         return sellerId.getMostSignificantBits() ^ sellerId.getLeastSignificantBits();
     }
 
-    public record Quota(String plan, int allowed, long used, long remaining, boolean autoVerify) {
+    /** A plan's listing allowance. Plans no longer carry a verified badge (DEC-05). */
+    public record Quota(String plan, int allowed, long used, long remaining) {
     }
 }

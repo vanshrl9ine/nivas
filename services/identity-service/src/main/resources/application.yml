@@ -64,12 +64,30 @@ management:
 nivas:
   identity:
     issuer: nivas
+    # BE3-06 (backlog §3.7): failed sign-ins per email and per address in the
+    # window, then 429 for every sign-in until it passes; new accounts per
+    # address an hour. A CI stack that registers many test accounts from one
+    # address may raise NIVAS_REGISTER_PER_IP_HOUR.
+    throttle:
+      failures-per-account: ${NIVAS_LOGIN_FAILURES_PER_ACCOUNT:10}
+      failures-per-ip: ${NIVAS_LOGIN_FAILURES_PER_IP:50}
+      window: 15m
+      registrations-per-ip: ${NIVAS_REGISTER_PER_IP_HOUR:20}
     # PKCS#8 PEM. Unset locally: an ephemeral key is generated and a warning logged.
     signing-key: ${NIVAS_SIGNING_KEY:}
     key-id: ${NIVAS_SIGNING_KEY_ID:nivas-dev}
     access-token-ttl: 15m
     refresh-token-ttl: 30d
     service-token-ttl: 5m
+    admin:
+      # Comma-separated. A listed account becomes ADMIN when it signs in, once
+      # its email is verified; taking an address out demotes it at its next
+      # sign-in or refresh. Optional: unset means no administrators.
+      emails: ${NIVAS_ADMIN_EMAILS:}
+      # Honoured only when NIVAS_ENV is local, ci or test (nobody can verify an
+      # email there yet). Everywhere else, unset NIVAS_ENV included, a listed
+      # account must verify its email, whatever this says.
+      require-verified-email: ${NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL:true}
   security:
     issuer: nivas
   # Services allowed to request client_credentials tokens, with secret hashes.
@@ -82,6 +100,8 @@ nivas:
     monetization-service: ${NIVAS_CLIENT_MONETIZATION:{noop}dev-monetization-secret}
     analytics-service: ${NIVAS_CLIENT_ANALYTICS:{noop}dev-analytics-secret}
     notification-service: ${NIVAS_CLIENT_NOTIFICATION:{noop}dev-notification-secret}
+    # Calls notification-service to send codes by SMS (BE3-07).
+    otp-service: ${NIVAS_CLIENT_OTP:{noop}dev-otp-secret}
   # identity-service calls otp-service; it mints its own service token, so it
   # needs a client id (which enables the client beans) but no secret.
   client:

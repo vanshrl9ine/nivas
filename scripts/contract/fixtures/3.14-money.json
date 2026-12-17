@@ -1,0 +1,1560 @@
+{
+  "formatVersion": 1,
+  "section": "3.14",
+  "title": "Packages, checkout, orders, delivery, boosts, billing",
+  "ticket": "QA1-H",
+  "generatedBy": "python3 scripts/contract/run.py --build-fixtures",
+  "fixtures": {
+    "packages": {
+      "shape": "Packages",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/packages"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": [
+          {
+            "id": "bbcc91b8-0000-4000-8000-000000000001",
+            "code": "FREE_LISTING",
+            "name": "Free listing",
+            "description": "One live listing, so you can try the platform before paying for it.",
+            "packageType": "LISTING",
+            "pricePaise": 0,
+            "priceRupees": 0.0,
+            "currency": "INR",
+            "durationDays": 365,
+            "listingQuota": 1,
+            "autoVerify": false,
+            "slotsPerSurface": {},
+            "freeSlots": null,
+            "eligible": true,
+            "ineligibleReason": null
+          },
+          {
+            "id": "bbcc91b8-0000-4000-8000-000000000002",
+            "code": "BOOST_SEARCH",
+            "name": "Top of search",
+            "description": "Your listing at the top of matching searches for 30 days.",
+            "packageType": "BOOST",
+            "pricePaise": 49900,
+            "priceRupees": 499.0,
+            "currency": "INR",
+            "durationDays": 30,
+            "listingQuota": null,
+            "autoVerify": false,
+            "slotsPerSurface": {
+              "SEARCH_TOP": 1
+            },
+            "freeSlots": {},
+            "eligible": true,
+            "ineligibleReason": null
+          },
+          {
+            "id": "bbcc91b8-0000-4000-8000-000000000003",
+            "code": "BOOST_LOCALITY",
+            "name": "Top of locality",
+            "description": "Your listing first on its locality page for 30 days.",
+            "packageType": "BOOST",
+            "pricePaise": 29900,
+            "priceRupees": 299.0,
+            "currency": "INR",
+            "durationDays": 30,
+            "listingQuota": null,
+            "autoVerify": false,
+            "slotsPerSurface": {
+              "LOCALITY_TOP": 1
+            },
+            "freeSlots": {},
+            "eligible": true,
+            "ineligibleReason": null
+          }
+        ]
+      },
+      "notes": "gated packages are omitted (PL-10); no preview without listingId"
+    },
+    "packages.for-listing": {
+      "shape": "Packages",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/packages",
+        "query": {
+          "listingId": "5f1e0000-0000-4000-8000-000000000002"
+        },
+        "auth": "S"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": [
+          {
+            "id": "bbcc91b8-0000-4000-8000-000000000001",
+            "code": "FREE_LISTING",
+            "name": "Free listing",
+            "description": "One live listing, so you can try the platform before paying for it.",
+            "packageType": "LISTING",
+            "pricePaise": 0,
+            "priceRupees": 0.0,
+            "currency": "INR",
+            "durationDays": 365,
+            "listingQuota": 1,
+            "autoVerify": false,
+            "slotsPerSurface": {},
+            "freeSlots": null,
+            "eligible": true,
+            "ineligibleReason": null
+          },
+          {
+            "id": "bbcc91b8-0000-4000-8000-000000000002",
+            "code": "BOOST_SEARCH",
+            "name": "Top of search",
+            "description": "Your listing at the top of matching searches for 30 days.",
+            "packageType": "BOOST",
+            "pricePaise": 49900,
+            "priceRupees": 499.0,
+            "currency": "INR",
+            "durationDays": 30,
+            "listingQuota": null,
+            "autoVerify": false,
+            "slotsPerSurface": {
+              "SEARCH_TOP": 1
+            },
+            "freeSlots": {
+              "SEARCH_TOP": 2
+            },
+            "eligible": true,
+            "ineligibleReason": null,
+            "preview": [
+              {
+                "surface": "SEARCH_TOP",
+                "scopeKey": "bengaluru",
+                "scopeName": "Bengaluru",
+                "capacity": 3,
+                "freeSlots": 2,
+                "text": "Your 2 BHK in Koramangala will appear at the top of rent searches in Bengaluru that match it"
+              }
+            ]
+          },
+          {
+            "id": "bbcc91b8-0000-4000-8000-000000000003",
+            "code": "BOOST_LOCALITY",
+            "name": "Top of locality",
+            "description": "Your listing first on its locality page for 30 days.",
+            "packageType": "BOOST",
+            "pricePaise": 29900,
+            "priceRupees": 299.0,
+            "currency": "INR",
+            "durationDays": 30,
+            "listingQuota": null,
+            "autoVerify": false,
+            "slotsPerSurface": {
+              "LOCALITY_TOP": 1
+            },
+            "freeSlots": {
+              "LOCALITY_TOP": 0
+            },
+            "eligible": false,
+            "ineligibleReason": "sold_out",
+            "preview": [
+              {
+                "surface": "LOCALITY_TOP",
+                "scopeKey": "bengaluru-koramangala",
+                "scopeName": "Koramangala, Bengaluru",
+                "capacity": 2,
+                "freeSlots": 0,
+                "text": "Both spots in Koramangala are taken until 15 Jan"
+              }
+            ]
+          }
+        ]
+      },
+      "notes": "freeSlots and preview are in the listing's own scope"
+    },
+    "packages.scope": {
+      "shape": "Packages",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/packages",
+        "query": {
+          "scope": "bengaluru-koramangala"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": [
+          {
+            "id": "bbcc91b8-0000-4000-8000-000000000003",
+            "code": "BOOST_LOCALITY",
+            "name": "Top of locality",
+            "description": "Your listing first on its locality page for 30 days.",
+            "packageType": "BOOST",
+            "pricePaise": 29900,
+            "priceRupees": 299.0,
+            "currency": "INR",
+            "durationDays": 30,
+            "listingQuota": null,
+            "autoVerify": false,
+            "slotsPerSurface": {
+              "LOCALITY_TOP": 1
+            },
+            "freeSlots": {
+              "LOCALITY_TOP": 0
+            },
+            "eligible": true,
+            "ineligibleReason": null
+          }
+        ]
+      },
+      "notes": "T-05: scope is the global locality slug; freeSlots in that scope"
+    },
+    "checkout": {
+      "shape": "Checkout",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/checkout",
+        "body": {
+          "packageCode": "BOOST_SEARCH",
+          "listingId": "5f1e0000-0000-4000-8000-000000000002",
+          "analytics": {
+            "gaClientId": "1234567890.1797433200"
+          }
+        },
+        "headers": {
+          "Idempotency-Key": "qa1-fixture-checkout-1"
+        },
+        "auth": "S"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "orderId": "0bde0000-0000-4000-8000-000000000002",
+          "status": "PENDING",
+          "amount": 499,
+          "currency": "INR",
+          "expiresAt": "2026-12-16T15:30:00Z",
+          "scopeKey": "bengaluru",
+          "scopeName": "Bengaluru",
+          "gateway": {
+            "name": "razorpay",
+            "keyId": "rzp_test_qa1fixture",
+            "gatewayOrderId": "order_QA1Fixture0001",
+            "amountPaise": 49900,
+            "currency": "INR"
+          }
+        }
+      },
+      "requestShape": "CheckoutRequest"
+    },
+    "checkout.mock": {
+      "shape": "Checkout",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/checkout",
+        "auth": "S"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "orderId": "0bde0000-0000-4000-8000-000000000002",
+          "status": "PENDING",
+          "amount": 499,
+          "currency": "INR",
+          "expiresAt": "2026-12-16T15:30:00Z",
+          "scopeKey": "bengaluru",
+          "scopeName": "Bengaluru",
+          "gateway": {
+            "name": "mock",
+            "keyId": "mock_key_local",
+            "gatewayOrderId": "order_QA1Fixture0001",
+            "amountPaise": 49900,
+            "currency": "INR"
+          }
+        }
+      },
+      "state": "MOCK_GATEWAY"
+    },
+    "checkout.listing-mismatch": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/checkout",
+        "body": {
+          "packageCode": "BOOST_SEARCH",
+          "listingId": "5f1e0000-0000-4000-8000-000000000002",
+          "propertyId": "19574e64-c30e-413e-8464-0b9e785fc5af"
+        },
+        "auth": "S"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "listingId and propertyId name different listings",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "checkout.city-ignored": {
+      "shape": "Checkout",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/checkout",
+        "body": {
+          "packageCode": "BOOST_SEARCH",
+          "listingId": "5f1e0000-0000-4000-8000-000000000002",
+          "city": "mumbai"
+        },
+        "auth": "S"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "orderId": "0bde0000-0000-4000-8000-000000000002",
+          "status": "PENDING",
+          "amount": 499,
+          "currency": "INR",
+          "expiresAt": "2026-12-16T15:30:00Z",
+          "scopeKey": "bengaluru",
+          "scopeName": "Bengaluru",
+          "gateway": {
+            "name": "razorpay",
+            "keyId": "rzp_test_qa1fixture",
+            "gatewayOrderId": "order_QA1Fixture0001",
+            "amountPaise": 49900,
+            "currency": "INR"
+          }
+        }
+      },
+      "notes": "DEC-61: city is ignored, never 400; scopeKey is the listing's (bengaluru)"
+    },
+    "checkout.listing_not_eligible": {
+      "shape": "problem:listing_not_eligible:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/checkout",
+        "auth": "S"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "This listing can't be promoted",
+          "code": "listing_not_eligible",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "checkout.listing_not_eligible"
+    },
+    "checkout.package_unavailable": {
+      "shape": "problem:package_unavailable:409",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/checkout",
+        "auth": "S"
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Conflict",
+          "status": 409,
+          "detail": "This package is not on sale",
+          "code": "package_unavailable",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "checkout.package_unavailable"
+    },
+    "checkout.sold_out": {
+      "shape": "problem:sold_out:409",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/checkout",
+        "auth": "S"
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Conflict",
+          "status": 409,
+          "detail": "All spots are taken",
+          "code": "sold_out",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "checkout.sold_out"
+    },
+    "checkout.paid_plans_disabled": {
+      "shape": "problem:paid_plans_disabled:409",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/checkout",
+        "auth": "S"
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Conflict",
+          "status": 409,
+          "detail": "Paid plans are not available yet",
+          "code": "paid_plans_disabled",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "checkout.paid_plans_disabled"
+    },
+    "orders.confirm": {
+      "shape": "OrderStatus",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/orders/0bde0000-0000-4000-8000-000000000002/confirm",
+        "body": {
+          "gatewayOrderId": "order_QA1Fixture0001",
+          "gatewayPaymentId": "pay_QA1Fixture0001",
+          "signature": "750cf13c7acb7ea404aff429a96ad936e6da450120a47174cfd0fa3fc9998ba5"
+        },
+        "auth": "S"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "status": "PAID"
+        }
+      },
+      "requestShape": "ConfirmRequest"
+    },
+    "orders.confirm.invalid_signature": {
+      "shape": "problem:invalid_signature:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/orders/0bde0000-0000-4000-8000-000000000002/confirm",
+        "auth": "S"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "Payment could not be verified",
+          "code": "invalid_signature",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "orders.cancel": {
+      "shape": "OrderStatus",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/orders/0bde0000-0000-4000-8000-000000000002/cancel",
+        "auth": "S"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "status": "CANCELLED"
+        }
+      }
+    },
+    "orders.cancel.order_not_pending": {
+      "shape": "problem:order_not_pending:409",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/orders/0bde0000-0000-4000-8000-000000000001/cancel",
+        "auth": "S"
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Conflict",
+          "status": 409,
+          "detail": "This order can't be cancelled",
+          "code": "order_not_pending",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "orders.retry": {
+      "shape": "Checkout",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/orders/0bde0000-0000-4000-8000-000000000003/retry",
+        "auth": "S"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "orderId": "0bde0000-0000-4000-8000-000000000002",
+          "status": "PENDING",
+          "amount": 499,
+          "currency": "INR",
+          "expiresAt": "2026-12-16T15:30:00Z",
+          "scopeKey": "bengaluru",
+          "scopeName": "Bengaluru",
+          "gateway": {
+            "name": "razorpay",
+            "keyId": "rzp_test_qa1fixture",
+            "gatewayOrderId": "order_QA1Fixture0001",
+            "amountPaise": 49900,
+            "currency": "INR"
+          }
+        }
+      }
+    },
+    "orders.get.paid": {
+      "shape": "Order",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/orders/0bde0000-0000-4000-8000-000000000001",
+        "auth": "S"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "id": "0bde0000-0000-4000-8000-000000000001",
+          "status": "PAID",
+          "packageCode": "BOOST_SEARCH",
+          "amount": 499,
+          "currency": "INR",
+          "createdAt": "2026-12-16T15:00:00Z",
+          "expiresAt": null,
+          "failureReason": null,
+          "placements": [
+            {
+              "placementId": "7a110000-0000-4000-8000-000000000003",
+              "surface": "SEARCH_TOP",
+              "scopeKey": "bengaluru",
+              "scopeName": "Bengaluru",
+              "startsOn": "2026-12-16",
+              "endsOn": "2027-01-15",
+              "status": "LIVE"
+            }
+          ],
+          "creditNotes": [],
+          "invoice": {
+            "number": "NIV/2026-27/000123",
+            "gstin": "29ABCDE1234F1ZW",
+            "placeOfSupply": "29-Karnataka",
+            "taxLines": [
+              {
+                "name": "CGST",
+                "rate": 9,
+                "amount": 38.06
+              },
+              {
+                "name": "SGST",
+                "rate": 9,
+                "amount": 38.06
+              }
+            ]
+          }
+        }
+      }
+    },
+    "orders.get.pending": {
+      "shape": "Order",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/orders/0bde0000-0000-4000-8000-000000000002",
+        "auth": "S"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "id": "0bde0000-0000-4000-8000-000000000002",
+          "status": "PENDING",
+          "packageCode": "BOOST_SEARCH",
+          "amount": 499,
+          "currency": "INR",
+          "createdAt": "2026-12-16T15:00:00Z",
+          "expiresAt": "2026-12-16T15:30:00Z",
+          "failureReason": null,
+          "placements": [],
+          "creditNotes": [],
+          "invoice": null
+        }
+      },
+      "state": "ORDER_PENDING"
+    },
+    "orders.get.failed": {
+      "shape": "Order",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/orders/0bde0000-0000-4000-8000-000000000003",
+        "auth": "S"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "id": "0bde0000-0000-4000-8000-000000000003",
+          "status": "FAILED",
+          "packageCode": "BOOST_SEARCH",
+          "amount": 499,
+          "currency": "INR",
+          "createdAt": "2026-12-16T15:00:00Z",
+          "expiresAt": "2026-12-16T15:30:00Z",
+          "failureReason": "payment_failed",
+          "placements": [],
+          "creditNotes": [],
+          "invoice": null
+        }
+      },
+      "state": "ORDER_FAILED"
+    },
+    "orders.get.expired": {
+      "shape": "Order",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/orders/0bde0000-0000-4000-8000-000000000004",
+        "auth": "S"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "id": "0bde0000-0000-4000-8000-000000000004",
+          "status": "EXPIRED",
+          "packageCode": "BOOST_SEARCH",
+          "amount": 499,
+          "currency": "INR",
+          "createdAt": "2026-12-16T15:00:00Z",
+          "expiresAt": "2026-12-16T15:30:00Z",
+          "failureReason": "order_expired",
+          "placements": [],
+          "creditNotes": [],
+          "invoice": null
+        }
+      },
+      "state": "ORDER_EXPIRED"
+    },
+    "orders.get.cancelled": {
+      "shape": "Order",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/orders/0bde0000-0000-4000-8000-000000000005",
+        "auth": "S"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "id": "0bde0000-0000-4000-8000-000000000005",
+          "status": "CANCELLED",
+          "packageCode": "BOOST_SEARCH",
+          "amount": 499,
+          "currency": "INR",
+          "createdAt": "2026-12-16T15:00:00Z",
+          "expiresAt": "2026-12-16T15:30:00Z",
+          "failureReason": null,
+          "placements": [],
+          "creditNotes": [],
+          "invoice": null
+        }
+      },
+      "state": "ORDER_CANCELLED"
+    },
+    "orders.get.refunded": {
+      "shape": "Order",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/orders/0bde0000-0000-4000-8000-000000000006",
+        "auth": "S"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "id": "0bde0000-0000-4000-8000-000000000006",
+          "status": "REFUNDED",
+          "packageCode": "BOOST_SEARCH",
+          "amount": 499,
+          "currency": "INR",
+          "createdAt": "2026-12-16T15:00:00Z",
+          "expiresAt": null,
+          "failureReason": null,
+          "placements": [
+            {
+              "placementId": "7a110000-0000-4000-8000-000000000003",
+              "surface": "SEARCH_TOP",
+              "scopeKey": "bengaluru",
+              "scopeName": "Bengaluru",
+              "startsOn": "2026-12-16",
+              "endsOn": "2027-01-15",
+              "status": "RELEASED"
+            }
+          ],
+          "creditNotes": [
+            {
+              "number": "NIV/CN/2026-27/000007",
+              "amount": 499,
+              "reason": "not_delivered"
+            }
+          ],
+          "invoice": {
+            "number": "NIV/2026-27/000123",
+            "gstin": "29ABCDE1234F1ZW",
+            "placeOfSupply": "29-Karnataka",
+            "taxLines": [
+              {
+                "name": "CGST",
+                "rate": 9,
+                "amount": 38.06
+              },
+              {
+                "name": "SGST",
+                "rate": 9,
+                "amount": 38.06
+              }
+            ]
+          }
+        }
+      },
+      "state": "ORDER_REFUNDED"
+    },
+    "orders.get.not-mine": {
+      "shape": "problem:not_found:404",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/orders/00000000-0000-4000-8000-000000000000",
+        "auth": "U"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "detail": "No such order",
+          "code": "not_found",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "notes": "any signed-in account gets 404 for an order it did not place"
+    },
+    "orders.delivery.not-mine": {
+      "shape": "problem:not_found:404",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/orders/00000000-0000-4000-8000-000000000000/delivery",
+        "auth": "U"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "detail": "No such order",
+          "code": "not_found",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "orders.delivery": {
+      "shape": "Delivery",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/orders/0bde0000-0000-4000-8000-000000000001/delivery",
+        "auth": "S"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "orderId": "0bde0000-0000-4000-8000-000000000001",
+          "refreshedAt": "2026-12-17T10:00:00Z",
+          "placements": [
+            {
+              "placementId": "7a110000-0000-4000-8000-000000000003",
+              "surface": "SEARCH_TOP",
+              "scopeKey": "bengaluru",
+              "scopeName": "Bengaluru",
+              "startsOn": "2026-12-16",
+              "endsOn": "2027-01-15",
+              "status": "LIVE",
+              "surfaceName": "Top of search",
+              "impressions": 98,
+              "clicks": 4,
+              "ctr": 0.0408,
+              "leads": 1,
+              "days": [
+                {
+                  "day": "2026-12-16",
+                  "impressions": 98,
+                  "clicks": 4,
+                  "leads": 1,
+                  "eligible": true
+                },
+                {
+                  "day": "2026-12-17",
+                  "impressions": 0,
+                  "clicks": 0,
+                  "leads": 0,
+                  "eligible": false
+                }
+              ],
+              "ineligibleDays": [
+                "2026-12-17"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "orders.delivery.alert": {
+      "shape": "Delivery",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/orders/0bde0000-0000-4000-8000-000000000006/delivery",
+        "auth": "S"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "orderId": "0bde0000-0000-4000-8000-000000000001",
+          "refreshedAt": "2026-12-17T10:00:00Z",
+          "placements": [
+            {
+              "placementId": "7a110000-0000-4000-8000-000000000007",
+              "surface": "ALERT_EMAIL",
+              "scopeKey": "",
+              "scopeName": "All of India",
+              "startsOn": "2026-12-16",
+              "endsOn": "2027-01-15",
+              "status": "LIVE",
+              "surfaceName": "Sponsored home in alerts",
+              "impressions": 40,
+              "clicks": 2,
+              "ctr": 0.05,
+              "leads": 0,
+              "sends": 55,
+              "days": [
+                {
+                  "day": "2026-12-16",
+                  "impressions": 98,
+                  "clicks": 4,
+                  "leads": 1,
+                  "eligible": true
+                },
+                {
+                  "day": "2026-12-17",
+                  "impressions": 0,
+                  "clicks": 0,
+                  "leads": 0,
+                  "eligible": false
+                }
+              ],
+              "ineligibleDays": []
+            }
+          ]
+        }
+      }
+    },
+    "orders.delivery.csv": {
+      "shape": "DeliveryCsv",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/orders/0bde0000-0000-4000-8000-000000000001/delivery.csv",
+        "auth": "S"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/csv"
+        },
+        "body": "date,surface,scope,impressions,clicks,leads\n2026-12-16,SEARCH_TOP,bengaluru,98,4,1\n"
+      }
+    },
+    "orders.invoice.pdf": {
+      "shape": "Pdf",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/orders/0bde0000-0000-4000-8000-000000000001/invoice.pdf",
+        "auth": "S"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/pdf",
+          "Content-Disposition": "attachment; filename=\"NIV-2026-27-000123.pdf\""
+        },
+        "body": "%PDF-1.4\n% qa1 fixture placeholder\n"
+      }
+    },
+    "payments.webhook": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/payments/webhook",
+        "body": {
+          "entity": "event",
+          "account_id": "acc_QA1Fixture",
+          "event": "payment.captured",
+          "contains": [
+            "payment"
+          ],
+          "payload": {
+            "payment": {
+              "entity": {
+                "id": "pay_QA1Fixture0001",
+                "entity": "payment",
+                "amount": 49900,
+                "currency": "INR",
+                "status": "captured",
+                "order_id": "order_QA1Fixture0001",
+                "method": "upi"
+              }
+            }
+          },
+          "created_at": 1797433260
+        },
+        "headers": {
+          "X-Razorpay-Signature": "6e8ad5b8d6f8173b431ffcb899507b5b3aa3cfb38e8b92e50f2e521d48f3c5c5",
+          "X-Razorpay-Event-Id": "evt_QA1Fixture0001"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": null
+      },
+      "notes": "send rawBody byte for byte; the response body is not specified"
+    },
+    "payments.webhook.invalid_signature": {
+      "shape": "problem:invalid_signature:401",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/payments/webhook",
+        "body": {
+          "entity": "event",
+          "account_id": "acc_QA1BadSignature",
+          "event": "payment.captured",
+          "contains": [
+            "payment"
+          ],
+          "payload": {
+            "payment": {
+              "entity": {
+                "id": "pay_QA1BadSignature",
+                "entity": "payment",
+                "amount": 49900,
+                "currency": "INR",
+                "status": "captured",
+                "order_id": "order_QA1BadSignature",
+                "method": "upi"
+              }
+            }
+          },
+          "created_at": 1797433261
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Unauthorized",
+          "status": 401,
+          "detail": "The webhook signature is not valid",
+          "code": "invalid_signature",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "notes": "stored as {bodySha256, bodyBytes, signatureSha256} only; nothing paid"
+    },
+    "payments.webhook.payload_too_large": {
+      "shape": "problem:payload_too_large:413",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/payments/webhook"
+      },
+      "response": {
+        "status": 413,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Content Too Large",
+          "status": 413,
+          "detail": "The webhook body is larger than 64 KiB",
+          "code": "payload_too_large",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "webhook-too-large",
+      "notes": "also for a chunked body"
+    },
+    "payments.webhook.rate_limited": {
+      "shape": "problem:rate_limited:429",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/payments/webhook"
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "Content-Type": "application/problem+json",
+          "Retry-After": "60"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Too Many Requests",
+          "status": 429,
+          "detail": "Too many requests",
+          "code": "rate_limited",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "webhook-bad-signature-flood",
+      "notes": "more than 30 bad signatures a minute from one address"
+    },
+    "checkout.idempotency_key_reused": {
+      "shape": "problem:idempotency_key_reused:409",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/checkout",
+        "auth": "S"
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Conflict",
+          "status": 409,
+          "detail": "This Idempotency-Key was already used for a different checkout",
+          "code": "idempotency_key_reused",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "idempotency-key-reused",
+      "notes": "the same key with the same purchase answers the first order again; a malformed key is 400"
+    },
+    "admin.billing.job": {
+      "shape": "BillingJob",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/billing/jobs/order-expiry/run",
+        "auth": "A"
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "job": "order-expiry",
+          "expired": 0
+        }
+      },
+      "notes": "404 when NIVAS_ENV=production"
+    },
+    "admin.billing.plan-expiry": {
+      "shape": "PlanExpiryJob",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/billing/jobs/plan-expiry/run",
+        "auth": "A"
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "job": "plan-expiry",
+          "notified": 0
+        }
+      },
+      "notes": "billing.plan_expiring 7 days ahead, once per plan and date (DEC-87)"
+    },
+    "admin.analytics.weekly-digest": {
+      "shape": "WeeklyDigestJob",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/analytics/admin/jobs/weekly-digest/run",
+        "query": {
+          "weekStart": "2026-12-07"
+        },
+        "auth": "A"
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "job": "weekly-digest",
+          "weekStart": "2026-12-07",
+          "requested": 0
+        }
+      },
+      "notes": "weekStart is a Monday (default: last week, IST); a week already sent answers requested 0 (DEC-91)"
+    },
+    "placements.mine": {
+      "shape": "MyPlacements",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/placements/mine",
+        "query": {
+          "listingId": "5f1e0000-0000-4000-8000-000000000009"
+        },
+        "auth": "S"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": [
+          {
+            "placementId": "7a110000-0000-4000-8000-000000000003",
+            "surface": "SEARCH_TOP",
+            "scopeKey": "bengaluru",
+            "scopeName": "Bengaluru",
+            "startsOn": "2026-12-16",
+            "endsOn": "2027-01-15",
+            "status": "LIVE",
+            "surfaceName": "Top of search",
+            "impressions": 98,
+            "clicks": 4,
+            "ctr": 0.0408,
+            "leads": 1,
+            "days": [
+              {
+                "day": "2026-12-16",
+                "impressions": 98,
+                "clicks": 4,
+                "leads": 1,
+                "eligible": true
+              },
+              {
+                "day": "2026-12-17",
+                "impressions": 0,
+                "clicks": 0,
+                "leads": 0,
+                "eligible": false
+              }
+            ],
+            "ineligibleDays": []
+          }
+        ]
+      }
+    },
+    "placements.move": {
+      "shape": "Placement",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/placements/7a110000-0000-4000-8000-000000000003/move",
+        "body": {
+          "targetListingId": "5f1e0000-0000-4000-8000-000000000008"
+        },
+        "auth": "owner"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "placementId": "7a110000-0000-4000-8000-000000000003",
+          "surface": "SEARCH_TOP",
+          "scopeKey": "bengaluru",
+          "scopeName": "Bengaluru",
+          "startsOn": "2026-12-16",
+          "endsOn": "2027-01-15",
+          "status": "LIVE",
+          "listingId": "5f1e0000-0000-4000-8000-000000000008"
+        }
+      },
+      "requestShape": "MoveRequest"
+    },
+    "placements.move.listing_not_eligible": {
+      "shape": "problem:listing_not_eligible:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/placements/7a110000-0000-4000-8000-000000000003/move",
+        "auth": "owner"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "That listing is not live",
+          "code": "listing_not_eligible",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "placements.move.scope_mismatch": {
+      "shape": "problem:scope_mismatch:409",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/placements/7a110000-0000-4000-8000-000000000003/move",
+        "auth": "owner"
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Conflict",
+          "status": 409,
+          "detail": "scope mismatch",
+          "code": "scope_mismatch",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "placements.move.scope_mismatch"
+    },
+    "placements.move.already_promoted": {
+      "shape": "problem:already_promoted:409",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/placements/7a110000-0000-4000-8000-000000000003/move",
+        "auth": "owner"
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Conflict",
+          "status": 409,
+          "detail": "already promoted",
+          "code": "already_promoted",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "placements.move.already_promoted"
+    },
+    "placements.move.not-owned": {
+      "shape": "problem:not_found:404",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/placements/7a110000-0000-4000-8000-000000000004/move",
+        "auth": "owner"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "detail": "No such placement",
+          "code": "not_found",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "placements.end": {
+      "shape": "Placement",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/placements/7a110000-0000-4000-8000-000000000003/end",
+        "auth": "owner"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "placementId": "7a110000-0000-4000-8000-000000000003",
+          "surface": "SEARCH_TOP",
+          "scopeKey": "bengaluru",
+          "scopeName": "Bengaluru",
+          "startsOn": "2026-12-16",
+          "endsOn": "2026-12-20",
+          "status": "ENDED",
+          "creditNote": {
+            "number": "NIV/CN/2026-27/000008",
+            "amount": 416.0
+          }
+        }
+      }
+    },
+    "admin.placements.cancel": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/placements/7a110000-0000-4000-8000-000000000003/cancel",
+        "body": {
+          "reason": "Listing taken down after a fraud report"
+        },
+        "auth": "A"
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      },
+      "notes": "reason (at most 500 characters) is audited with the admin; required after B2-W2-6 (DEC-92 f)"
+    },
+    "admin.placements.cancel.reason-too-long": {
+      "shape": "problem:validation_failed:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/placements/7a110000-0000-4000-8000-000000000003/cancel",
+        "auth": "A"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "reason is at most 500 characters",
+          "code": "validation_failed",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "cancel-reason-too-long"
+    },
+    "admin.placements.cancel.forbidden": {
+      "shape": "problem:forbidden:403",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/placements/7a110000-0000-4000-8000-000000000003/cancel",
+        "auth": "U"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "You do not have access to this resource",
+          "code": "forbidden",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "billing.get": {
+      "shape": "BillingDetails",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/me/billing-details",
+        "auth": "U"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "legalName": "Southside Homes LLP",
+          "gstin": "29ABCDE1234F1ZW",
+          "addressLine1": "12, 80 Feet Road",
+          "addressLine2": null,
+          "city": "Bengaluru",
+          "stateCode": "29",
+          "pincode": "560034"
+        }
+      }
+    },
+    "billing.get.empty": {
+      "shape": "NoBody",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/me/billing-details",
+        "auth": "U"
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      },
+      "scenario": "billing.get.empty"
+    },
+    "billing.put.maharashtra": {
+      "shape": "BillingDetails",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/me/billing-details",
+        "auth": "U"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "legalName": "Southside Homes LLP",
+          "gstin": "27ABCDE1234F1Z0",
+          "addressLine1": "12, 80 Feet Road",
+          "addressLine2": null,
+          "city": "Mumbai",
+          "stateCode": "27",
+          "pincode": "400050"
+        }
+      },
+      "notes": "buyer outside NIVAS_GST_STATE_CODE -> IGST on invoices"
+    },
+    "billing.put.invalid_gstin": {
+      "shape": "problem:invalid_gstin:400",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/me/billing-details",
+        "body": {
+          "legalName": "Southside Homes LLP",
+          "gstin": "29ABCDE1234F1Z5",
+          "addressLine1": "12, 80 Feet Road",
+          "addressLine2": null,
+          "city": "Bengaluru",
+          "stateCode": "29",
+          "pincode": "560034"
+        },
+        "auth": "U"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "Check the GSTIN",
+          "code": "invalid_gstin",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    }
+  },
+  "examples": {
+    "razorpayWebhook": {
+      "secretEnv": "NIVAS_RAZORPAY_WEBHOOK_SECRET",
+      "devSecret": "dev-only-razorpay-webhook-secret-change-me",
+      "rawBody": "{\"entity\":\"event\",\"account_id\":\"acc_QA1Fixture\",\"event\":\"payment.captured\",\"contains\":[\"payment\"],\"payload\":{\"payment\":{\"entity\":{\"id\":\"pay_QA1Fixture0001\",\"entity\":\"payment\",\"amount\":49900,\"currency\":\"INR\",\"status\":\"captured\",\"order_id\":\"order_QA1Fixture0001\",\"method\":\"upi\"}}},\"created_at\":1797433260}",
+      "headers": {
+        "Content-Type": "application/json",
+        "X-Razorpay-Signature": "6e8ad5b8d6f8173b431ffcb899507b5b3aa3cfb38e8b92e50f2e521d48f3c5c5",
+        "X-Razorpay-Event-Id": "evt_QA1Fixture0001"
+      },
+      "note": "signature = hex HMAC-SHA256(secret, raw body); 64 KB cap (413); amount/currency checked"
+    },
+    "checkoutConfirm": {
+      "gatewayOrderId": "order_QA1Fixture0001",
+      "gatewayPaymentId": "pay_QA1Fixture0001",
+      "signature": "750cf13c7acb7ea404aff429a96ad936e6da450120a47174cfd0fa3fc9998ba5",
+      "keySecretEnv": "NIVAS_RAZORPAY_KEY_SECRET",
+      "devKeySecret": "dev-only-razorpay-key-secret-change-me"
+    }
+  }
+}

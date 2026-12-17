@@ -1,0 +1,553 @@
+{
+  "formatVersion": 1,
+  "section": "3.5",
+  "title": "Contact reveal, lead counts and enquiries",
+  "ticket": "QA1-B",
+  "generatedBy": "python3 scripts/contract/run.py --build-fixtures",
+  "fixtures": {
+    "reveal.ok.private-address": {
+      "shape": "ContactReveal",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/19574e64-c30e-413e-8464-0b9e785fc5af/contact-reveal",
+        "auth": "U"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "phone": "+919000000001",
+          "displayPhone": "+91 90000 00001",
+          "whatsappUrl": "https://wa.me/919000000001",
+          "seller": {
+            "displayName": "Priya S.",
+            "type": "OWNER"
+          },
+          "address": {
+            "line": "188, 5th Cross, 6th Block",
+            "pincode": "560034"
+          },
+          "revealedAt": "2026-12-16T15:00:00Z"
+        }
+      },
+      "private": true,
+      "notes": "the seller's phone is OTP-verified (DEC-64); fake number from the reserved 90000 0000x test range"
+    },
+    "reveal.ok.public-address": {
+      "shape": "ContactReveal",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/5f1e0000-0000-4000-8000-000000000003/contact-reveal",
+        "auth": "U"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "phone": "+919000000001",
+          "displayPhone": "+91 90000 00001",
+          "whatsappUrl": "https://wa.me/919000000001",
+          "seller": {
+            "displayName": "Ravi K.",
+            "type": "AGENT"
+          },
+          "address": null,
+          "revealedAt": "2026-12-16T15:00:00Z"
+        }
+      },
+      "private": true,
+      "notes": "the seller's phone is OTP-verified (DEC-64)"
+    },
+    "reveal.ok.with-promotion": {
+      "shape": "ContactReveal",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/5f1e0000-0000-4000-8000-000000000008/contact-reveal",
+        "body": {
+          "promotionToken": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAyIiwicyI6IkxPQ0FMSVRZX1RPUCIsImwiOiI1ZjFlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDgiLCJrIjoiYmVuZ2FsdXJ1LWtvcmFtYW5nYWxhIiwibiI6MSwiYyI6IldFQiIsImlhdCI6MTc5NzQzMzIwMCwiZXhwIjoxNzk3NTE5NjAwfQ.vRNlwmeEHFaiUhpemznh6p_x6ODTul0bcSEWGKJ8cR4"
+        },
+        "auth": "U"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "phone": "+919000000001",
+          "displayPhone": "+91 90000 00001",
+          "whatsappUrl": "https://wa.me/919000000001",
+          "seller": {
+            "displayName": "Priya S.",
+            "type": "OWNER"
+          },
+          "address": null,
+          "revealedAt": "2026-12-16T15:00:00Z"
+        }
+      },
+      "private": true,
+      "notes": "the seller's phone is OTP-verified (DEC-64)"
+    },
+    "reveal.unauthenticated": {
+      "shape": "problem:unauthenticated:401",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/19574e64-c30e-413e-8464-0b9e785fc5af/contact-reveal"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Unauthorized",
+          "status": 401,
+          "detail": "Sign in to see the number",
+          "code": "unauthenticated",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "reveal.phone_verification_required": {
+      "shape": "problem:phone_verification_required:403",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/19574e64-c30e-413e-8464-0b9e785fc5af/contact-reveal",
+        "auth": "U"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "Verify your phone number to see the seller's number",
+          "code": "phone_verification_required",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "reveal.phone_verification_required"
+    },
+    "reveal.seller_enquiries_only": {
+      "shape": "problem:seller_enquiries_only:403",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/5f1e0000-0000-4000-8000-000000000011/contact-reveal",
+        "auth": "U"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "This seller takes enquiries only",
+          "code": "seller_enquiries_only",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "notes": "F-46: the listing is ENQUIRY_ONLY"
+    },
+    "reveal.listing_not_found": {
+      "shape": "problem:listing_not_found:404",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/00000000-0000-4000-8000-000000000000/contact-reveal",
+        "auth": "U"
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Not Found",
+          "status": 404,
+          "detail": "This listing is no longer available",
+          "code": "listing_not_found",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "reveal.own_listing": {
+      "shape": "problem:own_listing:409",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/19574e64-c30e-413e-8464-0b9e785fc5af/contact-reveal",
+        "auth": "U"
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Conflict",
+          "status": 409,
+          "detail": "This is your own listing",
+          "code": "own_listing",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "reveal.own_listing"
+    },
+    "reveal.temporarily_unavailable": {
+      "shape": "problem:temporarily_unavailable:503",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/19574e64-c30e-413e-8464-0b9e785fc5af/contact-reveal",
+        "auth": "U"
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Service Unavailable",
+          "status": 503,
+          "detail": "Please try again in a minute",
+          "code": "temporarily_unavailable",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "reveal.temporarily_unavailable"
+    },
+    "reveal.seller_enquiries_only.unverified-seller": {
+      "shape": "problem:seller_enquiries_only:403",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/5f1e0000-0000-4000-8000-000000000004/contact-reveal",
+        "auth": "U"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "This seller takes enquiries only",
+          "code": "seller_enquiries_only",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "notes": "DEC-64: the seller's phone is not verified (seller.phoneVerified false on its SEO detail)"
+    },
+    "reveal.rate_limited": {
+      "shape": "problem:rate_limited+retry",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/19574e64-c30e-413e-8464-0b9e785fc5af/contact-reveal",
+        "auth": "U"
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "Content-Type": "application/problem+json",
+          "Retry-After": "1800"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Too Many Requests",
+          "status": 429,
+          "detail": "You have seen 10 numbers this hour",
+          "code": "rate_limited",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "reveal.rate_limited"
+    },
+    "leads.counts": {
+      "shape": "LeadCounts",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/leads/counts",
+        "query": {
+          "propertyIds": "5f1e0000-0000-4000-8000-000000000002,19574e64-c30e-413e-8464-0b9e785fc5af"
+        },
+        "auth": "owner"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "5f1e0000-0000-4000-8000-000000000002": {
+            "total": 0,
+            "new": 0
+          },
+          "19574e64-c30e-413e-8464-0b9e785fc5af": {
+            "total": 3,
+            "new": 1
+          }
+        }
+      }
+    },
+    "leads.counts.too-many": {
+      "shape": "problem:invalid_parameter:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/leads/counts",
+        "query": {
+          "propertyIds": "00000000-0000-4000-8000-000000000000,00000000-0000-4000-8000-000000000001,00000000-0000-4000-8000-000000000002,00000000-0000-4000-8000-000000000003,00000000-0000-4000-8000-000000000004,00000000-0000-4000-8000-000000000005,00000000-0000-4000-8000-000000000006,00000000-0000-4000-8000-000000000007,00000000-0000-4000-8000-000000000008,00000000-0000-4000-8000-000000000009,00000000-0000-4000-8000-000000000010,00000000-0000-4000-8000-000000000011,00000000-0000-4000-8000-000000000012,00000000-0000-4000-8000-000000000013,00000000-0000-4000-8000-000000000014,00000000-0000-4000-8000-000000000015,00000000-0000-4000-8000-000000000016,00000000-0000-4000-8000-000000000017,00000000-0000-4000-8000-000000000018,00000000-0000-4000-8000-000000000019,00000000-0000-4000-8000-000000000020,00000000-0000-4000-8000-000000000021,00000000-0000-4000-8000-000000000022,00000000-0000-4000-8000-000000000023,00000000-0000-4000-8000-000000000024,00000000-0000-4000-8000-000000000025,00000000-0000-4000-8000-000000000026,00000000-0000-4000-8000-000000000027,00000000-0000-4000-8000-000000000028,00000000-0000-4000-8000-000000000029,00000000-0000-4000-8000-000000000030,00000000-0000-4000-8000-000000000031,00000000-0000-4000-8000-000000000032,00000000-0000-4000-8000-000000000033,00000000-0000-4000-8000-000000000034,00000000-0000-4000-8000-000000000035,00000000-0000-4000-8000-000000000036,00000000-0000-4000-8000-000000000037,00000000-0000-4000-8000-000000000038,00000000-0000-4000-8000-000000000039,00000000-0000-4000-8000-000000000040,00000000-0000-4000-8000-000000000041,00000000-0000-4000-8000-000000000042,00000000-0000-4000-8000-000000000043,00000000-0000-4000-8000-000000000044,00000000-0000-4000-8000-000000000045,00000000-0000-4000-8000-000000000046,00000000-0000-4000-8000-000000000047,00000000-0000-4000-8000-000000000048,00000000-0000-4000-8000-000000000049,00000000-0000-4000-8000-000000000050"
+        },
+        "auth": "owner"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "At most 50 ids",
+          "code": "invalid_parameter",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "leads.create": {
+      "shape": "LeadCreated",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/5f1e0000-0000-4000-8000-000000000002/leads",
+        "body": {
+          "name": "Test Seeker",
+          "phone": "+919000000002",
+          "message": "Is it available?",
+          "promotionToken": null,
+          "otpCode": "123456"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "1ead0000-0000-4000-8000-000000000001",
+          "verificationToken": "v1.eyJ1IjoibGVhZHZlcmlmeSIsInBoIjoiMjJkODE2NjRhYTFlNjhmOTI2OGM4YWMzYzhlMTFkMTMiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTgwMDAyNTIwMH0.3RmkJnAgSkH6kglEDEeBK19pCRxLiql0E1lj331QeZw"
+        }
+      },
+      "private": true
+    },
+    "leads.create.deduplicated": {
+      "shape": "LeadDeduplicated",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/5f1e0000-0000-4000-8000-000000000002/leads",
+        "auth": "U"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "1ead0000-0000-4000-8000-000000000001",
+          "deduplicated": true
+        }
+      }
+    },
+    "leads.create.otp_required": {
+      "shape": "problem:otp_required:400",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/5f1e0000-0000-4000-8000-000000000002/leads"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "Confirm your number with the code we send",
+          "code": "otp_required",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "leads.otp": {
+      "shape": "LeadOtpAccepted",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/5f1e0000-0000-4000-8000-000000000002/leads/otp",
+        "body": {
+          "phone": "+919000000002"
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "resendAfterSeconds": 30
+        }
+      }
+    },
+    "leads.otp.sms_unavailable": {
+      "shape": "problem:sms_unavailable:503",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/5f1e0000-0000-4000-8000-000000000002/leads/otp"
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Service Unavailable",
+          "status": 503,
+          "detail": "We can't send codes right now",
+          "code": "sms_unavailable",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "leads.otp.rate_limited": {
+      "shape": "problem:rate_limited:429",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/properties/5f1e0000-0000-4000-8000-000000000002/leads/otp"
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "Content-Type": "application/problem+json",
+          "Retry-After": "3600"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Too Many Requests",
+          "status": 429,
+          "detail": "Too many codes",
+          "code": "rate_limited",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      },
+      "scenario": "leads.otp.rate_limited"
+    },
+    "me.enquiries": {
+      "shape": "MyEnquiries",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/me/enquiries",
+        "auth": "U"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": [
+          {
+            "id": "1ead0000-0000-4000-8000-000000000002",
+            "type": "CONTACT_REVEAL",
+            "createdAt": "2026-12-16T15:00:00Z",
+            "message": null,
+            "listing": {
+              "id": "5f1e0000-0000-4000-8000-000000000002",
+              "ref": "p2rnt7km",
+              "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+              "title": "Bright 2 BHK with a balcony in Koramangala",
+              "live": true,
+              "city": "Bengaluru",
+              "localityName": "Koramangala",
+              "price": 63500,
+              "coverImageUrl": "https://img.nivas.example/m/p2rnt7km/640.jpg"
+            },
+            "revealedPhone": "+919000000001"
+          },
+          {
+            "id": "1ead0000-0000-4000-8000-000000000003",
+            "type": "ENQUIRY",
+            "createdAt": "2026-12-14T09:00:00Z",
+            "message": "Is it still available?",
+            "listing": {
+              "id": "5f1e0000-0000-4000-8000-000000000006",
+              "ref": "g0nerntd",
+              "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+              "title": "Quiet 2 BHK near Koramangala 4th Block",
+              "live": false,
+              "city": "Bengaluru",
+              "localityName": "Koramangala",
+              "price": 52000,
+              "coverImageUrl": null
+            },
+            "revealedPhone": null
+          }
+        ]
+      },
+      "private": true
+    },
+    "leads.crm": {
+      "shape": "CrmLeadPage",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/leads",
+        "auth": "owner"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "content": [
+            {
+              "id": "1ead0000-0000-4000-8000-000000000001",
+              "propertyId": "5f1e0000-0000-4000-8000-000000000002",
+              "propertyTitle": "Bright 2 BHK with a balcony in Koramangala",
+              "name": "Test Seeker",
+              "phone": "+919000000002",
+              "email": null,
+              "message": "Is it available?",
+              "status": "NEW",
+              "createdAt": "2026-12-16T15:00:00Z",
+              "phoneVerified": true,
+              "source": "ENQUIRY"
+            }
+          ],
+          "page": 0,
+          "size": 20,
+          "totalElements": 1,
+          "totalPages": 1,
+          "hasNext": false
+        }
+      },
+      "private": true
+    }
+  }
+}

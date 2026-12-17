@@ -1,6 +1,7 @@
 package com.nivas.catalog;
 
 import com.nivas.contracts.listing.*;
+import java.time.Duration;
 import java.util.UUID;
 
 import org.springframework.data.domain.Pageable;
@@ -8,6 +9,7 @@ import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -27,7 +29,10 @@ import com.nivas.catalog.dto.PropertyDtos.OwnerListingResponse;
 import com.nivas.catalog.dto.PropertyDtos.PropertyDetailResponse;
 import com.nivas.catalog.dto.PropertyDtos.StatusChangeRequest;
 import com.nivas.catalog.dto.PropertyDtos.UpsertPropertyRequest;
+import com.nivas.common.BotUserAgents;
 import com.nivas.common.PageResponse;
+import com.nivas.common.ratelimit.RateLimitSubject;
+import com.nivas.common.ratelimit.RateLimiter;
 import com.nivas.security.AppUserPrincipal;
 import com.nivas.security.CurrentUser;
 import com.nivas.web.AnonymousViewerKey;
@@ -42,38 +47,90 @@ import jakarta.validation.Valid;
 @Tag(name = "Properties", description = "Listing lifecycle and detail")
 public class PropertyController {
 
+    /** Beacons per client IP per minute (§3.2). */
+    static final int VIEW_BEACONS_PER_MINUTE = 120;
+
     private final PropertyService propertyService;
     private final ViewCounterService viewCounter;
+    private final RateLimiter rateLimiter;
+    private final BotUserAgents bots;
 
-    public PropertyController(PropertyService propertyService, ViewCounterService viewCounter) {
+    public PropertyController(PropertyService propertyService, ViewCounterService viewCounter,
+            RateLimiter rateLimiter, BotUserAgents bots) {
         this.propertyService = propertyService;
         this.viewCounter = viewCounter;
+        this.rateLimiter = rateLimiter;
+        this.bots = bots;
     }
 
+    /**
+     * The public detail. No longer counts a view: server renderers, crawlers
+     * and CDNs all read it, so a count here measured traffic, not people. The
+     * browser sends {@link #view} instead.
+     */
     @GetMapping("/{propertyId}")
     @Operation(summary = "Public listing detail")
-    public PropertyDetailResponse get(@PathVariable UUID propertyId,
-            @CurrentUser AppUserPrincipal principal,
-            HttpServletRequest request) {
-
-        PropertyDetailResponse response = propertyService.getPublicDetail(propertyId);
-
-        // Recorded after the lookup succeeds, so a 404 does not inflate the count.
-        // The view event also drives "recently viewed" in engagement-service and
-        // trending in search-service; neither is called from here, so a slow
-        // consumer never slows a page view.
-        viewCounter.recordView(propertyId, response.owner().id(), response.city(),
-                principal == null ? null : principal.getId(), viewerKey(principal, request));
-        return response;
+    public ResponseEntity<PropertyDetailResponse> get(@PathVariable UUID propertyId) {
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "public, max-age=60")
+                .body(propertyService.getPublicDetail(propertyId));
     }
 
+    /**
+     * The browser's view beacon. 204 for any live listing, including when the
+     * view is not counted: a repeat within the window, a known bot, or the owner
+     * looking at their own listing. The view event also drives "recently viewed"
+     * in engagement-service and trending in search-service; neither is called
+     * from here.
+     */
+    @PostMapping("/{propertyId}/views")
+    @Operation(summary = "Count a view of a live listing (browser beacon)")
+    public ResponseEntity<Void> view(@PathVariable UUID propertyId, @CurrentUser AppUserPrincipal principal,
+            HttpServletRequest request) {
+        rateLimiter.consume("listing-views", "ip:" + RateLimitSubject.clientIp(request), VIEW_BEACONS_PER_MINUTE,
+                Duration.ofMinutes(1));
+        PropertyService.ViewTarget target = propertyService.viewTarget(propertyId);
+        boolean own = principal != null && principal.getId().equals(target.ownerId());
+        if (!own && !bots.isBot(request.getHeader(HttpHeaders.USER_AGENT))) {
+            viewCounter.recordView(propertyId, target.ownerId(), target.city(),
+                    principal == null ? null : principal.getId(), viewerKey(principal, request));
+        }
+        return ResponseEntity.noContent().build();
+    }
+
+    /** Whether the signed-in caller owns the listing, so the page can offer "Manage" instead of "Contact". */
+    @GetMapping("/{propertyId}/viewer")
+    @Operation(summary = "Is this listing the caller's own?")
+    public ResponseEntity<java.util.Map<String, Boolean>> viewer(@PathVariable UUID propertyId,
+            @CurrentUser AppUserPrincipal principal) {
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                .body(java.util.Map.of("own", propertyService.isOwnedBy(propertyId, principal.getId())));
+    }
+
+    /** BE1-10: {@code size} above this is a 400, not silently capped. */
+    static final int MINE_MAX_PAGE_SIZE = 100;
+
+    static final java.util.Set<String> MINE_SORTS = java.util.Set.of("updatedAt", "publishedAt", "price", "status",
+            "id");
+
+    /**
+     * The caller's listings, newest change first. Every order ends in {@code id}
+     * (BE1-10), so listings saved in the same instant never repeat or vanish
+     * between pages.
+     */
     @GetMapping("/mine")
     @Operation(summary = "The caller's own listings, including drafts")
-    public PageResponse<OwnerListingResponse> listMine(
+    public ResponseEntity<PageResponse<OwnerListingResponse>> listMine(
             @CurrentUser AppUserPrincipal principal,
             @RequestParam(required = false) PropertyStatus status,
-            @PageableDefault(size = 20) Pageable pageable) {
-        return propertyService.listMine(principal.getId(), status, pageable);
+            @PageableDefault(size = 20, sort = { "updatedAt", "id" },
+                    direction = org.springframework.data.domain.Sort.Direction.DESC) Pageable pageable) {
+        Pageable checked = com.nivas.common.Pageables.checked(pageable, MINE_MAX_PAGE_SIZE, MINE_SORTS,
+                org.springframework.data.domain.Sort.Order.desc("id"));
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                .body(propertyService.listMine(principal.getId(), status, checked));
     }
 
     @GetMapping("/{propertyId}/manage")

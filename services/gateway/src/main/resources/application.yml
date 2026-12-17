@@ -1,6 +1,10 @@
 spring:
   application:
     name: gateway
+  # NIVAS_ENV=production switches on the "production" document at the end of
+  # this file (forwarded headers from the load balancer).
+  profiles:
+    active: ${NIVAS_ENV:local}
   threads:
     virtual:
       enabled: true
@@ -28,7 +32,7 @@ spring:
               uri: ${NIVAS_IDENTITY_URL:http://localhost:8081}
               order: 10
               predicates:
-                - Path=/api/v1/auth/**,/.well-known/jwks.json
+                - Path=/api/v1/auth/**,/.well-known/jwks.json,/api/v1/admin/users/**
               filters:
                 # CORS is answered here; without this the service would add its
                 # own Access-Control-* headers and the browser would see two.
@@ -37,7 +41,7 @@ spring:
               uri: ${NIVAS_LEAD_URL:http://localhost:8084}
               order: 20
               predicates:
-                - Path=/api/v1/properties/*/leads,/api/v1/leads/**,/api/v1/me/enquiries
+                - Path=/api/v1/properties/*/leads,/api/v1/properties/*/leads/otp,/api/v1/properties/*/contact-reveal,/api/v1/leads/**,/api/v1/me/enquiries
               filters:
                 # CORS is answered here; without this the service would add its
                 # own Access-Control-* headers and the browser would see two.
@@ -46,7 +50,7 @@ spring:
               uri: ${NIVAS_SEARCH_URL:http://localhost:8083}
               order: 30
               predicates:
-                - Path=/api/v1/properties/*/similar,/api/v1/search/**,/api/v1/assistant/**,/api/v1/home/**,/api/v1/admin/index/**
+                - Path=/api/v1/properties/*/similar,/api/v1/search/**,/api/v1/assistant/**,/api/v1/home/**,/api/v1/admin/index/**,/api/v1/seo/sitemap/buckets
               filters:
                 # CORS is answered here; without this the service would add its
                 # own Access-Control-* headers and the browser would see two.
@@ -55,7 +59,7 @@ spring:
               uri: ${NIVAS_ENGAGEMENT_URL:http://localhost:8085}
               order: 40
               predicates:
-                - Path=/api/v1/localities/*/overview,/api/v1/localities/*/reviews/**,/api/v1/shortlist/**,/api/v1/compare,/api/v1/me/recently-viewed,/api/v1/saved-searches/**
+                - Path=/api/v1/localities/*/overview,/api/v1/localities/*/reviews/**,/api/v1/shortlist/**,/api/v1/compare,/api/v1/me/recently-viewed,/api/v1/saved-searches/**,/api/v1/admin/alerts/**
               filters:
                 # CORS is answered here; without this the service would add its
                 # own Access-Control-* headers and the browser would see two.
@@ -64,7 +68,7 @@ spring:
               uri: ${NIVAS_MONETIZATION_URL:http://localhost:8086}
               order: 50
               predicates:
-                - Path=/api/v1/packages/**,/api/v1/me/entitlements,/api/v1/checkout/**,/api/v1/orders/**,/api/v1/payments/**,/api/v1/admin/coupons/**,/api/v1/admin/subscriptions/**
+                - Path=/api/v1/packages/**,/api/v1/me/entitlements,/api/v1/checkout/**,/api/v1/orders/**,/api/v1/payments/**,/api/v1/admin/coupons/**,/api/v1/admin/subscriptions/**,/api/v1/placements/**,/api/v1/me/billing-details,/api/v1/admin/placements/**,/api/v1/admin/billing/**
               filters:
                 # CORS is answered here; without this the service would add its
                 # own Access-Control-* headers and the browser would see two.
@@ -91,7 +95,7 @@ spring:
               uri: ${NIVAS_LISTING_URL:http://localhost:8082}
               order: 80
               predicates:
-                - Path=/api/v1/properties/**,/api/v1/localities/**
+                - Path=/api/v1/properties/**,/api/v1/localities/**,/api/v1/seo/listings/**,/api/v1/seo/sitemap/listings/**,/api/v1/places/**,/api/v1/media/**,/api/v1/admin/moderation/**,/api/v1/admin/listings/**,/api/v1/admin/listing-reports/**
               filters:
                 # CORS is answered here; without this the service would add its
                 # own Access-Control-* headers and the browser would see two.
@@ -102,6 +106,11 @@ server:
   shutdown: graceful
 
 management:
+  # Metrics and every other management endpoint live on their own port, which
+  # is never published to the internet (scrape it from inside the network).
+  # The public port answers only the bare /actuator/health status (EdgeHealth).
+  server:
+    port: ${NIVAS_MANAGEMENT_PORT:8180}
   endpoints:
     web:
       exposure:
@@ -123,3 +132,27 @@ nivas:
     window: 1m
     blocked-prefixes: /internal,/oauth2,/actuator
     allowed-origins: ${NIVAS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
+    # The website's server-side rendering key (backlog §3.8). Unset: no trusted lane.
+    trusted-key: ${NIVAS_EDGE_TRUSTED_KEY:}
+    trusted-permits-per-window: ${NIVAS_EDGE_TRUSTED_PERMITS:30000}
+    # Every request body is capped here (DEC-115 g): 413 payload_too_large above it.
+    max-request-size: ${NIVAS_EDGE_MAX_REQUEST_SIZE:10MB}
+    # Edge-only writes (promoted link clicks, DEC-88): per visitor address the
+    # website's server forwards, and for all clicks without one together.
+    click-permits-per-client: ${NIVAS_EDGE_CLICK_PERMITS:30}
+    click-permits-global: ${NIVAS_EDGE_CLICK_GLOBAL_PERMITS:300}
+
+---
+# Production (NIVAS_ENV=production): the gateway sits behind a load balancer.
+# Tomcat takes the client address from X-Forwarded-For only when the immediate
+# peer is the balancer (NIVAS_LB_CIDR_REGEX, a Java regex over its addresses,
+# required); otherwise every user behind it would share one rate-limit bucket.
+spring:
+  config:
+    activate:
+      on-profile: production
+server:
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      internal-proxies: ${NIVAS_LB_CIDR_REGEX}

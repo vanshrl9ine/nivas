@@ -3,6 +3,9 @@ package com.nivas.otp;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -35,6 +38,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.web.client.RestClient;
 import org.testcontainers.kafka.KafkaContainer;
 
@@ -43,14 +48,18 @@ import com.nivas.contracts.identity.Role;
 import com.nivas.testsupport.Containers;
 import com.nivas.testsupport.RequiresDocker;
 import com.nivas.testsupport.TestTokens;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * otp-service against real Redis (the Lua scripts are the logic) and real
- * Kafka (the only way a code leaves the service, so it is also how this test
- * learns the code — exactly as notification-service would).
+ * otp-service against real Redis (the Lua scripts are the logic), with
+ * notification-service (and identity's token endpoint) replaced by an
+ * in-process stub: an SMS code leaves the service only through
+ * {@code POST /internal/notifications/otp}, so that is how this test learns the
+ * code. EMAIL codes still go through real Kafka.
  *
  * <p>Every test uses its own random number, so tests share the containers
  * without sharing state. Where a test needs time to pass (cooldown, the hourly
@@ -65,10 +74,32 @@ class OtpFlowIT {
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String SERVICE = TestTokens.bearer(TestTokens.service("identity-service"));
+    /** The one token the stub token endpoint hands out, so the test can check it is what reaches notification-service. */
+    private static final String ISSUED_TOKEN = TestTokens.service("otp-service");
 
     /** Every notification seen so far, per address, oldest first. Shared across tests. */
     private static final Map<String, Deque<JsonNode>> NOTIFICATIONS = new ConcurrentHashMap<>();
     private static KafkaConsumer<String, String> consumer;
+
+    // ---- notification-service stub -----------------------------------------------------------
+
+    /** SMS hand-overs seen so far, per address, oldest first. */
+    private static final Map<String, Deque<JsonNode>> SMS = new ConcurrentHashMap<>();
+    private static final List<String> SMS_AUTHORIZATION = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** 202 normally; 429 or 503 to make notification-service refuse; 0 to answer too late. */
+    private static volatile int notifyStatus = 202;
+    /** What notification-service answers a WhatsApp code: 400 channel_unavailable (WhatsApp off) by default. */
+    private static volatile int whatsappStatus = 400;
+    private static final HttpServer NOTIFICATION = notificationStub();
+
+    @DynamicPropertySource
+    static void stubs(DynamicPropertyRegistry registry) {
+        String base = "http://localhost:" + NOTIFICATION.getAddress().getPort();
+        registry.add("nivas.services.notification", () -> base);
+        registry.add("nivas.client.token-uri", () -> base + "/oauth2/token");
+        // Shorter than production's 6 s so the timeout case runs quickly.
+        registry.add("nivas.http.read-timeout", () -> "1500ms");
+    }
 
     @LocalServerPort
     int port;
@@ -88,6 +119,8 @@ class OtpFlowIT {
                 .defaultStatusHandler(HttpStatusCode::isError, (req, res) -> { })
                 .build();
         phone = "+9198" + String.format("%08d", ThreadLocalRandom.current().nextInt(100_000_000));
+        notifyStatus = 202;
+        whatsappStatus = 400;
         if (consumer == null) {
             consumer = consumer(kafka.getBootstrapServers());
         }
@@ -95,6 +128,7 @@ class OtpFlowIT {
 
     @AfterAll
     static void closeConsumer() {
+        NOTIFICATION.stop(0);
         if (consumer != null) {
             consumer.close();
             consumer = null;
@@ -108,14 +142,15 @@ class OtpFlowIT {
         assertThat(sent.getBody().get("resendAfterSeconds").asLong()).isEqualTo(30);
         assertThat(sent.getBody().get("expiresInSeconds").asLong()).isEqualTo(600);
 
-        JsonNode notification = awaitNotification(phone);
-        JsonNode payload = notification.get("payload");
-        assertThat(notification.get("type").asString()).isEqualTo("notification.requested");
-        assertThat(notification.get("producer").asString()).isEqualTo("otp-service");
-        assertThat(payload.get("template").asString()).isEqualTo("otp.login");
-        assertThat(payload.get("channel").asString()).isEqualTo("SMS");
-        assertThat(payload.get("address").asString()).isEqualTo(phone);
-        String code = payload.get("params").get("code").asString();
+        JsonNode handedOver = SMS.get(phone).peekFirst();
+        assertThat(handedOver.get("purpose").asString()).isEqualTo("SIGN_IN");
+        assertThat(handedOver.get("channel").asString()).isEqualTo("SMS");
+        assertThat(handedOver.get("address").asString()).isEqualTo(phone);
+        assertThat(handedOver.get("expiresInMinutes").asLong()).isEqualTo(10);
+        assertThat(handedOver.get("dedupeKey").asString()).startsWith("otp:LOGIN:").doesNotContain(phone);
+        // As a service, with a token from the token endpoint.
+        assertThat(SMS_AUTHORIZATION.getLast()).isEqualTo(TestTokens.bearer(ISSUED_TOKEN));
+        String code = awaitCode(phone);
         assertThat(code).matches("[0-9]{6}");
 
         // Stored as a 10-minute HMAC with an attempt counter; the code itself is nowhere in Redis.
@@ -310,6 +345,88 @@ class OtpFlowIT {
                 .getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
     }
 
+    // ---- synchronous SMS hand-over (BE3-07) --------------------------------------------------
+
+    @Test
+    void aCodeThatCouldNotBeSentIsSmsUnavailableAndCostsNothing() {
+        notifyStatus = 503;
+        ResponseEntity<JsonNode> refused = send("LOGIN", phone);
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(refused.getBody().get("code").asString()).isEqualTo("sms_unavailable");
+        assertNothingSpent("LOGIN", phone);
+
+        // No cooldown either: the user can ask again at once, and that one works.
+        notifyStatus = 202;
+        assertThat(send("LOGIN", phone).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        String code = SMS.get(phone).getLast().get("code").asString();
+        assertThat(verify("LOGIN", phone, code).getBody().get("verified").asBoolean()).isTrue();
+    }
+
+    @Test
+    void aDestinationLimitIsATooManyRequestsWithItsRetryAfter() {
+        notifyStatus = 429;
+        ResponseEntity<JsonNode> limited = send("VERIFY_PHONE", phone);
+        assertThat(limited.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(limited.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("1800");
+        assertNothingSpent("VERIFY_PHONE", phone);
+        assertThat(SMS.get(phone).getLast().get("purpose").asString()).isEqualTo("VERIFY_PHONE");
+    }
+
+    /**
+     * Review B3-W3-2: WhatsApp refusals (WhatsApp off) and a WhatsApp outage never open the
+     * breaker SMS codes go through, and a refusal is an answer, not a failure.
+     */
+    @Test
+    void whatsAppRefusalsAndOutagesLeaveSmsCodesWorking() {
+        for (int i = 0; i < 25; i++) {
+            ResponseEntity<JsonNode> refused = sendOn("LOGIN", otherPhone(), "WHATSAPP");
+            assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertThat(refused.getBody().get("code").asString()).isEqualTo("channel_unavailable");
+        }
+        assertThat(send("LOGIN", phone).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+
+        whatsappStatus = 503;
+        for (int i = 0; i < 25; i++) {
+            assertThat(sendOn("LOGIN", otherPhone(), "WHATSAPP").getStatusCode())
+                    .isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        String another = otherPhone();
+        assertThat(send("LOGIN", another).getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        assertThat(SMS.get(another).getLast().get("channel").asString()).isEqualTo("SMS");
+    }
+
+    @Test
+    void notificationServiceTooSlowToAnswerIsSmsUnavailable() {
+        notifyStatus = 0;
+        ResponseEntity<JsonNode> late = send("LEAD_CONTACT", phone);
+        assertThat(late.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(late.getBody().get("code").asString()).isEqualTo("sms_unavailable");
+        assertNothingSpent("LEAD_CONTACT", phone);
+    }
+
+    @Test
+    void emailCodesStillGoThroughTheQueue() {
+        String email = "otp." + UUID.randomUUID().toString().substring(0, 8) + "@example.test";
+        ResponseEntity<JsonNode> sent = http.post().uri("/internal/otp/send").header("Authorization", SERVICE)
+                .body(Map.of("purpose", "LOGIN", "address", email, "channel", "EMAIL"))
+                .retrieve().toEntity(JsonNode.class);
+        assertThat(sent.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+
+        JsonNode payload = awaitNotification(email).get("payload");
+        assertThat(payload.get("template").asString()).isEqualTo("otp.sign_in");
+        assertThat(payload.get("channel").asString()).isEqualTo("EMAIL");
+        String code = payload.get("params").get("code").asString();
+        assertThat(verify("LOGIN", email, code).getBody().get("verified").asBoolean()).isTrue();
+        assertThat(SMS).doesNotContainKey(email);
+    }
+
+    private void assertNothingSpent(String purpose, String address) {
+        assertThat(redis.hasKey(codeKey(purpose, address))).as("no code stored").isFalse();
+        assertThat(redis.hasKey(cooldownKey(purpose, address))).as("no cooldown").isFalse();
+        assertThat(redis.opsForValue().get(quotaKey("h", address))).as("hourly quota given back").isIn(null, "0");
+        assertThat(redis.opsForValue().get(quotaKey("d", address))).as("daily quota given back").isIn(null, "0");
+    }
+
     // ---- helpers -----------------------------------------------------------------------------
 
     /**
@@ -357,9 +474,17 @@ class OtpFlowIT {
     }
 
     private ResponseEntity<JsonNode> send(String purpose, String address) {
+        return sendOn(purpose, address, "SMS");
+    }
+
+    private ResponseEntity<JsonNode> sendOn(String purpose, String address, String channel) {
         return http.post().uri("/internal/otp/send").header("Authorization", SERVICE)
-                .body(Map.of("purpose", purpose, "address", address, "channel", "SMS"))
+                .body(Map.of("purpose", purpose, "address", address, "channel", channel))
                 .retrieve().toEntity(JsonNode.class);
+    }
+
+    private static String otherPhone() {
+        return "+9197" + String.format("%08d", ThreadLocalRandom.current().nextInt(100_000_000));
     }
 
     private ResponseEntity<JsonNode> verify(String purpose, String address, String code) {
@@ -408,8 +533,11 @@ class OtpFlowIT {
         }
     }
 
+    /** The oldest SMS code handed to notification-service for {@code address} not yet taken by this test. */
     private static String awaitCode(String address) {
-        return awaitNotification(address).get("payload").get("params").get("code").asString();
+        Deque<JsonNode> queue = SMS.get(address);
+        assertThat(queue).as("an SMS hand-over for the number").isNotNull().isNotEmpty();
+        return queue.pollFirst().get("code").asString();
     }
 
     /** The oldest notification for {@code address} not yet taken by this test. */
@@ -436,5 +564,56 @@ class OtpFlowIT {
         KafkaConsumer<String, String> created = new KafkaConsumer<>(props);
         created.subscribe(List.of(Topics.NOTIFICATION));
         return created;
+    }
+
+    private static HttpServer notificationStub() {
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+            server.createContext("/oauth2/token", exchange -> respond(exchange, 200,
+                    "{\"access_token\":\"" + ISSUED_TOKEN + "\",\"expires_in\":300}"));
+            server.createContext("/internal/notifications/otp", OtpFlowIT::handleNotification);
+            server.setExecutor(Executors.newCachedThreadPool());
+            server.start();
+            return server;
+        } catch (IOException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private static void handleNotification(HttpExchange exchange) throws IOException {
+        JsonNode body = JSON.readTree(exchange.getRequestBody().readAllBytes());
+        SMS.computeIfAbsent(body.get("address").asString(), k -> new java.util.concurrent.ConcurrentLinkedDeque<>())
+                .addLast(body);
+        SMS_AUTHORIZATION.add(exchange.getRequestHeaders().getFirst("Authorization"));
+        boolean whatsApp = "WHATSAPP".equals(body.path("channel").asString());
+        int status = whatsApp ? whatsappStatus : notifyStatus;
+        if (whatsApp && status == 400) {
+            respond(exchange, 400, "{\"code\":\"channel_unavailable\"}");
+            return;
+        }
+        switch (status) {
+            case 202 -> respond(exchange, 202, "{}");
+            case 429 -> {
+                exchange.getResponseHeaders().add("Retry-After", "1800");
+                respond(exchange, 429, "{\"code\":\"destination_limited\"}");
+            }
+            case 0 -> {
+                try {
+                    Thread.sleep(3_000);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+                respond(exchange, 202, "{}");
+            }
+            default -> respond(exchange, status, "{\"code\":\"sms_unavailable\"}");
+        }
+    }
+
+    private static void respond(HttpExchange exchange, int status, String json) throws IOException {
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, bytes.length);
+        exchange.getResponseBody().write(bytes);
+        exchange.close();
     }
 }

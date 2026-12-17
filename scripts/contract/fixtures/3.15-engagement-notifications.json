@@ -1,0 +1,504 @@
+{
+  "formatVersion": 1,
+  "section": "3.15",
+  "title": "Saved searches, alerts, compare, notifications",
+  "ticket": "QA1-H",
+  "generatedBy": "python3 scripts/contract/run.py --build-fixtures",
+  "fixtures": {
+    "saved-searches.list": {
+      "shape": "SavedSearches",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/saved-searches",
+        "auth": "U"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": [
+          {
+            "id": "5a7e0000-0000-4000-8000-000000000001",
+            "name": "2 BHK rent Bengaluru",
+            "criteria": {
+              "city": "bengaluru",
+              "listingType": "RENT",
+              "bedrooms": 2
+            },
+            "alertFrequency": "DAILY",
+            "channels": {
+              "email": true,
+              "inApp": true
+            },
+            "createdAt": "2026-12-01T10:00:00Z"
+          },
+          {
+            "id": "5a7e0000-0000-4000-8000-000000000002",
+            "name": "Bengaluru",
+            "criteria": {
+              "city": "bengaluru"
+            },
+            "alertFrequency": "OFF",
+            "channels": {
+              "email": false,
+              "inApp": true
+            },
+            "createdAt": "2026-12-01T10:00:00Z"
+          }
+        ]
+      },
+      "notes": "city-only criteria allowed (F-22)"
+    },
+    "saved-searches.create": {
+      "shape": "SavedSearch",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/saved-searches",
+        "body": {
+          "name": "2 BHK rent Bengaluru",
+          "criteria": {
+            "city": "bengaluru",
+            "listingType": "RENT",
+            "bedrooms": 2
+          },
+          "alertFrequency": "DAILY",
+          "channels": {
+            "email": true,
+            "inApp": true
+          }
+        },
+        "auth": "U"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "5a7e0000-0000-4000-8000-000000000001",
+          "name": "2 BHK rent Bengaluru",
+          "criteria": {
+            "city": "bengaluru",
+            "listingType": "RENT",
+            "bedrooms": 2
+          },
+          "alertFrequency": "DAILY",
+          "channels": {
+            "email": true,
+            "inApp": true
+          },
+          "createdAt": "2026-12-01T10:00:00Z"
+        }
+      }
+    },
+    "unsubscribe.preview": {
+      "shape": "UnsubscribePreview",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/saved-searches/unsubscribe/preview",
+        "query": {
+          "t": "v1.eyJ1IjoidW5zdWIiLCJzaWQiOiI1YTdlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJ1aWQiOiI1ZWU0MDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJjYXQiOiJBTEVSVFMiLCJzYyI6IlNFQVJDSCIsImlhdCI6MTc5NzQzMzIwMCwiZXhwIjoxODEyOTg1MjAwfQ.y86MtAT_5G9Uvih5DtpUL56r7wM802dFoDaGcPD46E8"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "searchName": "2 BHK rent Bengaluru",
+          "scopes": [
+            "SEARCH",
+            "ALL"
+          ]
+        }
+      }
+    },
+    "unsubscribe.preview.invalid_token": {
+      "shape": "problem:invalid_token:400",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/saved-searches/unsubscribe/preview",
+        "query": {
+          "t": "v1.bad.token"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Bad Request",
+          "status": 400,
+          "detail": "This link has expired",
+          "code": "invalid_token",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "unsubscribe": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/saved-searches/unsubscribe",
+        "body": {
+          "token": "v1.eyJ1IjoidW5zdWIiLCJzaWQiOiI1YTdlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJ1aWQiOiI1ZWU0MDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJjYXQiOiJBTEVSVFMiLCJzYyI6IlNFQVJDSCIsImlhdCI6MTc5NzQzMzIwMCwiZXhwIjoxODEyOTg1MjAwfQ.y86MtAT_5G9Uvih5DtpUL56r7wM802dFoDaGcPD46E8",
+          "scope": "ALL"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      },
+      "requestShape": "UnsubscribeRequest"
+    },
+    "unsubscribe.one-click": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/saved-searches/unsubscribe/one-click",
+        "query": {
+          "t": "v1.eyJ1IjoidW5zdWIiLCJzaWQiOiI1YTdlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJ1aWQiOiI1ZWU0MDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJjYXQiOiJBTEVSVFMiLCJzYyI6IlNFQVJDSCIsImlhdCI6MTc5NzQzMzIwMCwiZXhwIjoxODEyOTg1MjAwfQ.y86MtAT_5G9Uvih5DtpUL56r7wM802dFoDaGcPD46E8"
+        },
+        "body": {
+          "List-Unsubscribe": "One-Click"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      },
+      "notes": "form-encoded body List-Unsubscribe=One-Click (RFC 8058)"
+    },
+    "admin.alerts.run": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/alerts/run",
+        "query": {
+          "frequency": "DAILY"
+        },
+        "auth": "A"
+      },
+      "response": {
+        "status": 202,
+        "headers": {},
+        "body": null
+      },
+      "notes": "404 when NIVAS_ENV=production"
+    },
+    "admin.alerts.run.forbidden": {
+      "shape": "problem:forbidden:403",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/alerts/run",
+        "query": {
+          "frequency": "DAILY"
+        },
+        "auth": "U"
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "Content-Type": "application/problem+json"
+        },
+        "body": {
+          "type": "about:blank",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "You do not have access to this resource",
+          "code": "forbidden",
+          "timestamp": "2026-12-16T15:00:00Z"
+        }
+      }
+    },
+    "compare": {
+      "shape": "Compare",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/compare",
+        "query": {
+          "ids": "5f1e0000-0000-4000-8000-000000000002,5f1e0000-0000-4000-8000-000000000003"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": [
+          {
+            "id": "5f1e0000-0000-4000-8000-000000000002",
+            "title": "Bright 2 BHK with a balcony in Koramangala",
+            "price": 63500
+          },
+          {
+            "id": "5f1e0000-0000-4000-8000-000000000003",
+            "title": "Corner 2 BHK close to HSR BDA complex",
+            "price": 48000
+          }
+        ]
+      }
+    },
+    "notifications": {
+      "shape": "Notifications",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/notifications",
+        "auth": "U"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "content": [
+            {
+              "id": "40710000-0000-4000-8000-000000000001",
+              "template": "saved_search.alert",
+              "title": "3 new homes for 2 BHK rent Bengaluru",
+              "body": "New homes match your search.",
+              "link": "/saved-searches",
+              "read": false,
+              "createdAt": "2026-12-16T08:00:00Z",
+              "promotion": {
+                "surface": "ALERT_EMAIL",
+                "creativeSlot": "alert_inapp_1",
+                "impressionToken": "v1.eyJ1IjoicHJvbW8iLCJwIjoiN2ExMTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDA3IiwicyI6IkFMRVJUX0VNQUlMIiwibCI6IjVmMWUwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAxMiIsImsiOiIiLCJuIjoxLCJjIjoiSU5BUFAiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTgwMDAyNTIwMH0.1aq32Q2LTg_PN_jBcelRsagW3fyGMWdpcI1JYQufIvs",
+                "listing": {
+                  "id": "5f1e0000-0000-4000-8000-000000000012",
+                  "ref": "r1mrntkv",
+                  "slug": "2-bhk-apartment-for-rent-in-koramangala-bengaluru",
+                  "title": "Bright 2 BHK near Koramangala metro",
+                  "price": 58000,
+                  "bedrooms": 2,
+                  "localityName": "Koramangala",
+                  "city": "Bengaluru",
+                  "coverImageUrl": "https://img.nivas.example/m/r1mrntkv/640.jpg"
+                }
+              }
+            },
+            {
+              "id": "40710000-0000-4000-8000-000000000002",
+              "template": "lead.enquiry_sent",
+              "title": "Enquiry sent",
+              "body": "We sent your enquiry to the owner.",
+              "link": null,
+              "read": false,
+              "createdAt": "2026-12-16T08:00:00Z"
+            }
+          ],
+          "page": 0,
+          "size": 20,
+          "totalElements": 2,
+          "totalPages": 1,
+          "hasNext": false
+        }
+      }
+    },
+    "notifications.preferences": {
+      "shape": "NotificationPreferences",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/notifications/preferences",
+        "auth": "U"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store"
+        },
+        "body": {
+          "categories": [
+            {
+              "key": "ALERTS",
+              "email": true,
+              "inApp": true,
+              "sms": null,
+              "whatsapp": false,
+              "locked": false
+            },
+            {
+              "key": "LISTING_UPDATES",
+              "email": true,
+              "inApp": true,
+              "sms": null,
+              "whatsapp": false,
+              "locked": false
+            },
+            {
+              "key": "TIPS_AND_OFFERS",
+              "email": false,
+              "inApp": true,
+              "sms": null,
+              "whatsapp": false,
+              "locked": false
+            },
+            {
+              "key": "TRANSACTIONAL",
+              "email": true,
+              "inApp": true,
+              "sms": true,
+              "whatsapp": false,
+              "locked": true
+            },
+            {
+              "key": "SECURITY",
+              "email": true,
+              "inApp": true,
+              "sms": true,
+              "whatsapp": false,
+              "locked": true
+            }
+          ]
+        }
+      }
+    },
+    "notifications.preferences.put": {
+      "shape": "NotificationPreferences",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/notifications/preferences",
+        "body": {
+          "categories": [
+            {
+              "key": "ALERTS",
+              "email": true,
+              "inApp": true,
+              "sms": null,
+              "whatsapp": false,
+              "locked": false
+            },
+            {
+              "key": "LISTING_UPDATES",
+              "email": true,
+              "inApp": true,
+              "sms": null,
+              "whatsapp": false,
+              "locked": false
+            },
+            {
+              "key": "TIPS_AND_OFFERS",
+              "email": false,
+              "inApp": true,
+              "sms": null,
+              "whatsapp": false,
+              "locked": false
+            },
+            {
+              "key": "TRANSACTIONAL",
+              "email": true,
+              "inApp": true,
+              "sms": true,
+              "whatsapp": false,
+              "locked": true
+            },
+            {
+              "key": "SECURITY",
+              "email": true,
+              "inApp": true,
+              "sms": true,
+              "whatsapp": false,
+              "locked": true
+            }
+          ]
+        },
+        "auth": "U"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "categories": [
+            {
+              "key": "ALERTS",
+              "email": true,
+              "inApp": true,
+              "sms": null,
+              "whatsapp": false,
+              "locked": false
+            },
+            {
+              "key": "LISTING_UPDATES",
+              "email": true,
+              "inApp": true,
+              "sms": null,
+              "whatsapp": false,
+              "locked": false
+            },
+            {
+              "key": "TIPS_AND_OFFERS",
+              "email": false,
+              "inApp": true,
+              "sms": null,
+              "whatsapp": false,
+              "locked": false
+            },
+            {
+              "key": "TRANSACTIONAL",
+              "email": true,
+              "inApp": true,
+              "sms": true,
+              "whatsapp": false,
+              "locked": true
+            },
+            {
+              "key": "SECURITY",
+              "email": true,
+              "inApp": true,
+              "sms": true,
+              "whatsapp": false,
+              "locked": true
+            }
+          ]
+        }
+      }
+    },
+    "notifications.preferences.unsubscribe": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/notifications/preferences/unsubscribe",
+        "body": {
+          "token": "v1.eyJ1IjoidW5zdWIiLCJ1aWQiOiI1ZWU0MDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJjYXQiOiJMSVNUSU5HX1VQREFURVMiLCJpYXQiOjE3OTc0MzMyMDAsImV4cCI6MTgxMjk4NTIwMH0.6Jpt_kSRrIQ6hHPLkPAovJG1IH1rFAiCkvSY9kLcrAM"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      }
+    },
+    "notifications.sms-status": {
+      "shape": "NoBody",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/notifications/sms/status",
+        "query": {
+          "t": "v1.eyJ1Ijoic21zY2IiLCJkIjoiZGUxMWUwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxIiwiaWF0IjoxNzk3NDMzMjAwLCJleHAiOjE3OTgwMzgwMDB9.rbclpkLSC1U5iDpa5Mz7-x41WSphalGTfJDpGvGV7Ag"
+        },
+        "body": {
+          "SmsSid": "qa1fixture",
+          "Status": "delivered"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null
+      },
+      "notes": "form body; 204 always, updates only with a valid smscb token"
+    }
+  }
+}
