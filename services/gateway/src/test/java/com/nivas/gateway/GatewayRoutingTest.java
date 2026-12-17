@@ -38,7 +38,7 @@ import com.sun.net.httpserver.HttpServer;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = { "spring.data.redis.port=1", "spring.data.redis.timeout=100ms",
-                "nivas.edge.trusted-key=" + GatewayRoutingTest.EDGE_KEY })
+                "nivas.edge.trusted-key=" + GatewayRoutingTest.EDGE_KEY, "nivas.edge.max-request-size=64KB" })
 class GatewayRoutingTest {
 
     static final String EDGE_KEY = "routing-test-edge-key-0123456789abcdef";
@@ -314,6 +314,38 @@ class GatewayRoutingTest {
                 type -> assertThat(type).startsWith("application/problem+json"));
         assertThat(response.body()).contains("\"type\":\"about:blank\"", "\"title\":\"",
                 "\"status\":" + status, "\"detail\":\"", "\"code\":\"" + code + "\"", "\"timestamp\":\"");
+    }
+
+    /** DEC-115 g: one cap on every request body (64 KB in this test, 10 MB by default). */
+    @Test
+    void bodiesOverTheCapAreRefused() throws Exception {
+        String path = "/api/v1/properties/11111111-1111-1111-1111-111111111111/reports";
+        byte[] small = new byte[60 * 1024];
+        byte[] large = new byte[200 * 1024];
+        java.util.Arrays.fill(small, (byte) 'a');
+        java.util.Arrays.fill(large, (byte) 'a');
+
+        HttpResponse<String> fits = client.send(post(path, HttpRequest.BodyPublishers.ofByteArray(small)),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(fits.statusCode()).isEqualTo(200);
+        assertThat(fits.body()).startsWith("listing|");
+
+        // Declared length over the cap: refused before anything is read.
+        HttpResponse<String> declared = client.send(post(path, HttpRequest.BodyPublishers.ofByteArray(large)),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(declared.statusCode()).isEqualTo(413);
+        assertProblem(declared, 413, "payload_too_large");
+
+        // Chunked, no length: cut off at the cap while it is read.
+        HttpResponse<String> chunked = client.send(post(path, HttpRequest.BodyPublishers.ofInputStream(
+                () -> new java.io.ByteArrayInputStream(large))), HttpResponse.BodyHandlers.ofString());
+        assertThat(chunked.statusCode()).isEqualTo(413);
+        assertProblem(chunked, 413, "payload_too_large");
+    }
+
+    private HttpRequest post(String path, HttpRequest.BodyPublisher body) {
+        return HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .POST(body).header("Content-Type", "application/json").build();
     }
 
     /** PM-20: the browser's own viewer id reaches the services, and a cross-origin page may send it. */
