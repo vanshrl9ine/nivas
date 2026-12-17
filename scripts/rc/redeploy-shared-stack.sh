@@ -51,6 +51,7 @@ PG_CONTAINER=nivas-postgres
 KAFKA_CONTAINER=nivas-kafka
 API=http://localhost:8080
 EXTRA_ENV=()
+ONLY_SERVICES=()
 
 usage() {
   sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
@@ -64,6 +65,8 @@ Options:
   --skip STEPS          comma list of steps to leave out (e.g. build to use the checkout's existing jars)
   --payments MODE       mock (default, infra/env/local-stack) or razorpay-stub (the Razorpay stub on 9109)
   --env KEY=VALUE       extra NIVAS_* setting for every service, applied last (repeatable)
+  --services LIST       build, stage, stop and start only these services (comma list); backfill and verify
+                        still cover every service
   --api URL             the gateway for the backfill and health (default http://localhost:8080; local only)
   --kafka-container N   Kafka container for the consumer-lag check (default nivas-kafka)
   --postgres-container N  Postgres container for the backup (default nivas-postgres)
@@ -90,6 +93,7 @@ while [ $# -gt 0 ]; do
       STEPS=("${_keep[@]}"); shift 2 ;;
     --payments) PAYMENTS="${2:?}"; shift 2 ;;
     --env) EXTRA_ENV+=("${2:?}"); shift 2 ;;
+    --services) IFS=, read -r -a ONLY_SERVICES <<<"${2:?}"; shift 2 ;;
     --api) API="${2:?}"; shift 2 ;;
     --kafka-container) KAFKA_CONTAINER="${2:?}"; shift 2 ;;
     --postgres-container) PG_CONTAINER="${2:?}"; shift 2 ;;
@@ -102,6 +106,12 @@ while [ $# -gt 0 ]; do
 done
 
 for s in "${STEPS[@]}"; do [[ " ${ALL_STEPS[*]} " == *" $s "* ]] || die "unknown step '$s' (steps: ${ALL_STEPS[*]})"; done
+EVERY_SERVICE=("${SERVICES[@]}")
+if [ "${#ONLY_SERVICES[@]}" -gt 0 ]; then
+  for s in "${ONLY_SERVICES[@]}"; do [ -n "${PORT[$s]+x}" ] || die "unknown service '$s' (services: ${SERVICES[*]})"; done
+  _picked=(); for s in "${SERVICES[@]}"; do [[ " ${ONLY_SERVICES[*]} " == *" $s "* ]] && _picked+=("$s"); done
+  SERVICES=("${_picked[@]}")
+fi
 want() { [[ " ${STEPS[*]} " == *" $1 "* ]]; }
 [ -n "$CHECKOUT" ] || die "--checkout is required"
 CHECKOUT="$(cd "$CHECKOUT" && pwd -P)" || die "no such checkout"
@@ -303,7 +313,11 @@ step_build() {
   say "Build ($CHECKOUT)"
   local lock=()
   if [ -n "$HEAVY_LOCK" ]; then lock=(flock "$HEAVY_LOCK"); else note "no heavy lock given; building unlocked"; fi
-  (cd "$CHECKOUT" && run env MAVEN_OPTS="-Xmx$BUILD_HEAP -XX:+UseSerialGC" "${lock[@]}" ./mvnw -q -B -T 1 -DskipTests package) \
+  local modules=()
+  if [ "${#ONLY_SERVICES[@]}" -gt 0 ]; then
+    modules=(-am -pl "$(printf 'services/%s,' "${SERVICES[@]}" | sed 's/,$//')")
+  fi
+  (cd "$CHECKOUT" && run env MAVEN_OPTS="-Xmx$BUILD_HEAP -XX:+UseSerialGC" "${lock[@]}" ./mvnw -q -B -T 1 -DskipTests "${modules[@]}" package) \
     || die "the build failed; nothing was stopped"
   local svc
   for svc in "${SERVICES[@]}"; do
@@ -369,7 +383,8 @@ ensure_stubs() {
   printf '   $ cd %q && NIVAS_RUN_DIR=%q setsid nohup python3 scripts/stubs/all_stubs.py > %q 2>&1 &\n' \
     "$CHECKOUT" "$RUN_DIR" "$RUN_DIR/stubs.log"
   [ "$DRY_RUN" = 1 ] && return 0
-  (cd "$CHECKOUT" && NIVAS_RUN_DIR="$RUN_DIR" setsid nohup python3 scripts/stubs/all_stubs.py >"$RUN_DIR/stubs.log" 2>&1 </dev/null &
+  (cd "$CHECKOUT" || exit 1
+   NIVAS_RUN_DIR="$RUN_DIR" setsid nohup python3 scripts/stubs/all_stubs.py >"$RUN_DIR/stubs.log" 2>&1 </dev/null &
    echo $! >"$RUN_DIR/stubs.pid")
   for _ in $(seq 1 20); do
     up=0; for p in 9109 9119 9129; do curl -fs -m 2 -o /dev/null "http://127.0.0.1:$p/__health" && up=$((up + 1)); done
@@ -384,7 +399,13 @@ readiness_url() {
   else echo "http://127.0.0.1:${PORT[$1]}/actuator/health/readiness"; fi
 }
 
-is_ready() { grep -Eq '^\{ *"status" *: *"UP"' <<<"$(curl -fsS -m 3 "$(readiness_url "$1")" 2>/dev/null)"; }
+# Top-level "status" of an actuator health answer (components may come first).
+status_up() { python3 -c 'import json, sys
+try:
+    sys.exit(json.load(sys.stdin).get("status") != "UP")
+except ValueError:
+    sys.exit(1)' <<<"$1"; }
+is_ready() { status_up "$(curl -fsS -m 3 "$(readiness_url "$1")" 2>/dev/null)"; }
 
 FAILED=()
 start_one() {
@@ -414,7 +435,7 @@ start_one() {
     note "$svc (pid $pid) not ready after ${READY_TIMEOUT}s; see $log"; FAILED+=("$svc"); return 0
   fi
   local fly
-  fly="$(grep -hoE 'Successfully applied [0-9]+ migrations?[^"]*|Schema "?[a-z_]+"? is up to date[^"]*|No migration necessary' "$log" | tail -1 || true)"
+  fly="$(grep -hoE 'Successfully applied [0-9]+ migrations? to schema "[a-z_]+", now at version v[0-9_.]+|Schema "[a-z_]+" is up to date\. No migration necessary|Current version of schema "[a-z_]+": [0-9_.]+' "$log" | tail -2 | paste -sd ';' || true)"
   if grep -qE 'FlywayException|Migration .* failed|FlywayValidateException' "$log"; then
     note "$svc: ready, but its log reports a Flyway error; check $log"; FAILED+=("$svc"); return 0
   fi
@@ -423,9 +444,11 @@ start_one() {
 
 step_start() {
   say "Start services from $RELEASE_DIR (Flyway migrates each on start)"
-  [ "$DRY_RUN" = 1 ] || [ -f "$RELEASE_DIR/gateway.jar" ] || die "nothing staged in $RELEASE_DIR"
-  ensure_stubs
   local svc
+  for svc in "${SERVICES[@]}"; do
+    [ "$DRY_RUN" = 1 ] || [ -f "$RELEASE_DIR/$svc.jar" ] || die "$svc is not staged in $RELEASE_DIR"
+  done
+  ensure_stubs
   for svc in "${SERVICES[@]}"; do start_one "$svc"; done
   if [ "${#FAILED[@]}" -gt 0 ]; then
     note "FAILED: ${FAILED[*]}"
@@ -520,14 +543,14 @@ step_backfill() {
 step_verify() {
   say "Readiness of every service"
   local svc bad=0
-  for svc in "${SERVICES[@]}"; do
+  for svc in "${EVERY_SERVICE[@]}"; do
     printf '   $ curl %s\n' "$(readiness_url "$svc")"
     [ "$DRY_RUN" = 1 ] && continue
     if is_ready "$svc"; then note "$svc UP"; else note "$svc NOT READY"; bad=1; fi
   done
   printf '   $ curl %s/actuator/health\n' "$API"
   if [ "$DRY_RUN" = 0 ]; then
-    if grep -Eq '^\{ *"status" *: *"UP"' <<<"$(curl -fsS -m 5 "$API/actuator/health" 2>/dev/null)"; then note "gateway public health UP"; else note "gateway public health NOT UP"; bad=1; fi
+    if status_up "$(curl -fsS -m 5 "$API/actuator/health" 2>/dev/null)"; then note "gateway public health UP"; else note "gateway public health NOT UP"; bad=1; fi
     [ "$bad" = 0 ] || die "not every service is ready"
   fi
 }
