@@ -34,7 +34,11 @@ class WhatsAppWebhookIntakeFilterTest {
         long read;
 
         Webhook(long declared, long size) {
-            super("POST", WhatsAppWebhookController.PATH);
+            this(WhatsAppWebhookController.PATH, declared, size);
+        }
+
+        Webhook(String uri, long declared, long size) {
+            super("POST", uri);
             this.declared = declared;
             this.size = size;
         }
@@ -120,6 +124,38 @@ class WhatsAppWebhookIntakeFilterTest {
         AtomicReference<ServletRequest> passed = new AtomicReference<>();
         assertThat(run(properties(true, "secret"), request, passed).getStatus()).isEqualTo(200);
         assertThat(passed.get().getInputStream().readAllBytes()).hasSize(MAX);
+    }
+
+    /** RC-BE-SECURITY-1: the decoded path decides, as for MVC and Security; the raw URI is never compared. */
+    @Test
+    void anEncodedOrOtherwiseDisguisedWebhookPathIsGuardedToo() throws Exception {
+        for (String uri : new String[] { "/api/v1/notifications/whatsapp/%77ebhook",
+                "/api/v1/notifications/%77hats%61pp/web%68ook", "/api/v1/notifications/whatsapp/%57EBHOOK",
+                "/api/v1/notifications/whatsapp/webhook;jsessionid=x", "/api/v1/notifications/whatsapp/webhook/" }) {
+            Webhook off = new Webhook(uri, -1, 50_000_000);
+            AtomicReference<ServletRequest> passed = new AtomicReference<>();
+            assertThat(run(properties(null, "secret"), off, passed).getStatus()).as(uri).isEqualTo(401);
+            assertThat(off.touched).as(uri).isFalse();
+            assertThat(passed.get()).as(uri).isNull();
+
+            Webhook huge = new Webhook(uri, -1, 50_000_000);
+            assertThat(run(properties(true, "secret"), huge, passed).getStatus()).as(uri).isEqualTo(413);
+            assertThat(huge.read).as(uri).isEqualTo(MAX + 1);
+        }
+    }
+
+    @Test
+    void aRequestThatPassesIsMarkedForTheController() throws Exception {
+        Webhook request = new Webhook(-1, 10);
+        AtomicReference<ServletRequest> passed = new AtomicReference<>();
+        run(properties(true, "secret"), request, passed);
+        assertThat(passed.get().getAttribute(WhatsAppWebhookIntakeFilter.CHECKED)).isEqualTo(Boolean.TRUE);
+
+        // Not the webhook: left alone and unmarked.
+        Webhook other = new Webhook("/api/v1/notifications/whatsapp/webhooks", -1, 10);
+        run(properties(null, null), other, passed);
+        assertThat(passed.get()).isSameAs(other);
+        assertThat(other.getAttribute(WhatsAppWebhookIntakeFilter.CHECKED)).isNull();
     }
 
     @Test

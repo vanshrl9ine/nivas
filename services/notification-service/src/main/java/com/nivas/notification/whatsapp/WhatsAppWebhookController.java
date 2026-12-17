@@ -1,5 +1,6 @@
 package com.nivas.notification.whatsapp;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
@@ -14,7 +15,6 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -24,6 +24,7 @@ import com.nivas.notification.delivery.DeliveryLog;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -64,9 +65,19 @@ public class WhatsAppWebhookController {
 
     @PostMapping(path = PATH, consumes = MediaType.ALL_VALUE)
     @Operation(summary = "Message statuses from WhatsApp; 401 unless signed with the app secret")
-    public ResponseEntity<Void> statuses(@RequestBody(required = false) byte[] body,
-            @RequestHeader(name = "X-Hub-Signature-256", required = false) String signature) {
-        byte[] raw = body == null ? new byte[0] : body;
+    public ResponseEntity<Void> statuses(HttpServletRequest request,
+            @RequestHeader(name = "X-Hub-Signature-256", required = false) String signature) throws IOException {
+        // The body is read here, not bound by MVC, and only once the intake filter has
+        // bounded it: a request that reached this method some other way is refused
+        // unread (RC-BE-SECURITY-1, DEC-115 a).
+        if (!Boolean.TRUE.equals(request.getAttribute(WhatsAppWebhookIntakeFilter.CHECKED))) {
+            log.warn("WhatsApp webhook request did not pass the intake filter; refused unread");
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        byte[] raw = request.getInputStream().readNBytes(properties.webhookMaxBytes() + 1);
+        if (raw.length > properties.webhookMaxBytes()) {
+            return ResponseEntity.status(HttpStatus.CONTENT_TOO_LARGE).build();
+        }
         if (!signedByMeta(raw, signature)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }

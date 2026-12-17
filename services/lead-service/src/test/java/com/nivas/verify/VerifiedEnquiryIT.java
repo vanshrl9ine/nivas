@@ -15,9 +15,13 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -63,6 +67,9 @@ class VerifiedEnquiryIT {
     static final String RIGHT_CODE = "424242";
     static final List<String> SENT = new CopyOnWriteArrayList<>();
     static final AtomicInteger IPS = new AtomicInteger(1);
+    /** Accounts identity-service says have a verified phone; everyone else is "no". */
+    static final Set<UUID> IDENTITY_VERIFIED = ConcurrentHashMap.newKeySet();
+    static final Pattern PHONE_VERIFICATION = Pattern.compile("/internal/users/([0-9a-f-]{36})/phone-verification");
     static final HttpServer STUB = stub();
 
     @DynamicPropertySource
@@ -70,6 +77,7 @@ class VerifiedEnquiryIT {
         String base = "http://127.0.0.1:" + STUB.getAddress().getPort();
         registry.add("nivas.services.listing", () -> base);
         registry.add("nivas.services.otp", () -> base);
+        registry.add("nivas.services.identity", () -> base);
         registry.add("nivas.client.token-uri", () -> base + "/oauth2/token");
     }
 
@@ -78,7 +86,10 @@ class VerifiedEnquiryIT {
         STUB.stop(0);
     }
 
-    /** otp-service and the token endpoint; listing-service's snapshot endpoint is "unreachable". */
+    /**
+     * otp-service, identity-service's phone check and the token endpoint; listing-service's snapshot endpoint is
+     * "unreachable".
+     */
     private static HttpServer stub() {
         try {
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -87,7 +98,12 @@ class VerifiedEnquiryIT {
                 String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 int status = 503;
                 String json = "{}";
-                if (path.equals("/oauth2/token")) {
+                Matcher phoneCheck = PHONE_VERIFICATION.matcher(path);
+                if (phoneCheck.matches()) {
+                    status = 200;
+                    json = "{\"userId\":\"" + phoneCheck.group(1) + "\",\"phoneVerified\":"
+                            + IDENTITY_VERIFIED.contains(UUID.fromString(phoneCheck.group(1))) + "}";
+                } else if (path.equals("/oauth2/token")) {
                     status = 200;
                     json = "{\"access_token\":\"" + TestTokens.service("lead-service")
                             + "\",\"token_type\":\"Bearer\",\"expires_in\":3600}";
@@ -204,6 +220,33 @@ class VerifiedEnquiryIT {
                         TestTokens.bearer(TestTokens.user(ownerId, Role.OWNER))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[0].phoneVerified").value(true));
+    }
+
+    /**
+     * RC-BE-CORRECTNESS-3 (DEC-109 b): identity says the account's phone is verified, but lead's copy never catches
+     * up. The enquiry is "try again shortly", as a reveal is, not a request for a code; nothing is written or sent.
+     */
+    @Test
+    void aSignedInUserWhoseVerifiedPhoneHasNotReachedLeadIsAskedToTryAgain() throws Exception {
+        UUID ownerId = UUID.randomUUID();
+        UUID buyerId = UUID.randomUUID();
+        UUID listingId = listing(ownerId, "2BHK in Baner");
+        EventEnvelope envelope = codec.envelope(EventTypes.USER_UPDATED, buyerId.toString(), 1,
+                new UserChanged(buyerId, null, "Meera", "+919876500044", false, Role.SEEKER, true, false, null, null,
+                        null));
+        kafka.send(Topics.USER, buyerId.toString(), codec.write(envelope)).get();
+        await().atMost(Duration.ofSeconds(60)).until(() -> jdbc.queryForObject(
+                "SELECT count(*) FROM user_contacts WHERE user_id = ?", Long.class, buyerId) == 1);
+        IDENTITY_VERIFIED.add(buyerId);
+
+        mvc.perform(enquiry(listingId, nextIp(), body("Meera", "+919876500044", ""))
+                        .header("Authorization", TestTokens.bearer(TestTokens.user(buyerId, Role.SEEKER))))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("temporarily_unavailable"));
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE listing_id = ?", Long.class, listingId))
+                .isZero();
+        assertThat(SENT).noneSatisfy(sent -> assertThat(sent).contains("+919876500044"));
     }
 
     @Test

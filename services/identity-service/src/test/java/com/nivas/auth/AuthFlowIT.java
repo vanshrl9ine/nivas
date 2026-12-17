@@ -425,6 +425,11 @@ class AuthFlowIT {
         });
         assertThat(updateProfile(access, Map.of("agencyName", "Mehta Realty, mehta at gmail dot com"))
                 .getBody().get("errors").get(0).get("code").asString()).isEqualTo("contact_details");
+        // RC-BE-SECURITY-3: digit runs split into groups are refused too.
+        for (String agency : List.of("Sharma Realty 987 - 654 - 3210", "1800 123 4567")) {
+            assertThat(updateProfile(access, Map.of("agencyName", agency)).getBody().get("errors").get(0)
+                    .get("code").asString()).as(agency).isEqualTo("contact_details");
+        }
         // A long reference number is not a phone (W3-QA1-BE3-4).
         ResponseEntity<JsonNode> withReference = updateProfile(access,
                 Map.of("agencyName", "UAT qa1 Realty 202612170044"));

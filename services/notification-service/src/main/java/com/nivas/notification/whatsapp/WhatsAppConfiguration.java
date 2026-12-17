@@ -34,7 +34,8 @@ public class WhatsAppConfiguration {
     FilterRegistrationBean<WhatsAppWebhookIntakeFilter> whatsAppWebhookIntakeFilter(WhatsAppProperties properties) {
         FilterRegistrationBean<WhatsAppWebhookIntakeFilter> registration = new FilterRegistrationBean<>(
                 new WhatsAppWebhookIntakeFilter(properties));
-        registration.addUrlPatterns(WhatsAppWebhookController.PATH);
+        // Every path: the filter itself matches the decoded webhook path (RC-BE-SECURITY-1).
+        registration.addUrlPatterns("/*");
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE);
         return registration;
     }

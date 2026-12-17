@@ -12,6 +12,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -60,6 +61,16 @@ public class AccountService {
      * it is checked by the same detector as a listing's text (DEC-108 h).
      */
     static final String CONTACT_DETAILS = "contact_details";
+
+    /**
+     * The pre-DEC-108 agency check, kept as extra hardening (RC-BE-SECURITY-3,
+     * DEC-115 f): a run of digits split by spaces, brackets, dots, plus or
+     * hyphens. It refuses only a run of nine or more digits in two or more
+     * groups, such as "987 - 654 - 3210" or "1800 123 4567", which the shared
+     * detector lets through. An unbroken reference number such as
+     * "202612170044" stays allowed (W3-QA1-BE3-4), and so does a year range.
+     */
+    private static final Pattern DIGIT_RUN = Pattern.compile("[0-9][0-9 ().+-]{8,}[0-9]");
 
     /** 400 {@code invalid_rera_number}. */
     public static class InvalidReraNumber extends ApiException {
@@ -145,7 +156,7 @@ public class AccountService {
                     : user.getAgentReraState();
             String number = update.agentReraNumber() != null ? blankToNull(update.agentReraNumber())
                     : user.getAgentReraNumber();
-            if (agency != null && ContactDetails.contains(agency)) {
+            if (agency != null && (ContactDetails.contains(agency) || splitDigitRun(agency))) {
                 throw field("agencyName", CONTACT_DETAILS, "Leave contact details out of the agency name");
             }
             if (number != null) {
@@ -269,6 +280,18 @@ public class AccountService {
     private User enabled(UUID userId) {
         return users.findById(userId).filter(User::isEnabled)
                 .orElseThrow(() -> new BadCredentialsException("This account no longer exists"));
+    }
+
+    static boolean splitDigitRun(String text) {
+        java.util.regex.Matcher run = DIGIT_RUN.matcher(text);
+        while (run.find()) {
+            String found = run.group();
+            long digits = found.chars().filter(Character::isDigit).count();
+            if (digits >= 9 && found.chars().anyMatch(c -> !Character.isDigit(c))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static ValidationException field(String name, String code, String message) {

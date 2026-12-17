@@ -46,6 +46,18 @@ public class LeadVerification {
         }
     }
 
+    /**
+     * 503 {@code temporarily_unavailable}: identity says the account's phone is
+     * verified but the replica has not brought the number yet (DEC-109 b,
+     * RC-BE-CORRECTNESS-3). Nothing is written; trying again shortly works.
+     */
+    public static class TemporarilyUnavailable extends ApiException {
+        public TemporarilyUnavailable() {
+            super(HttpStatus.SERVICE_UNAVAILABLE, "temporarily_unavailable",
+                    "Your enquiry could not be sent right now. Try again shortly.");
+        }
+    }
+
     /** The outcome for one enquiry: whether its phone is verified, and the token to keep (if any). */
     public record Result(boolean phoneVerified, String verificationToken) {
 
@@ -102,12 +114,15 @@ public class LeadVerification {
         throw new OtpRequired();
     }
 
-    /** DEC-108 b: the replica's "no" is checked with identity; a replica still behind counts as no. */
+    /**
+     * DEC-108 b: the replica's "no" is checked with identity. A replica still
+     * behind is 503, as for a reveal (DEC-109 b), not "unverified".
+     */
     private Optional<UserContact> verifiedAccount(UUID userId) {
         try {
             return verifiedPhones.find(userId);
         } catch (VerifiedPhones.ReplicaBehind ex) {
-            return Optional.empty();
+            throw new TemporarilyUnavailable();
         }
     }
 
