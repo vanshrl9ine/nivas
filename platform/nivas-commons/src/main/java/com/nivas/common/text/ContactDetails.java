@@ -29,8 +29,11 @@ import java.util.regex.Pattern;
  * or a year from 1900 to 2099 does not start a mobile with the groups after it,
  * and groups that each look like an area or an amount (three to five digits)
  * join only across one-character separators and only to exactly ten digits,
- * except the usual five-and-five split of a mobile. Brackets around a group do
- * not count towards a separator, so {@code (987) 654-3210} joins (DEC-106 a).
+ * except the usual five-and-five split of a mobile. Whitespace and brackets
+ * around a separator do not count towards its width, so {@code (987) 654-3210},
+ * {@code 987 - 654 - 3210} and {@code 987  654  3210} join (DEC-106 a, DEC-115 b).
+ * Such groups that are all multiples of fifty ({@code 650, 850, 1100}) are a
+ * list of sizes, not a mobile.
  *
  * <p>A landline is {@code 0}, a two- to four-digit area code and a six- to
  * eight-digit number, ten or eleven digits in all, written as one group or
@@ -65,7 +68,8 @@ public final class ContactDetails {
     private static final Pattern PIN_CODE = Pattern.compile("[1-9][0-9]{5}");
     private static final Pattern YEAR = Pattern.compile("19[0-9]{2}|20[0-9]{2}");
     private static final Pattern LANDLINE = Pattern.compile("0[1-9][0-9]{8,9}");
-    private static final Pattern BRACKETS = Pattern.compile("[()\\[\\]]");
+    /** Ignored when measuring a separator: whitespace and brackets (DEC-106 a, DEC-115 b). */
+    private static final Pattern SEPARATOR_PADDING = Pattern.compile("[\\s()\\[\\]]");
     private static final Pattern MOBILE = Pattern.compile("(?:0|91)?[6-9][0-9]{9}");
 
     private static final Pattern EMAIL = Pattern.compile("[a-z0-9._%+-]+@[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.[a-z]{2,}");
@@ -176,6 +180,7 @@ public final class ContactDetails {
             StringBuilder joined = new StringBuilder();
             boolean allRound = true;
             boolean allAreaLike = true;
+            boolean allRoundFifties = true;
             boolean tightSeparators = true;
             for (int to = from; to < groups.size() && joined.length() <= 13; to++) {
                 if (to > from && !opensJoin) {
@@ -185,8 +190,9 @@ public final class ContactDetails {
                 joined.append(g);
                 allRound &= g.length() >= 3 && g.endsWith("00");
                 allAreaLike &= g.length() >= 3 && g.length() <= 5;
+                allRoundFifties &= g.endsWith("00") || g.endsWith("50");
                 if (to > from) {
-                    tightSeparators &= BRACKETS.matcher(separators.get(to - 1)).replaceAll("").length() <= 1;
+                    tightSeparators &= SEPARATOR_PADDING.matcher(separators.get(to - 1)).replaceAll("").length() <= 1;
                 }
                 boolean mobile = joined.length() >= 10 && joined.length() <= 12 && MOBILE.matcher(joined).matches();
                 boolean landline = isLandline(first, joined, to == from, tightSeparators);
@@ -198,6 +204,9 @@ public final class ContactDetails {
                 }
                 if (allRound) {
                     continue; // a range of round amounts
+                }
+                if (allAreaLike && allRoundFifties && !landline) {
+                    continue; // a list of sizes ("650, 850, 1100 sqft"), whatever separates them (DEC-115 b)
                 }
                 if (landline) {
                     return true;

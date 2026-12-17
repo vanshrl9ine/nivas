@@ -57,6 +57,13 @@ class ContactDetailsTest {
             "0484 2345678",
             "04652 234567",
             "Landline 08041234567",
+            // DEC-115 (b): 3-3-4 and 4-3-3 with a separator padded by whitespace.
+            "Call 987 - 654 - 3210",
+            "987  654  3210",
+            "9876 - 543 - 210",
+            "Call 987 . 654 . 3210",
+            "987, 654, 3210",
+            "080 - 4123 - 4567",
     })
     void phoneNumbersAreFound(String text) {
         assertThat(ContactDetails.find(text)).as(text).contains(ContactDetails.Kind.PHONE);
@@ -114,6 +121,11 @@ class ContactDetailsTest {
             "Sizes 0800-1200 sqft",
             "RERA P51800012345",
             "RERA PRM/KA/RERA/1251/309/PR/171014/000287",
+            // DEC-115 (b): area lists stay area lists with padded separators.
+            "Chennai 600040 1200 sqft",
+            "1200 - 1500 - 1800 sqft",
+            "Sizes 650 - 850 - 1100 sqft",
+            "Sizes 750  950  1250 sq ft",
     })
     void ordinaryListingTextIsNot(String text) {
         assertThat(ContactDetails.find(text)).as(text).isEmpty();
