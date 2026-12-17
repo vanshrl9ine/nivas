@@ -247,6 +247,8 @@ class BoostManagementIT {
         assertThat(note.path("daysUnused").asInt()).isEqualTo(30);
         // ₹499 for 30 days, all 30 unused: the whole amount back.
         assertThat(note.path("totalPaise").asLong()).isEqualTo(49_900);
+        // Contract §3.14: the amount in rupees, as the web shows it (W3-QA2-BE2-1).
+        assertThat(note.path("amount").decimalValue()).isEqualByComparingTo("499.00");
 
         assertThat(servedOnSearchTop()).isEmpty();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM credit_notes WHERE order_id = ?::uuid", Long.class,

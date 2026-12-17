@@ -223,6 +223,9 @@ class BillingLaunchIT {
         assertThat(note.path("invoiceNumber").asString()).isEqualTo(inv.path("invoiceNumber").asString());
         long total = note.path("totalPaise").asLong();
         assertThat(total).isPositive().isLessThanOrEqualTo(inv.path("totalPaise").asLong());
+        // W3-QA2-BE2-1, §3.14: the rupee amount the web shows, beside the paise it is computed from.
+        assertThat(note.path("amount").decimalValue())
+                .isEqualByComparingTo(java.math.BigDecimal.valueOf(total).movePointLeft(2));
         assertThat(note.path("taxablePaise").asLong() + note.path("cgstPaise").asLong()
                 + note.path("sgstPaise").asLong() + note.path("igstPaise").asLong()).isEqualTo(total);
         // Same supply type as the invoice it credits.
