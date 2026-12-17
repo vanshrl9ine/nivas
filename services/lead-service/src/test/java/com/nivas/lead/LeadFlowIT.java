@@ -706,6 +706,18 @@ class LeadFlowIT {
         mvc.perform(get("/api/v1/leads/counts").param("propertyIds", tooMany).header("Authorization", ownerToken))
                 .andExpect(status().isBadRequest())
                 .andExpect(header().stringValues("Cache-Control", "private, no-store"));
+
+        // PM-SELLER-07: the CSV writes every lead phone as the web shows it, however it was stored, and a
+        // spreadsheet still reads it as text (the formula guard's quote).
+        jdbc.update("UPDATE leads SET phone = '9812345005' WHERE listing_id = ?", first);
+        String csv = mvc.perform(get("/api/v1/leads/export.csv").header("Authorization", ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(header().stringValues("Cache-Control", "private, no-store"))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        List<String> rows = csv.lines().toList();
+        assertThat(rows.getFirst()).contains(",phone,");
+        assertThat(rows.subList(1, rows.size())).hasSize(2)
+                .allSatisfy(row -> assertThat(row).contains(",'+91 98123 45005,").doesNotContain("9812345005"));
     }
 
     /** BE3-14 (F-16, §3.6): enquiries and reveals, newest first, with listing links; a closed listing is not live. */
