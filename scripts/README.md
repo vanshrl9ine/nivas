@@ -182,6 +182,14 @@ same environment: `NEXT_PUBLIC_SITE_URL=http://localhost:3000`, the gateway as `
 :3000 and stops it only when rerun with `--stop-pid <that pid>`. It then checks `/` answers 200 with
 `X-Robots-Tag: noindex` and that `robots.txt` disallows everything. `--port` rehearses on another port.
 
+Warm-up (DEC-111): each deploy that starts the site writes a new random `NIVAS_REVALIDATE_KEY` to
+`$NIVAS_RUN_DIR/web-revalidate.key` (mode 600, with a 600 header file for curl, so the key is never printed or on a
+command line) and gives it to build and start. After the checks above, verify calls
+`POST /api/internal/revalidate` with `X-Nivas-Revalidate-Key` and waits until `/` links a city, i.e. is no longer
+the DEC-46 (i) build shell; a non-2xx answer or a shell after 60 s fails the deploy. A release that has no
+`src/app/api/internal/revalidate/route.*` yet (before fe1's endpoint) skips the warm-up with a note, and `/` then
+fills on its first revalidation, about 5 minutes after start. Production does the same by hand (launch-ops OPS-8).
+
 ## Placement UAT (`uat/placements.py`, QA1-J)
 
 ```sh

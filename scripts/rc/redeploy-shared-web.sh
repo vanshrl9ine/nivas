@@ -12,11 +12,14 @@
 #   stop    stop the website named by $NIVAS_RUN_DIR/web.pid (or, when that is stale, the pid given with
 #           --stop-pid after checking it is a Next server on the port)
 #   start   next start -p 3000 from the release
-#   verify  / answers 200, robots.txt disallows everything and pages carry X-Robots-Tag noindex (NIVAS_ENV=local)
+#   verify  / answers 200, robots.txt disallows everything and pages carry X-Robots-Tag noindex (NIVAS_ENV=local);
+#           then the DEC-111 warm-up: POST /api/internal/revalidate and wait until / is no longer the DEC-46 (i)
+#           build shell (fails after 60 s; skipped with a note for a release that has no such route yet)
 #
 # Environment for build and start: NEXT_PUBLIC_SITE_URL=http://localhost:3000, the gateway for the browser and for
 # server rendering, NIVAS_INTERNAL_API_KEY = the backend's edge key (from <nivas>/infra/env/local-stack or
-# $NIVAS_EDGE_TRUSTED_KEY), NIVAS_ENV=local, NIVAS_IMAGE_HOSTS, paid plans off unless --paid-plans on.
+# $NIVAS_EDGE_TRUSTED_KEY), NIVAS_ENV=local, NIVAS_IMAGE_HOSTS, paid plans off unless --paid-plans on, and
+# NIVAS_REVALIDATE_KEY: random per deploy, kept mode 600 in $NIVAS_RUN_DIR/web-revalidate.key, never printed.
 
 set -euo pipefail
 
@@ -36,6 +39,7 @@ BUILD_HEAP_MB=2048
 START_HEAP_MB=768
 MIN_FREE_MB=2500
 READY_TIMEOUT=90
+WARM_TIMEOUT=60
 EXTRA_ENV=()
 
 usage() {
@@ -126,10 +130,25 @@ build_env() {
   setenv NIVAS_IMAGE_HOSTS "$hosts"
   setenv NEXT_PUBLIC_PAID_PLANS "$([ "$PAID_PLANS" = on ] && echo true || echo '')"
   setenv NEXT_TELEMETRY_DISABLED 1
+  setenv NIVAS_REVALIDATE_KEY "$(revalidate_key)"
   for kv in "${EXTRA_ENV[@]}"; do
     [[ "$kv" =~ ^(NEXT_PUBLIC|NIVAS)_[A-Z0-9_]+= ]] || die "--env takes NEXT_PUBLIC_*/NIVAS_* KEY=VALUE, got '${kv%%=*}'"
     setenv "${kv%%=*}" "${kv#*=}"
   done
+}
+
+# DEC-111: the web's warm-up key. A new random key for each deploy that starts the site (the running site keeps
+# the key it started with, so a verify-only run reuses the file). Mode 600; never printed, never on a command line.
+KEY_FILE="$RUN_DIR/web-revalidate.key"
+HEADER_FILE="$RUN_DIR/web-revalidate.header"
+revalidate_key() {
+  if [ "$DRY_RUN" = 1 ]; then printf 'dry-run-placeholder-not-a-key-00000000'; return 0; fi
+  if want start || [ ! -s "$KEY_FILE" ]; then
+    ( umask 077
+      head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$KEY_FILE.new" && mv -f "$KEY_FILE.new" "$KEY_FILE"
+      printf 'X-Nivas-Revalidate-Key: %s\n' "$(cat "$KEY_FILE")" >"$HEADER_FILE" )
+  fi
+  cat "$KEY_FILE"
 }
 
 # NODE_OPTIONS with our heap cap in place of any other (the host is near its memory limit).
@@ -278,6 +297,39 @@ step_verify() {
   grep -qi '^x-robots-tag:.*noindex' <<<"$headers" || die "/ has no X-Robots-Tag noindex (NIVAS_ENV=local)"
   grep -qE '^Disallow: /\s*$' <<<"$robots" || die "robots.txt does not disallow everything (NIVAS_ENV=local)"
   note "/ 200 in ${i}s; X-Robots-Tag noindex; robots.txt Disallow: /"
+  warm_up
+}
+
+# DEC-111: revalidate / and the city homes right after start, then wait until / is no longer the DEC-46 (i) build
+# shell (filled in = it links at least one city, as qa2's e2e setup reads it).
+warm_up() {
+  local pid served route code body i cities
+  pid="$(tr -dc 0-9 <"$RUN_DIR/web.pid" 2>/dev/null || true)"
+  served="$(readlink "/proc/${pid:-0}/cwd" 2>/dev/null || true)"
+  [ -d "$served" ] || served="$RELEASE_DIR"
+  route="$(find "$served/src/app/api/internal/revalidate" -maxdepth 1 -name 'route.*' 2>/dev/null | head -1 || true)"
+  if [ -z "$route" ]; then
+    note "warm-up skipped: release $(basename "$served") has no /api/internal/revalidate yet (fe1, DEC-111);"
+    note "/ fills on its own first revalidation (about 5 minutes after start)"
+    return 0
+  fi
+  [ -s "$HEADER_FILE" ] || die "no warm-up key in $KEY_FILE; redeploy with the start step"
+  code="$(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST -H @"$HEADER_FILE" \
+          "http://localhost:$PORT/api/internal/revalidate" || true)"
+  [[ "$code" =~ ^2 ]] || die "warm-up: POST /api/internal/revalidate answered ${code:-nothing} (404: the site has no NIVAS_REVALIDATE_KEY)"
+  cities="$(curl -s -m 10 "$API/api/v1/places/cities" | python3 -c \
+    'import json,sys; print(sum(1 for c in json.load(sys.stdin) if c.get("active", True) is not False))' 2>/dev/null || echo 0)"
+  if [ "${cities:-0}" = 0 ]; then
+    note "warm-up: revalidate $code; no active city, so / has nothing to fill in"
+    return 0
+  fi
+  for i in $(seq 1 "$WARM_TIMEOUT"); do
+    body="$(curl -s -m 10 "http://localhost:$PORT/" || true)"
+    grep -qE 'href="/city/[a-z0-9-]+"' <<<"$body" && break
+    body=""; sleep 1
+  done
+  [ -n "$body" ] || die "warm-up: / is still the build shell ${WARM_TIMEOUT} s after revalidate (DEC-111); the deploy failed"
+  note "warm-up: revalidate $code; / filled in within ${i}s"
 }
 
 prune_releases() {
