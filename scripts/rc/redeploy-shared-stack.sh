@@ -150,6 +150,16 @@ is_service_process() {
 }
 
 # ---------------------------------------------------------------- environment
+# Placeholder DLT ids for every SMS template the checkout registers (a template without one is refused).
+sms_template_ids() {
+  local file="$CHECKOUT/services/notification-service/src/main/java/com/nivas/notification/sms/SmsTemplates.java"
+  local names n=1 out="" t
+  names="$(grep -oE '"[a-z_]+\.[a-z_]+", new SmsTemplate' "$file" 2>/dev/null | cut -d'"' -f2 || true)"
+  [ -n "$names" ] || names="otp.sign_in otp.verify_phone otp.lead_contact lead.new lead.contact_revealed"
+  for t in $names; do out="$out${out:+,}$t=$((1107000000000000 + n))"; n=$((n + 1)); done
+  printf '%s' "$out"
+}
+
 declare -A ENV_VAL=()
 ENV_KEYS=()
 setenv() { [ -n "${ENV_VAL[$1]+x}" ] || ENV_KEYS+=("$1"); ENV_VAL[$1]="$2"; }
@@ -190,7 +200,7 @@ build_env() {
   setenv NIVAS_SMS_API_TOKEN stub-api-token
   setenv NIVAS_SMS_SENDER_ID NIVASS
   setenv NIVAS_SMS_DLT_ENTITY_ID 1101000000000099
-  setenv NIVAS_SMS_DLT_TEMPLATE_IDS "otp.sign_in=1107000000000001,otp.verify_phone=1107000000000002,otp.lead_contact=1107000000000003,lead.new=1107000000000005,lead.contact_revealed=1107000000000006"
+  setenv NIVAS_SMS_DLT_TEMPLATE_IDS "$(sms_template_ids)"
   setenv NIVAS_GA_MP_ENABLED true
   setenv NIVAS_GA_MP_BASE_URL "$GA_STUB"
   setenv NIVAS_GA_MEASUREMENT_ID G-STUB000000
