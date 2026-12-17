@@ -399,6 +399,8 @@ services:
       NIVAS_TOKEN_URI: "http://identity-service:8081/oauth2/token"
       NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/lead"
       NIVAS_LISTING_URL: "http://listing-service:8082"
+      NIVAS_IDENTITY_URL: "http://identity-service:8081"
+      NIVAS_OTP_URL: "http://otp-service:8089"
       NIVAS_CLIENT_SECRET: "dev-lead-secret"
       # Passed through only when set (shell or --env-file); unset keeps the service default.
       NIVAS_ENV: ${NIVAS_ENV:-local}
