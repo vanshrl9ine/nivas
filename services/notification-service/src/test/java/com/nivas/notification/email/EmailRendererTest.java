@@ -135,6 +135,29 @@ class EmailRendererTest {
         assertThat(noInvoice.html()).contains("Reference</td><td>your order</td>");
     }
 
+    /** PM-SELLER-06 (TD): the refund email cites the refunded payment's invoice and shows rupees. */
+    @Test
+    void aRefundEmailShowsRupeesAndTheInvoiceNumber() {
+        String orderId = "2e25ef75-def9-4657-bae5-d67e82bea36e";
+        EmailContent email = renderer.render(UUID.randomUUID(), "billing.refund_issued", UUID.randomUUID(),
+                java.util.Map.of("orderId", orderId, "invoiceNumber", "NIV/2026-27/000001", "packageName",
+                        "Search boost", "amount", "4999.00", "currency", "INR", "reason",
+                        "The promotion slot was sold while you were paying", "url", "/dashboard/orders/" + orderId));
+        for (String part : List.of(email.html(), email.text())) {
+            assertThat(part).contains("₹4,999").contains("invoice NIV/2026-27/000001")
+                    .contains("while you were paying. Your payment").doesNotContain("INR")
+                    .doesNotContain("Order reference");
+            assertThat(part.replace("/dashboard/orders/" + orderId, "")).doesNotContain(orderId);
+        }
+        assertThat(email.text()).contains("Refund: ₹4,999\nRefund for: invoice NIV/2026-27/000001\n");
+
+        EmailContent noInvoice = renderer.render(UUID.randomUUID(), "billing.refund_issued", UUID.randomUUID(),
+                java.util.Map.of("orderId", orderId, "packageName", "Search boost", "amount", "4999.00",
+                        "currency", "INR", "reason", "Your order could not be completed"));
+        assertThat(noInvoice.text()).contains("Refund for: your order\n").doesNotContain(orderId);
+        assertThat(noInvoice.html()).contains("Refund for</td><td>your order</td>").doesNotContain(orderId);
+    }
+
     @Test
     void listingUpdatesPointAtTheSignedCategoryUnsubscribe() {
         UUID recipient = UUID.randomUUID();

@@ -182,11 +182,13 @@ public class TemplateRegistry {
                     "Your boost for \"{{listingTitle}}\" has ended",
                     "The promotion of \"{{listingTitle}}\" on {{surface}} has ended. "
                             + "See how it did in your dashboard.", LISTING_UPDATES)),
-            // be2 (BE2-19): replaces billing.refund. {{reason}} is monetization's buyer-facing sentence.
+            // be2 (BE2-19): replaces billing.refund. {{reasonSentence}} is monetization's buyer-facing
+            // reason, ended with a full stop; {{paymentAmount}} and {{receiptReference}} as for the receipt.
             Map.entry("billing.refund_issued", new Template(
                     "Refund: {{packageName}}",
-                    "{{reason}} Your payment of {{currency}} {{amount}} for {{packageName}} is being refunded "
-                            + "in full and should reach you within 5–7 working days. Order reference: {{orderId}}.")),
+                    "{{reasonSentence}} Your payment{{paymentAmount}} for {{packageName}} is being refunded "
+                            + "in full and should reach you within 5–7 working days. "
+                            + "Refund for {{receiptReference}}.")),
             Map.entry("seller.weekly_digest", new Template(
                     "Your week on Nivas",
                     "This week your listings were viewed {{views}} times and received {{leads}} enquiries.",
@@ -262,16 +264,19 @@ public class TemplateRegistry {
         return out.toString();
     }
 
+    /** Templates whose amount and reference are worded by {@link #derived}. */
+    static final java.util.Set<String> PAYMENT_NOTICES = java.util.Set.of("billing.receipt", "billing.refund_issued");
+
     /**
      * Wording worked out from the producer's raw values (PM-SELLER-06). A receipt
-     * shows the amount as {@code ₹3,499} (Indian grouping, no {@code .00} when
-     * whole; from {@code amountPaise} if sent, else {@code amount} in rupees) and
-     * the invoice number, never the order's internal id: without
-     * {@code invoiceNumber} it says "your order". The email layout reads
+     * or refund notice shows the amount as {@code ₹3,499} (Indian grouping, no
+     * {@code .00} when whole; from {@code amountPaise} if sent, else {@code amount}
+     * in rupees) and the invoice number of the payment, never the order's internal
+     * id: without {@code invoiceNumber} it says "your order". The email layouts read
      * {@code paymentAmountText} and {@code invoiceText}, each set only when known.
      */
     public static Map<String, String> derived(String templateId, Map<String, String> params) {
-        if (!"billing.receipt".equals(templateId)) {
+        if (templateId == null || !PAYMENT_NOTICES.contains(templateId)) {
             return params;
         }
         Map<String, String> values = new java.util.HashMap<>(params);
@@ -287,6 +292,12 @@ public class TemplateRegistry {
             values.put("invoiceText", invoice.strip());
         }
         values.put("receiptReference", hasInvoice ? "invoice " + invoice.strip() : "your order");
+        String reason = params.get("reason");
+        String sentence = reason == null ? "" : reason.strip();
+        if (!sentence.isEmpty() && !sentence.matches(".*[.!?]$")) {
+            sentence += ".";
+        }
+        values.put("reasonSentence", sentence);
         return values;
     }
 
