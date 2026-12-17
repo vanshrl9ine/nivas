@@ -94,6 +94,16 @@ def fake_phones(ctx) -> list[str]:
     return ctx._cache["phones"]
 
 
+def phone_only_numbers(ctx) -> list[str]:
+    """UAT-224's own fake numbers, +91 90000 03000-03999: every run leaves a phone-only account behind (there is no
+    account deletion yet), and the shared 80-number pool above ran out of fresh numbers on the RC stack."""
+    if "phone-only-numbers" not in ctx._cache:
+        pool = [f"+919000003{n:03d}" for n in range(1000)]
+        random.Random(f"{ctx.run_id}-phone-only").shuffle(pool)
+        ctx._cache["phone-only-numbers"] = pool
+    return ctx._cache["phone-only-numbers"]
+
+
 def account(ctx, label: str, role: str = "SEEKER") -> str:
     """Auth key of a fresh tagged account (unverified phone)."""
     return ctx.register_tagged(label, role)
@@ -664,11 +674,10 @@ def _(ctx, a):
 
 @check("UAT-224", "phone-only account adds an email (Mailpit link), sets a password and signs in by email")
 def _(ctx, a):
-    # The fake numbers are shared by every run: a number an earlier UAT-224 used signs in to that run's account,
-    # which already has an email and a password. Take the next number then (at most three: OTP requests are
-    # limited per IP).
+    # A number an earlier UAT-224 used signs in to that run's account, which already has an email and a password.
+    # Take the next number then (at most three: OTP requests are limited per IP). The row has its own pool of 1000.
     uid = None
-    for phone in [p for p in reversed(fake_phones(ctx)) if p not in ctx._cache.setdefault("phones-used", set())][:3]:
+    for phone in [p for p in phone_only_numbers(ctx) if p not in ctx._cache.setdefault("phones-used", set())][:3]:
         ctx._cache["phones-used"].add(phone)
         before = sms_count(ctx, phone)
         r = ctx.request("POST", "/auth/otp/request", body={"phone": phone})
@@ -1056,6 +1065,14 @@ def _(ctx, a):
     owner = seller(ctx, "price-drop")
     lid = live_listing(ctx, owner, "price-drop", price=50000)
     seeker = account(ctx, "shortlister")
+    # A seeker shortlists a home they found: wait until search shows it, so this row tests price-drop alerts. A save
+    # in the first second after publishing can meet RC4-QA1-BE3-1 (404 or 409 while engagement's replica catches up).
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        hits = items_of(ctx.get("/search", query={"city": CITY, "size": 100, "q": ctx.run_id}).json)
+        if any(h.get("id") == lid for h in hits):
+            break
+        time.sleep(1)
     a.status(ctx.request("PUT", f"/shortlist/{lid}", auth=seeker, body={}), 200, 201, 204)
     time.sleep(3)
     a.status(ctx.request("PUT", f"/properties/{lid}", auth=owner, body=listing_body(ctx, "price-drop", price=49750)),
