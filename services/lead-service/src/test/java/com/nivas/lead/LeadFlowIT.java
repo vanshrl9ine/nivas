@@ -570,7 +570,9 @@ class LeadFlowIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].body").value("Can I visit on Sunday?"))
                 .andExpect(jsonPath("$[0].fromEnquirer").value(true));
+        // DEC-108 f (W3-QA1-BE3-1): personal reads, answers and errors alike, are private and not stored.
         mvc.perform(get("/api/v1/leads").header("Authorization", ownerToken))
+                .andExpect(header().stringValues("Cache-Control", "private, no-store"))
                 .andExpect(jsonPath("$.content[0].message").value("Is it available?"));
         // Unknown listings answer 404 however often: no budget is taken for them.
         UUID unknown = UUID.randomUUID();
@@ -590,7 +592,7 @@ class LeadFlowIT {
         mvc.perform(get("/api/v1/leads/counts").param("propertyIds", first + "," + second + "," + someoneElses)
                         .header("Authorization", ownerToken))
                 .andExpect(status().isOk())
-                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(header().stringValues("Cache-Control", "no-store, private"))
                 .andExpect(jsonPath("$['" + first + "'].total").value(1))
                 .andExpect(jsonPath("$['" + first + "'].new").value(1))
                 .andExpect(jsonPath("$['" + second + "'].total").value(1))
@@ -600,7 +602,8 @@ class LeadFlowIT {
         String tooMany = java.util.stream.IntStream.range(0, 51).mapToObj(i -> UUID.randomUUID().toString())
                 .collect(java.util.stream.Collectors.joining(","));
         mvc.perform(get("/api/v1/leads/counts").param("propertyIds", tooMany).header("Authorization", ownerToken))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(header().stringValues("Cache-Control", "private, no-store"));
     }
 
     /** BE3-14 (F-16, §3.6): enquiries and reveals, newest first, with listing links; a closed listing is not live. */

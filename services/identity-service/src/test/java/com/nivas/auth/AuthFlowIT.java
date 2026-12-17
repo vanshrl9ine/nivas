@@ -162,6 +162,8 @@ class AuthFlowIT {
         // The access token reaches a protected endpoint; nothing reaches it without one.
         ResponseEntity<JsonNode> me = me(access);
         assertThat(me.getStatusCode()).isEqualTo(HttpStatus.OK);
+        // DEC-108 f: a personal read is for this browser only.
+        assertThat(me.getHeaders().get(HttpHeaders.CACHE_CONTROL)).containsExactly("private, no-store");
         assertThat(me.getBody().get("id").asString()).isEqualTo(user.get("id").asString());
         assertThat(http.get().uri("/api/v1/auth/me").retrieve().toBodilessEntity().getStatusCode())
                 .isEqualTo(HttpStatus.UNAUTHORIZED);

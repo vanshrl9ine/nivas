@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -102,6 +103,8 @@ class NotificationFlowIT {
         String sellerToken = TestTokens.bearer(TestTokens.user(seller, Role.OWNER));
         String body = mvc.perform(get("/api/v1/notifications").header("Authorization", sellerToken))
                 .andExpect(status().isOk())
+                // DEC-108 f (W3-QA1-BE3-1): a personal read is private and not stored.
+                .andExpect(header().stringValues("Cache-Control", "private, no-store"))
                 .andExpect(jsonPath("$.totalElements").value(1))
                 .andExpect(jsonPath("$.content[0].title").value("New enquiry for 2 BHK in Baner"))
                 .andExpect(jsonPath("$.content[0].link").value("/seller/leads"))
@@ -109,6 +112,7 @@ class NotificationFlowIT {
         String itemId = JsonPath.read(body, "$.content[0].id");
 
         mvc.perform(get("/api/v1/notifications/unread-count").header("Authorization", sellerToken))
+                .andExpect(header().stringValues("Cache-Control", "private, no-store"))
                 .andExpect(jsonPath("$.count").value(1));
 
         // Another user can neither see it nor mark it.

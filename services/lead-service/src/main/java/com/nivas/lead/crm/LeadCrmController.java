@@ -92,7 +92,7 @@ public class LeadCrmController {
         response.setHeader(HttpHeaders.CONTENT_DISPOSITION,
                 "attachment; filename=\"leads-" + LocalDate.now(ZoneOffset.UTC) + ".csv\"");
         // The file holds buyers' phone numbers and emails: never cache it anywhere.
-        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "private, no-store");
         Writer out = new OutputStreamWriter(response.getOutputStream(), StandardCharsets.UTF_8);
         crm.exportCsv(principal.getId(), out);
         out.flush();
