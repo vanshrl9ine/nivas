@@ -9,7 +9,10 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.http.server.RequestPath;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.pattern.PathPattern;
+import org.springframework.web.util.pattern.PathPatternParser;
 
 import com.nivas.common.ratelimit.RateLimitSubject;
 import com.nivas.config.PaymentProperties;
@@ -27,6 +30,12 @@ import jakarta.servlet.http.HttpServletResponse;
  * past its allowance of bad signatures gets 429, and a body larger than
  * {@code nivas.payments.webhook-max-bytes} gets 413 whether or not it declares
  * its length. Neither is read further or stored.
+ *
+ * <p>The path is matched the way Spring MVC and Spring Security match it, on
+ * the decoded path within the application (RC-BE-SECURITY-2): a raw-URI
+ * comparison let {@code /api/v1/payments/%77ebhook} reach the controller
+ * without the cap or the client address. The controller also refuses any
+ * request this filter has not passed ({@link #CLIENT_IP} unset).
  */
 @Component
 public class WebhookIntakeFilter extends OncePerRequestFilter {
@@ -34,6 +43,9 @@ public class WebhookIntakeFilter extends OncePerRequestFilter {
     public static final String PATH = "/api/v1/payments/webhook";
     /** The client address, for the controller to count a rejection against. */
     public static final String CLIENT_IP = WebhookIntakeFilter.class.getName() + ".ip";
+
+    /** Parsed by the same parser Spring MVC uses for {@code @PostMapping}, so both match the same requests. */
+    private static final PathPattern PATTERN = PathPatternParser.defaultInstance.parse(PATH);
 
     private final PaymentProperties properties;
     private final RejectedWebhookLimiter limiter;
@@ -45,7 +57,17 @@ public class WebhookIntakeFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !"POST".equals(request.getMethod()) || !PATH.equals(request.getRequestURI());
+        return !"POST".equalsIgnoreCase(request.getMethod()) || !isWebhookPath(request);
+    }
+
+    /**
+     * Whether the request's decoded path within the application is the
+     * webhook path: percent-encoding and {@code ;} parameters are resolved as
+     * the handler mapping resolves them.
+     */
+    static boolean isWebhookPath(HttpServletRequest request) {
+        RequestPath path = RequestPath.parse(request.getRequestURI(), request.getContextPath());
+        return PATTERN.matches(path.pathWithinApplication());
     }
 
     @Override

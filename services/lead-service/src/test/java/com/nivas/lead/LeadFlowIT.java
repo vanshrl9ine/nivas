@@ -77,12 +77,20 @@ class LeadFlowIT {
     static final Set<UUID> CONTACT_FAILING = ConcurrentHashMap.newKeySet();
     /** Ids listing-service answers 404 for (otherwise its snapshot endpoint is "unreachable", 503). */
     static final Set<UUID> UNKNOWN_LISTINGS = ConcurrentHashMap.newKeySet();
+    /**
+     * identity-service stand-in (DEC-108 b): {@code /internal/users/{id}/phone-verification} answers what this
+     * map says, 404 for anyone not in it, and after a 1.5 s pause for ids in {@link #IDENTITY_SLOW}.
+     */
+    static final Map<UUID, Boolean> IDENTITY_PHONE_VERIFIED = new ConcurrentHashMap<>();
+    static final Set<UUID> IDENTITY_SLOW = ConcurrentHashMap.newKeySet();
+    static final List<UUID> IDENTITY_ASKED = new java.util.concurrent.CopyOnWriteArrayList<>();
     static final HttpServer LISTING = listingStub();
 
     @DynamicPropertySource
     static void listingService(DynamicPropertyRegistry registry) {
         String base = "http://127.0.0.1:" + LISTING.getAddress().getPort();
         registry.add("nivas.services.listing", () -> base);
+        registry.add("nivas.services.identity", () -> base);
         registry.add("nivas.client.token-uri", () -> base + "/oauth2/token");
     }
 
@@ -97,9 +105,25 @@ class LeadFlowIT {
             server.createContext("/", exchange -> {
                 String path = exchange.getRequestURI().getPath();
                 Matcher contact = Pattern.compile("^/internal/listings/([0-9a-f-]{36})/contact$").matcher(path);
+                Matcher phoneCheck = Pattern.compile("^/internal/users/([0-9a-f-]{36})/phone-verification$")
+                        .matcher(path);
                 int status = 503;
                 String json = "{}";
-                if (path.equals("/oauth2/token")) {
+                if (phoneCheck.matches()) {
+                    UUID id = UUID.fromString(phoneCheck.group(1));
+                    IDENTITY_ASKED.add(id);
+                    if (IDENTITY_SLOW.contains(id)) {
+                        try {
+                            Thread.sleep(1500);
+                        } catch (InterruptedException ex) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                    Boolean verified = IDENTITY_PHONE_VERIFIED.get(id);
+                    status = verified == null ? 404 : 200;
+                    json = verified == null ? "{\"code\":\"user_not_found\"}"
+                            : "{\"userId\":\"" + id + "\",\"phoneVerified\":" + verified + "}";
+                } else if (path.equals("/oauth2/token")) {
                     status = 200;
                     json = "{\"access_token\":\"" + TestTokens.service("lead-service")
                             + "\",\"token_type\":\"Bearer\",\"expires_in\":3600}";
@@ -125,6 +149,8 @@ class LeadFlowIT {
                 exchange.getResponseBody().write(body);
                 exchange.close();
             });
+            // Several threads, so a slow identity answer does not hold up the other stubs.
+            server.setExecutor(java.util.concurrent.Executors.newCachedThreadPool());
             server.start();
             return server;
         } catch (IOException ex) {
@@ -194,19 +220,19 @@ class LeadFlowIT {
                 WHERE payload -> 'payload' ->> 'leadId' = ?
                    OR payload -> 'payload' -> 'params' ->> 'leadId' = ?
                 ORDER BY id""", leadId, leadId);
-        assertThat(outbox).hasSize(6);
+        assertThat(outbox).hasSize(7);
         assertThat(outbox.get(0))
                 .containsEntry("topic", Topics.LEAD)
                 .containsEntry("event_type", EventTypes.LEAD_CREATED)
                 .containsEntry("aggregate_id", listingId.toString());
         // BE3-17: the signed-in seeker's receipt, in the app and by email: nothing about the seller, not even
         // the seller's own title.
-        assertThat(outbox.subList(4, 6)).extracting(row -> (String) row.get("payload")).satisfiesExactly(
+        assertThat(outbox.subList(5, 7)).extracting(row -> (String) row.get("payload")).satisfiesExactly(
                 inApp -> assertThat(inApp).contains("\"channel\": \"IN_APP\"",
                         "\"dedupeKey\": \"lead:" + leadId + ":enquiry_sent\""),
                 email -> assertThat(email).contains("\"channel\": \"EMAIL\"",
                         "\"dedupeKey\": \"lead:" + leadId + ":enquiry_sent:email\""));
-        assertThat(outbox.subList(4, 6)).allSatisfy(row -> assertThat((String) row.get("payload"))
+        assertThat(outbox.subList(5, 7)).allSatisfy(row -> assertThat((String) row.get("payload"))
                 .contains("\"template\": \"lead.enquiry_sent\"", "\"recipientId\": \"" + seekerId + "\"",
                         "\"city\": \"Bengaluru\"")
                 .doesNotContain(ownerId.toString(), "2BHK in Indiranagar", "leadPhone", "asha@example.test"));
@@ -216,8 +242,8 @@ class LeadFlowIT {
                 .doesNotContain("asha@example.test", "9876543210");
         // The seller's alert on each channel, with who asked and how to call back
         // (theirs alone to see), but never the buyer's email.
-        assertSellerAlerts(outbox.subList(1, 4), "lead.new", ownerId, "lead:" + leadId + ":owner");
-        assertThat(outbox.subList(1, 4)).allSatisfy(row -> assertThat((String) row.get("payload"))
+        assertSellerAlerts(outbox.subList(1, 5), "lead.new", ownerId, "lead:" + leadId + ":owner");
+        assertThat(outbox.subList(1, 5)).allSatisfy(row -> assertThat((String) row.get("payload"))
                 .contains("\"leadName\": \"Asha\"", "\"leadPhone\": \"+919876543210\"",
                         "\"message\": \"Still available?\"", "\"url\": \"/dashboard/leads\"")
                 .doesNotContain("asha@example.test"));
@@ -341,7 +367,7 @@ class LeadFlowIT {
                 WHERE payload -> 'payload' ->> 'leadId' = ?
                    OR payload -> 'payload' -> 'params' ->> 'leadId' = ?
                 ORDER BY id""", leadId, leadId);
-        assertThat(outbox).hasSize(4);
+        assertThat(outbox).hasSize(5);
         assertThat(outbox.get(0)).containsEntry("topic", Topics.LEAD)
                 .containsEntry("event_type", EventTypes.LEAD_CREATED);
         assertThat((String) outbox.get(0).get("payload"))
@@ -351,8 +377,8 @@ class LeadFlowIT {
                 .doesNotContain("9876543210", "9812300001");
         // The buyer's verified number is in the seller's alert (the seller is
         // told to expect a call), the seller's own number is not.
-        assertSellerAlerts(outbox.subList(1, 4), "lead.contact_revealed", sellerId, "lead:" + leadId + ":revealed");
-        assertThat(outbox.subList(1, 4)).allSatisfy(row -> assertThat((String) row.get("payload"))
+        assertSellerAlerts(outbox.subList(1, 5), "lead.contact_revealed", sellerId, "lead:" + leadId + ":revealed");
+        assertThat(outbox.subList(1, 5)).allSatisfy(row -> assertThat((String) row.get("payload"))
                 .contains("\"leadPhone\": \"+919812300001\"", "\"url\": \"/dashboard/leads\"")
                 .doesNotContain("9876543210"));
 
@@ -491,6 +517,82 @@ class LeadFlowIT {
     }
 
     /**
+     * W3-QA1-BE3-3 (DEC-108 b): the web reveals straight after the buyer verifies their phone, while the
+     * user.updated event is still on its way. The replica's "not verified" is checked with identity, and a
+     * "yes" waits for the replica to bring the number the lead needs. A "no", an unknown account and an
+     * identity that does not answer in time all still refuse (fail closed).
+     */
+    @Test
+    void aRevealStraightAfterVerifyingIsAnsweredOnceIdentitySaysTheNumberIsVerified() throws Exception {
+        UUID sellerId = UUID.randomUUID();
+        UUID buyerId = UUID.randomUUID();
+        UUID listingId = UUID.randomUUID();
+        publishUser(new UserChanged(sellerId, "s108@example.test", "Sunita Rao", "+919876500108", true,
+                Role.OWNER, true, true, null, null, null), 1);
+        publishUser(new UserChanged(buyerId, "b108@example.test", "Farah", null, false, Role.SEEKER, true, true,
+                null, null, null), 1);
+        publish(snapshot(listingId, sellerId, 1, PropertyStatus.ACTIVE, "2BHK near the lake"));
+        awaitReplicated(listingId, sellerId, buyerId);
+
+        // The buyer has just verified: identity knows, the event reaches the replica a moment later.
+        IDENTITY_PHONE_VERIFIED.put(buyerId, true);
+        Thread verifiedEvent = Thread.ofVirtual().start(() -> {
+            try {
+                Thread.sleep(400);
+                publishUser(new UserChanged(buyerId, "b108@example.test", "Farah", "+919812300108", true,
+                        Role.SEEKER, true, true, null, null, null), 2);
+            } catch (Exception ex) {
+                throw new IllegalStateException(ex);
+            }
+        });
+        mvc.perform(post(REVEAL, listingId).header("Authorization", bearer(buyerId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.phone").value("+919876500108"));
+        verifiedEvent.join();
+        assertThat(IDENTITY_ASKED).contains(buyerId).doesNotContain(sellerId);
+        assertThat(jdbc.queryForList("SELECT source, phone FROM leads WHERE seeker_id = ?", buyerId))
+                .singleElement().satisfies(lead -> {
+                    assertThat(lead.get("source")).isEqualTo("CONTACT_REVEAL");
+                    assertThat((String) lead.get("phone")).endsWith("9812300108");
+                });
+
+        // Identity says no, or does not know the account: still 403, and no lead.
+        UUID unverified = UUID.randomUUID();
+        UUID unknown = UUID.randomUUID();
+        publishUser(new UserChanged(unverified, "u108@example.test", "Una", null, false, Role.SEEKER, true, true,
+                null, null, null), 1);
+        awaitReplicated(listingId, unverified);
+        IDENTITY_PHONE_VERIFIED.put(unverified, false);
+        for (UUID seeker : List.of(unverified, unknown)) {
+            mvc.perform(post(REVEAL, listingId).header("Authorization", bearer(seeker)))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("phone_verification_required"));
+        }
+
+        // Identity too slow to answer: fails closed within the timeout.
+        UUID slow = UUID.randomUUID();
+        IDENTITY_PHONE_VERIFIED.put(slow, true);
+        IDENTITY_SLOW.add(slow);
+        long started = System.nanoTime();
+        mvc.perform(post(REVEAL, listingId).header("Authorization", bearer(slow)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("phone_verification_required"));
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofMillis(1450));
+
+        // Identity says yes but the number never reaches the replica: try again shortly, nothing counted.
+        UUID lagging = UUID.randomUUID();
+        publishUser(new UserChanged(lagging, "l108@example.test", "Lata", null, false, Role.SEEKER, true, true,
+                null, null, null), 1);
+        awaitReplicated(listingId, lagging);
+        IDENTITY_PHONE_VERIFIED.put(lagging, true);
+        mvc.perform(post(REVEAL, listingId).header("Authorization", bearer(lagging)))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("temporarily_unavailable"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM leads WHERE listing_id = ?", Long.class, listingId))
+                .isEqualTo(1L);
+    }
+
+    /**
      * Review B1-W2-3: a deactivated seller's listing may still be live in the replica until listing-service takes it
      * down; it takes no enquiries (404, like a listing that is gone), and no lead is written.
      */
@@ -570,7 +672,9 @@ class LeadFlowIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].body").value("Can I visit on Sunday?"))
                 .andExpect(jsonPath("$[0].fromEnquirer").value(true));
+        // DEC-108 f (W3-QA1-BE3-1): personal reads, answers and errors alike, are private and not stored.
         mvc.perform(get("/api/v1/leads").header("Authorization", ownerToken))
+                .andExpect(header().stringValues("Cache-Control", "private, no-store"))
                 .andExpect(jsonPath("$.content[0].message").value("Is it available?"));
         // Unknown listings answer 404 however often: no budget is taken for them.
         UUID unknown = UUID.randomUUID();
@@ -590,7 +694,7 @@ class LeadFlowIT {
         mvc.perform(get("/api/v1/leads/counts").param("propertyIds", first + "," + second + "," + someoneElses)
                         .header("Authorization", ownerToken))
                 .andExpect(status().isOk())
-                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
+                .andExpect(header().stringValues("Cache-Control", "no-store, private"))
                 .andExpect(jsonPath("$['" + first + "'].total").value(1))
                 .andExpect(jsonPath("$['" + first + "'].new").value(1))
                 .andExpect(jsonPath("$['" + second + "'].total").value(1))
@@ -600,7 +704,20 @@ class LeadFlowIT {
         String tooMany = java.util.stream.IntStream.range(0, 51).mapToObj(i -> UUID.randomUUID().toString())
                 .collect(java.util.stream.Collectors.joining(","));
         mvc.perform(get("/api/v1/leads/counts").param("propertyIds", tooMany).header("Authorization", ownerToken))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(header().stringValues("Cache-Control", "private, no-store"));
+
+        // PM-SELLER-07: the CSV writes every lead phone as the web shows it, however it was stored, and a
+        // spreadsheet still reads it as text (the formula guard's quote).
+        jdbc.update("UPDATE leads SET phone = '9812345005' WHERE listing_id = ?", first);
+        String csv = mvc.perform(get("/api/v1/leads/export.csv").header("Authorization", ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(header().stringValues("Cache-Control", "private, no-store"))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        List<String> rows = csv.lines().toList();
+        assertThat(rows.getFirst()).contains(",phone,");
+        assertThat(rows.subList(1, rows.size())).hasSize(2)
+                .allSatisfy(row -> assertThat(row).contains(",'+91 98123 45005,").doesNotContain("9812345005"));
     }
 
     /** BE3-14 (F-16, §3.6): enquiries and reveals, newest first, with listing links; a closed listing is not live. */
@@ -816,7 +933,7 @@ class LeadFlowIT {
     /** One {@code notification.requested} per seller channel, each with its own dedupe key. */
     private static void assertSellerAlerts(List<Map<String, Object>> rows, String template, UUID sellerId,
             String key) {
-        assertThat(rows).hasSize(3).allSatisfy(row -> {
+        assertThat(rows).hasSize(4).allSatisfy(row -> {
             assertThat(row).containsEntry("topic", Topics.NOTIFICATION)
                     .containsEntry("event_type", EventTypes.NOTIFICATION_REQUESTED);
             assertThat((String) row.get("payload")).contains("\"template\": \"" + template + "\"",
@@ -826,7 +943,9 @@ class LeadFlowIT {
                 inApp -> assertThat(inApp).contains("\"channel\": \"IN_APP\"", "\"dedupeKey\": \"" + key + "\""),
                 email -> assertThat(email).contains("\"channel\": \"EMAIL\"",
                         "\"dedupeKey\": \"" + key + ":email\""),
-                sms -> assertThat(sms).contains("\"channel\": \"SMS\"", "\"dedupeKey\": \"" + key + ":sms\""));
+                sms -> assertThat(sms).contains("\"channel\": \"SMS\"", "\"dedupeKey\": \"" + key + ":sms\""),
+                whatsApp -> assertThat(whatsApp).contains("\"channel\": \"WHATSAPP\"",
+                        "\"dedupeKey\": \"" + key + ":whatsapp\""));
     }
 
 }

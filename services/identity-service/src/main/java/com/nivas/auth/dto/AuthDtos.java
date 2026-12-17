@@ -84,9 +84,17 @@ public final class AuthDtos {
         }
     }
 
-    /** Indian numbers may be sent as 10 digits; anything else needs its country code. */
+    /**
+     * Indian numbers may be sent as 10 digits; anything else needs its country code.
+     * {@code channel}: SMS (the default) or WHATSAPP (BE3-20; 400 channel_unavailable while it is off).
+     */
     public record OtpRequest(
-            @NotBlank @Pattern(regexp = "^\\+?[0-9 ]{10,18}$", message = "Enter a valid mobile number") String phone) {
+            @NotBlank @Pattern(regexp = "^\\+?[0-9 ]{10,18}$", message = "Enter a valid mobile number") String phone,
+            @Pattern(regexp = "^(?i)(SMS|WHATSAPP)$", message = "The channel is SMS or WHATSAPP") String channel) {
+
+        public OtpRequest(String phone) {
+            this(phone, null);
+        }
     }
 
     public record OtpVerifyRequest(

@@ -82,6 +82,9 @@ class SellerTypeTest {
                 .isEqualTo("Priya");
         assertThat(com.nivas.seller.SellerSummary.displayName("+91-98765-43210 a@b.in", SellerType.OWNER))
                 .isEqualTo("Owner");
+        assertThat(com.nivas.seller.SellerSummary.displayName("priya(at)gmail.com", SellerType.OWNER))
+                .isEqualTo("Owner");
+        assertThat(com.nivas.seller.SellerSummary.displayName("mybroker.in", SellerType.AGENT)).isEqualTo("Agent");
         // Unicode digits count as digits too.
         assertThat(com.nivas.seller.SellerSummary.displayName("Ravi \u0669\u0668\u0667", SellerType.OWNER))
                 .isEqualTo("Ravi");

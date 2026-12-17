@@ -421,3 +421,5 @@ Each of these is written up in [`docs/adr/`](docs/adr/), including what it costs
 6. [Promotion is slot inventory, enforced by an exclusion constraint](docs/adr/0006-placement-slots.md)
 7. [Payments: a gateway port, and the webhook as the only source of truth](docs/adr/0007-payments-and-webhooks.md)
 8. [Splitting the monolith into services](docs/adr/0008-microservices.md)
+9. [Promoted placements: one service sells, one serves, one counts](docs/adr/0009-promoted-placement-serving-and-counting.md)
+10. [Vendor adapters behind ports, off by default; photos through object storage](docs/adr/0010-vendor-adapters-and-media-storage.md)

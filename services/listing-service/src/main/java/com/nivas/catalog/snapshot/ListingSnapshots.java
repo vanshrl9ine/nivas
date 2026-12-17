@@ -63,8 +63,9 @@ public class ListingSnapshots {
         ListingSlugs.Identity identity = ListingSlugs.identity(p, places);
         // OWNER until the seller's profile has been replicated: anyone who is
         // not an agent sells as an owner.
-        SellerType sellerType = sellers.findById(p.getOwnerId()).map(SellerProfile::getSellerType)
-                .orElse(SellerType.OWNER);
+        java.util.Optional<SellerProfile> seller = sellers.findById(p.getOwnerId());
+        SellerType sellerType = seller.map(SellerProfile::getSellerType).orElse(SellerType.OWNER);
+        boolean phoneVerified = seller.map(SellerProfile::isPhoneVerified).orElse(false);
         return new ListingSnapshot(
                 p.getId(), p.getVersion(), p.getOwnerId(), p.getStatus(),
                 p.getTitle(), p.getDescription(), p.getListingType(), p.getPropertyType(),
@@ -80,7 +81,7 @@ public class ListingSnapshots {
                 p.getCity(), p.getState(), p.getPincode(), p.getAddressLine(), p.getLatitude(), p.getLongitude(),
                 p.getReraId(), p.isVerified(), p.getViewCount(), p.getImages().size(),
                 cover == null ? null : cover.getUrl(),
-                ListingQuality.assess(p).score(),
+                ListingQuality.assess(p, phoneVerified).score(),
                 p.getAvailableFrom(), p.getPublishedAt(), p.getExpiresAt(), p.getCreatedAt(), p.getUpdatedAt(),
                 identity.ref(), identity.slug(), identity.citySlug(), identity.localityUrlSlug(), sellerType,
                 // With PRIVATE the snapshot constructor drops the address line and

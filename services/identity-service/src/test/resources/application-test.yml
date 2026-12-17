@@ -1,6 +1,7 @@
 nivas:
   identity:
-    # No signing-key: an ephemeral key is generated, as in local development.
+    # No signing-key: an ephemeral key is generated, as in local development, and
+    # named by its thumbprint (DEC-108 g), so key-id below is not used.
     # The tests learn it the way every other service does, from the JWK set.
     key-id: it-key
   outbox:

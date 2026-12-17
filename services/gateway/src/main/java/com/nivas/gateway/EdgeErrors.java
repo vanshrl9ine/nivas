@@ -40,6 +40,11 @@ class EdgeErrors {
                 return respond(EdgeProblems.of(status, "request_rejected", status.getReasonPhrase()));
             }
         }
+        if (RequestSizeLimitFilter.causedByCap(ex)) {
+            // The body passed the edge cap while it was being proxied (DEC-115 g).
+            return respond(EdgeProblems.of(HttpStatus.CONTENT_TOO_LARGE, RequestSizeLimitFilter.CODE,
+                    RequestSizeLimitFilter.DETAIL));
+        }
         if (isUpstreamFailure(ex)) {
             log.warn("Upstream service unreachable: {}", ex.toString());
             return respond(EdgeProblems.of(HttpStatus.BAD_GATEWAY, "upstream_unavailable",

@@ -39,6 +39,9 @@ class JwtServiceTest {
     private static final IdentityProperties PROPS = props(null, List.of(), Duration.ofMinutes(15), Duration.ofDays(30));
     private static final SigningKeys KEYS = new SigningKeys(PROPS);
 
+    /** An ephemeral key's id is its thumbprint (DEC-108 g), not the configured "unit-key". */
+    private static final String KID = KEYS.current().getKeyID();
+
     private final JwtService jwt = new JwtService(KEYS, PROPS);
 
     private static IdentityProperties props(String signingKey, List<String> retired, Duration accessTtl,
@@ -60,7 +63,7 @@ class JwtServiceTest {
         JWKSet published = JWKSet.parse(KEYS.publicJwkSet());
 
         assertThat(published.getKeys()).singleElement().satisfies(key -> {
-            assertThat(key.getKeyID()).isEqualTo("unit-key");
+            assertThat(key.getKeyID()).isEqualTo(KID);
             assertThat(key.getAlgorithm()).isEqualTo(JWSAlgorithm.RS256);
             assertThat(key.getKeyUse()).isEqualTo(KeyUse.SIGNATURE);
             assertThat(key.isPrivate()).isFalse();
@@ -77,11 +80,11 @@ class JwtServiceTest {
 
         SignedJWT signed = SignedJWT.parse(token);
         assertThat(signed.getHeader().getAlgorithm()).isEqualTo(JWSAlgorithm.RS256);
-        assertThat(signed.getHeader().getKeyID()).isEqualTo("unit-key");
-        RSAKey published = JWKSet.parse(KEYS.publicJwkSet()).getKeyByKeyId("unit-key").toRSAKey();
+        assertThat(signed.getHeader().getKeyID()).isEqualTo(KID);
+        RSAKey published = JWKSet.parse(KEYS.publicJwkSet()).getKeyByKeyId(KID).toRSAKey();
         assertThat(signed.verify(new RSASSAVerifier(published))).isTrue();
 
-        Jwt decoded = verifierFromJwks(KEYS, "unit-key").decode(token);
+        Jwt decoded = verifierFromJwks(KEYS, KID).decode(token);
         assertThat(decoded.getSubject()).isEqualTo(userId.toString());
         assertThat(decoded.getClaimAsString("iss")).isEqualTo("nivas");
         assertThat(decoded.getClaimAsString("email")).isEqualTo("asha@example.test");
@@ -94,7 +97,7 @@ class JwtServiceTest {
 
     @Test
     void phoneOnlyUsersGetAnEmptyEmailClaimRatherThanNone() throws Exception {
-        Jwt decoded = verifierFromJwks(KEYS, "unit-key")
+        Jwt decoded = verifierFromJwks(KEYS, KID)
                 .decode(jwt.issueAccessToken(UUID.randomUUID(), null, Role.SEEKER));
         assertThat(decoded.getClaimAsString("email")).isEmpty();
     }
@@ -130,7 +133,7 @@ class JwtServiceTest {
     @Test
     void refreshTokensAreNotAcceptedAsAccessTokensAndViceVersa() throws Exception {
         String refresh = jwt.issueRefreshToken(UUID.randomUUID(), UUID.randomUUID());
-        assertThatThrownBy(() -> verifierFromJwks(KEYS, "unit-key").decode(refresh))
+        assertThatThrownBy(() -> verifierFromJwks(KEYS, KID).decode(refresh))
                 .isInstanceOf(JwtException.class);
 
         String access = jwt.issueAccessToken(UUID.randomUUID(), "a@b.test", Role.SEEKER);
@@ -153,7 +156,7 @@ class JwtServiceTest {
         String access = signedWithCurrentKey(new JWTClaimsSet.Builder()
                 .issuer("nivas").subject(userId.toString()).claim("email", "a@b.test").claim("role", "SEEKER")
                 .claim("typ", "access"), Duration.ofMinutes(-2));
-        assertThatThrownBy(() -> verifierFromJwks(KEYS, "unit-key").decode(access))
+        assertThatThrownBy(() -> verifierFromJwks(KEYS, KID).decode(access))
                 .isInstanceOf(JwtException.class).hasMessageContaining("expired");
 
         // The control: the same construction, still in date, is accepted.
@@ -180,7 +183,7 @@ class JwtServiceTest {
         String forged = impostor.issueRefreshToken(UUID.randomUUID(), UUID.randomUUID());
         assertThatThrownBy(() -> jwt.parseRefreshToken(forged)).isInstanceOf(JwtException.class);
         String forgedAccess = impostor.issueAccessToken(UUID.randomUUID(), "a@b.test", Role.ADMIN);
-        assertThatThrownBy(() -> verifierFromJwks(KEYS, "unit-key").decode(forgedAccess))
+        assertThatThrownBy(() -> verifierFromJwks(KEYS, KID).decode(forgedAccess))
                 .isInstanceOf(JwtException.class);
 
         JwtService otherIssuer = new JwtService(KEYS, new IdentityProperties("someone-else", null, "unit-key",
@@ -200,7 +203,7 @@ class JwtServiceTest {
 
     @Test
     void serviceTokenCarriesScopeNotRole() throws Exception {
-        Jwt decoded = verifierFromJwks(KEYS, "unit-key").decode(jwt.issueServiceToken("lead-service", "internal"));
+        Jwt decoded = verifierFromJwks(KEYS, KID).decode(jwt.issueServiceToken("lead-service", "internal"));
 
         assertThat(decoded.getSubject()).isEqualTo("lead-service");
         assertThat(decoded.getClaimAsString("scope")).isEqualTo("internal");
@@ -229,7 +232,8 @@ class JwtServiceTest {
                 Duration.ofMinutes(15), Duration.ofDays(30)));
 
         JWKSet published = JWKSet.parse(rotated.publicJwkSet());
-        assertThat(published.getKeys()).extracting(JWK::getKeyID).containsExactly("unit-key", "unit-key-retired-0");
+        assertThat(published.getKeys()).extracting(JWK::getKeyID)
+                .containsExactly(rotated.current().getKeyID(), "unit-key-retired-0");
         assertThat(published.getKeys()).noneMatch(JWK::isPrivate);
 
         // A token signed with the previous key, before the switch, still verifies.
@@ -238,9 +242,27 @@ class JwtServiceTest {
                 .isNotBlank();
         // New tokens are signed with the current key only.
         String fresh = new JwtService(rotated, PROPS).issueAccessToken(UUID.randomUUID(), "a@b.test", Role.SEEKER);
-        assertThat(SignedJWT.parse(fresh).getHeader().getKeyID()).isEqualTo("unit-key");
+        assertThat(SignedJWT.parse(fresh).getHeader().getKeyID()).isEqualTo(rotated.current().getKeyID());
         assertThatThrownBy(() -> verifierFromJwks(rotated, "unit-key-retired-0").decode(fresh))
                 .isInstanceOf(JwtException.class);
+    }
+
+    /** W3-QA1-BE3-2: after a restart, other services see an unknown kid and fetch the new JWK set. */
+    @Test
+    void anEphemeralKeyIsNamedByItsThumbprintAndAConfiguredKeyByTheConfiguredId() throws Exception {
+        SigningKeys restarted = new SigningKeys(PROPS);
+
+        assertThat(KID).isEqualTo(KEYS.current().computeThumbprint().toString()).isNotEqualTo("unit-key");
+        assertThat(restarted.current().getKeyID()).isEqualTo(restarted.current().computeThumbprint().toString())
+                .isNotEqualTo(KID);
+        assertThat(JWKSet.parse(restarted.publicJwkSet()).getKeys()).extracting(JWK::getKeyID)
+                .containsExactly(restarted.current().getKeyID());
+        String fresh = new JwtService(restarted, PROPS).issueAccessToken(UUID.randomUUID(), "a@b.test", Role.SEEKER);
+        assertThat(SignedJWT.parse(fresh).getHeader().getKeyID()).isEqualTo(restarted.current().getKeyID());
+
+        SigningKeys configured = new SigningKeys(props(TestTokens.PRIVATE_KEY_PEM, List.of(),
+                Duration.ofMinutes(15), Duration.ofDays(30)));
+        assertThat(configured.current().getKeyID()).isEqualTo("unit-key");
     }
 
     @Test

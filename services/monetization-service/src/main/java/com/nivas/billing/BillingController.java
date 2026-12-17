@@ -1,5 +1,6 @@
 package com.nivas.billing;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -38,6 +39,7 @@ import com.nivas.billing.dto.BillingDtos.PackageResponse;
 import com.nivas.billing.invoice.Invoice;
 import com.nivas.billing.invoice.InvoicePdf;
 import com.nivas.common.PageResponse;
+import com.nivas.common.exception.NotFoundException;
 import com.nivas.placement.PlacementService;
 import com.nivas.billing.dto.BillingDtos.ConfirmRequest;
 import com.nivas.billing.dto.BillingDtos.OrderStatusResponse;
@@ -231,11 +233,21 @@ public class BillingController {
      */
     @PostMapping(value = "/payments/webhook", consumes = "application/json")
     @Operation(summary = "Payment provider webhook (signature-verified, idempotent)")
-    public ResponseEntity<Map<String, Object>> webhook(@RequestBody String rawBody,
-            @RequestHeader HttpHeaders headers, HttpServletRequest request) {
+    public ResponseEntity<Map<String, Object>> webhook(@RequestHeader HttpHeaders headers,
+            HttpServletRequest request) throws java.io.IOException {
 
-        OrderService.WebhookOutcome outcome = orderService.handleWebhook(rawBody, headers,
-                (String) request.getAttribute(WebhookIntakeFilter.CLIENT_IP));
+        // RC-BE-SECURITY-2: only a request that passed WebhookIntakeFilter (size
+        // cap, bad-signature limit) is handled. Any other is 404 not_found, as
+        // if the route did not exist, and its body is never read. The body is
+        // read here, not bound with @RequestBody, so the check comes first;
+        // after the filter it is the capped, already-buffered copy.
+        String clientIp = (String) request.getAttribute(WebhookIntakeFilter.CLIENT_IP);
+        if (clientIp == null) {
+            throw new NotFoundException("No such endpoint");
+        }
+        String rawBody = new String(request.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+
+        OrderService.WebhookOutcome outcome = orderService.handleWebhook(rawBody, headers, clientIp);
         if (outcome == OrderService.WebhookOutcome.REJECTED) {
             throw PaymentSignatureException.webhook();
         }

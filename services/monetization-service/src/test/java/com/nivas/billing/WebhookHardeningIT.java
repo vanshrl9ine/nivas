@@ -176,6 +176,45 @@ class WebhookHardeningIT {
         assertThat(paid.getBody().path("fulfilled").asBoolean()).isTrue();
     }
 
+    // -- encoded paths (RC-BE-SECURITY-2) ----------------------------------------
+
+    /**
+     * The handler mapping and the security rules decode the path, so the intake filter must too: an encoded
+     * spelling of the webhook path gets the same size cap and bad-signature limit, and is otherwise handled
+     * like the plain path.
+     */
+    @Test
+    void anEncodedWebhookPathGetsTheSameCapAndLimit() {
+        for (String path : List.of("/api/v1/payments/%77ebhook", "/api/v1/%70ayments/webhoo%6B")) {
+            String big = """
+                    {"id":"evt_enc_big_%s","event":"payment.captured","padding":"%s"}"""
+                    .formatted(UUID.randomUUID(), "x".repeat(200_000));
+            var tooBig = webhookAt(path, big, "0".repeat(64), null);
+            assertThat(tooBig.getStatusCode().value()).as(path).isEqualTo(413);
+            assertThat(tooBig.getBody().path("code").asString()).as(path).isEqualTo("payload_too_large");
+
+            String ip = "198.51.100." + (1 + (int) (Math.random() * 250));
+            String body = """
+                    {"id":"evt_enc_%s","event":"payment.captured","payload":{"payment":{"entity":\
+                    {"id":"pay_enc","order_id":"order_none"}}}}""".formatted(UUID.randomUUID());
+            for (int i = 0; i < 30; i++) {
+                var forged = webhookAt(path, body, "0".repeat(64), ip);
+                assertThat(forged.getStatusCode().value()).as("%s delivery %d", path, i).isEqualTo(401);
+                assertThat(forged.getBody().path("code").asString()).as(path).isEqualTo("invalid_signature");
+            }
+            var refused = webhookAt(path, body, "0".repeat(64), ip);
+            assertThat(refused.getStatusCode().value()).as(path).isEqualTo(429);
+            assertThat(refused.getBody().path("code").asString()).as(path).isEqualTo("rate_limited");
+        }
+
+        UUID seller = UUID.randomUUID();
+        JsonNode checkout = checkout(seller, Map.of("packageCode", "LISTING_5"), null).getBody();
+        String genuine = captured(checkout, 99_900, "INR");
+        var paid = webhookAt("/api/v1/payments/%77ebhook", genuine, gateway.signForTesting(genuine), null);
+        assertThat(paid.getStatusCode().value()).isEqualTo(200);
+        assertThat(paid.getBody().path("fulfilled").asBoolean()).isTrue();
+    }
+
     // -- amount and currency ----------------------------------------------------
 
     @Test
@@ -287,6 +326,17 @@ class WebhookHardeningIT {
                 {"id":"pay_%s","order_id":"%s","amount":%d,"currency":"%s"}}}}"""
                 .formatted(UUID.randomUUID(), UUID.randomUUID().toString().substring(0, 12),
                         checkout.path("gatewayOrderId").asString(), amountPaise, currency);
+    }
+
+    /** Posts to an already-encoded path, sent exactly as given. */
+    private ResponseEntity<JsonNode> webhookAt(String encodedPath, String body, String signature,
+            String forwardedFor) {
+        var request = http.post().uri(URI.create("http://localhost:" + port + encodedPath))
+                .contentType(MediaType.APPLICATION_JSON).header("X-Nivas-Signature", signature);
+        if (forwardedFor != null) {
+            request = request.header("X-Forwarded-For", forwardedFor);
+        }
+        return request.body(body).retrieve().toEntity(JsonNode.class);
     }
 
     private ResponseEntity<JsonNode> webhook(String body, String signature, String forwardedFor) {

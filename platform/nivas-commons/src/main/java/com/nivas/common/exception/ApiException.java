@@ -41,6 +41,11 @@ public abstract class ApiException extends RuntimeException {
         return code;
     }
 
+    /** More top-level members for the problem body, such as {@code warnings}; none by default. */
+    public java.util.Map<String, Object> getExtraProperties() {
+        return java.util.Map.of();
+    }
+
     public List<FieldError> getErrors() {
         return errors;
     }

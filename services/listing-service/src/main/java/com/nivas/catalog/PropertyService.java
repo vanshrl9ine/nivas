@@ -79,13 +79,17 @@ public class PropertyService {
     private final org.springframework.cache.CacheManager cacheManager;
     private final com.nivas.media.ListingMedia listingMedia;
     private final ProjectRera projectRera;
+    private final com.nivas.analytics.MeasurementProtocolSender gaListingPublished;
+    private final com.nivas.moderation.checks.PublishChecks publishChecks;
 
     public PropertyService(PropertyRepository propertyRepository, PropertyPriceChangeRepository priceChanges,
             LocalityRepository localityRepository, SellerProfileRepository sellers, ListingQuota quota,
             ListingSnapshots snapshots, ListingProperties settings, ListingExpiryNotices expiryNotices,
             Clock clock, PlaceDirectory places, com.nivas.media.MediaAttachments attachments,
             com.nivas.moderation.ListingFlags flags, org.springframework.cache.CacheManager cacheManager,
-            com.nivas.media.ListingMedia listingMedia, ProjectRera projectRera) {
+            com.nivas.media.ListingMedia listingMedia, ProjectRera projectRera,
+            com.nivas.analytics.MeasurementProtocolSender gaListingPublished,
+            com.nivas.moderation.checks.PublishChecks publishChecks) {
         this.propertyRepository = propertyRepository;
         this.priceChanges = priceChanges;
         this.localityRepository = localityRepository;
@@ -101,6 +105,8 @@ public class PropertyService {
         this.cacheManager = cacheManager;
         this.listingMedia = listingMedia;
         this.projectRera = projectRera;
+        this.gaListingPublished = gaListingPublished;
+        this.publishChecks = publishChecks;
     }
 
     // -- reads ---------------------------------------------------------------
@@ -165,7 +171,10 @@ public class PropertyService {
     public ListingQuality.Result quality(UUID propertyId, AppUserPrincipal principal) {
         Property property = load(propertyId);
         requireCanManage(property, principal);
-        return ListingQuality.assess(property);
+        // The owner's phone, from the user replica (DEC-112 d).
+        boolean phoneVerified = sellers.findById(property.getOwnerId())
+                .map(com.nivas.seller.SellerProfile::isPhoneVerified).orElse(false);
+        return ListingQuality.assess(property, phoneVerified);
     }
 
     // -- writes --------------------------------------------------------------
@@ -180,6 +189,11 @@ public class PropertyService {
         assignRef(property);
         Property saved = propertyRepository.saveAndFlush(property);
         attachments.attached(saved);
+        // F-26 check 4: the request is where a confirmation travels (BE1-18).
+        checkPrice(saved, city, request);
+        // BE1-20: listing_published goes to GA server-side once it is first published.
+        gaListingPublished.remember(saved.getId(),
+                request.analytics() == null ? null : request.analytics().gaClientId());
 
         log.info("Created listing {} for owner {}", saved.getId(), principal.getId());
         // A DRAFT is still published as a snapshot: analytics counts drafts, and
@@ -196,10 +210,21 @@ public class PropertyService {
         Property property = load(propertyId);
         requireCanManage(property, principal);
         PlaceDirectory.City city = requireKnownCity(request);
+        boolean live = property.getStatus() == PropertyStatus.ACTIVE;
+        List<Object> compared = priceComparison(property);
         apply(property, request, city, principal);
         assignRef(property);
         propertyRepository.saveAndFlush(property);
         attachments.attached(property);
+        if (live) {
+            // F-26: an edit of a live listing passes the same checks as publishing.
+            // A refusal rolls the whole edit back, so the live version stands.
+            publishChecks.requireAllowed(property);
+            publishChecks.flagCopies(property, clock.instant());
+        }
+        if (!compared.equals(priceComparison(property))) {
+            checkPrice(property, city, request);
+        }
 
         // Only emit when something another service could see changed — the
         // aggregate tracks that itself, so a no-op save is free.
@@ -229,6 +254,7 @@ public class PropertyService {
                 property.transitionTo(target); // the state machine's own message
             }
             property.requireComplete(locationProblems(property));
+            publishChecks.requireAllowed(property);
             property.submitForReview();
         } else {
             property.close(target, reason);
@@ -310,6 +336,8 @@ public class PropertyService {
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     @CacheEvict(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#property.id")
     public void restore(Property property) {
+        // B1-W3-1: a held or taken-down listing can still be edited by its seller.
+        publishChecks.requireAllowedToRestore(property);
         property.restore(settings.activePeriod(), clock.instant());
         saveAndPublish(property);
     }
@@ -389,6 +417,9 @@ public class PropertyService {
             throw new ConflictException("Visitors reported this listing, so it is hidden while our team reviews it. "
                     + "We will tell you the outcome.");
         }
+        // F-26 (BE1-18): a refused text or a copy of a live listing is the reason
+        // to give, ahead of any quota message.
+        publishChecks.requireAllowed(property);
         if (property.getStatus() != PropertyStatus.ACTIVE) {
             quota.requireCapacity(property.getOwnerId());
         }
@@ -399,7 +430,16 @@ public class PropertyService {
         // A listing saved before the state needed a project RERA id does not go live without one.
         projectRera.require(property.getListingType(), property.getPossessionStatus(), property.getState(),
                 property.getReraId());
+        boolean firstPublish = property.getPublishedAt() == null;
         property.publish(settings.activePeriod());
+        publishChecks.flagCopies(property, clock.instant());
+        if (firstPublish && property.getId() != null) {
+            // BE1-19: the seller hears that it is live, once per listing.
+            assignRef(property);
+            ListingSlugs.Identity identity = ListingSlugs.identity(property, places);
+            expiryNotices.live(property, identity.ref() == null ? null
+                    : "/properties/" + identity.slug() + "-" + identity.ref());
+        }
         // No plan grants the verified badge any more (DEC-05); only an admin's verify sets it.
         if (firstFromSeller && property.getId() != null) {
             flags.newSeller(property.getId(), clock.instant());
@@ -546,6 +586,7 @@ public class PropertyService {
         property.updateLocation(locality, request.addressLine(), city.name(),
                 city.state(), request.pincode(), latitude, longitude);
 
+        property.setDescriptionSimhash(com.nivas.moderation.checks.SimHash.of(request.description()));
         property.setAvailableFrom(request.availableFrom());
         property.setReraId(reraId(request.reraId()));
         property.updateAttributes(request.possessionStatus(), request.tenantPreference(), request.facing());
@@ -573,6 +614,19 @@ public class PropertyService {
             // a client cannot create a positional collision.
             property.replaceImages(attachments.resolve(request.images(), property, principal));
         }
+    }
+
+    /** What the price outlier check compares a listing with; a change re-runs it. */
+    private static List<Object> priceComparison(Property property) {
+        return java.util.Arrays.asList(property.getPrice() == null ? null : property.getPrice().stripTrailingZeros(),
+                property.getBedrooms(), property.getLocality() == null ? null : property.getLocality().getId(),
+                property.getListingType(), property.getPropertyType());
+    }
+
+    private void checkPrice(Property property, PlaceDirectory.City city, UpsertPropertyRequest request) {
+        publishChecks.checkPrice(property, city.slug(),
+                property.getLocality() == null ? null : property.getLocality().getSlug(),
+                request.confirmWarnings(), clock.instant());
     }
 
     /** Owners manage their own listings; admins manage anyone's. */

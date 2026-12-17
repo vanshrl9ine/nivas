@@ -44,10 +44,23 @@ public class CreditNoteService {
     private static final Logger log = LoggerFactory.getLogger(CreditNoteService.class);
     private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
 
-    /** One credit note as the order page shows it. */
+    /**
+     * A credit note as every response shows it (order read, delivery report,
+     * a boost's end). {@code amount} is the total in rupees ({@code totalPaise / 100},
+     * like an order's {@code amountRupees}), as contract §3.14 has it
+     * (W3-QA2-BE2-1, DEC-108 a).
+     */
     public record CreditNote(UUID id, String number, UUID placementId, String invoiceNumber, String reason,
-            int daysUnused, int daysBooked, String currency, long totalPaise, long taxablePaise, long cgstPaise,
-            long sgstPaise, long igstPaise, Instant issuedAt) {
+            int daysUnused, int daysBooked, String currency, java.math.BigDecimal amount, long totalPaise,
+            long taxablePaise, long cgstPaise, long sgstPaise, long igstPaise, Instant issuedAt) {
+
+        public CreditNote(UUID id, String number, UUID placementId, String invoiceNumber, String reason,
+                int daysUnused, int daysBooked, String currency, long totalPaise, long taxablePaise,
+                long cgstPaise, long sgstPaise, long igstPaise, Instant issuedAt) {
+            this(id, number, placementId, invoiceNumber, reason, daysUnused, daysBooked, currency,
+                    java.math.BigDecimal.valueOf(totalPaise).movePointLeft(2), totalPaise, taxablePaise, cgstPaise,
+                    sgstPaise, igstPaise, issuedAt);
+        }
     }
 
     private final JdbcClient jdbc;
@@ -67,6 +80,9 @@ public class CreditNoteService {
         this.clock = clock;
     }
 
+    /** The reason on a credit note for days a listing was held for review (DEC-96). */
+    public static final String REVIEW_HOLD = "REVIEW_HOLD";
+
     /**
      * Credits a placement just released for the days from {@code from} on.
      *
@@ -74,7 +90,23 @@ public class CreditNoteService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public Optional<CreditNote> creditRelease(Placement placement, LocalDate from, String reason) {
-        if (placement.getOrderId() == null) {
+        return credit(placement, placement.daysLeftFrom(from), reason, null);
+    }
+
+    /**
+     * Credits the days a placement's listing was held for review, from
+     * {@code heldFrom} up to (not including) {@code until}, within its period
+     * (DEC-96 d, f). One note per hold.
+     *
+     * @return the note, or empty when no booked day was held
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<CreditNote> creditHold(Placement placement, LocalDate heldFrom, LocalDate until) {
+        return credit(placement, placement.daysBetween(heldFrom, until), REVIEW_HOLD, heldFrom);
+    }
+
+    private Optional<CreditNote> credit(Placement placement, int unused, String reason, LocalDate heldFrom) {
+        if (placement.getOrderId() == null || unused <= 0) {
             return Optional.empty();
         }
         PaymentOrder order = orders.findById(placement.getOrderId()).orElse(null);
@@ -85,7 +117,6 @@ public class CreditNoteService {
         if (invoice == null) {
             return Optional.empty();
         }
-        int unused = placement.daysLeftFrom(from);
         // A placement moved to another listing (BE2-20) continues the row the
         // order booked: the share and the days booked are that row's.
         List<Placement> ofOrder = placements.findByOrderId(order.getId());
@@ -107,9 +138,10 @@ public class CreditNoteService {
         UUID id = jdbc.sql("""
                 INSERT INTO credit_notes (order_id, placement_id, user_id, credit_note_number, financial_year,
                     sequence_number, issued_at, invoice_number, reason, days_unused, days_booked, currency,
-                    total_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, gst_rate_percent, supply_type)
+                    total_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, gst_rate_percent, supply_type,
+                    held_from)
                 VALUES (:order, :placement, :user, :number, :fy, :seq, :issuedAt, :invoice, :reason, :unused,
-                    :booked, :currency, :total, :taxable, :cgst, :sgst, :igst, :rate, :supply)
+                    :booked, :currency, :total, :taxable, :cgst, :sgst, :igst, :rate, :supply, :heldFrom)
                 RETURNING id
                 """)
                 .param("order", order.getId())
@@ -131,6 +163,7 @@ public class CreditNoteService {
                 .param("igst", gst.igstPaise())
                 .param("rate", gst.ratePercent())
                 .param("supply", gst.supplyType().name())
+                .param("heldFrom", heldFrom)
                 .query(UUID.class)
                 .single();
         log.info("Issued credit note {} of {} paise on order {} for placement {} ({} of {} days)", number,

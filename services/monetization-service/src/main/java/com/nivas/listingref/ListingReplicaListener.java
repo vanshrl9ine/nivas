@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.nivas.contracts.events.EventEnvelope;
 import com.nivas.contracts.events.EventTypes;
 import com.nivas.contracts.events.ListingSnapshot;
+import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.contracts.events.Topics;
 import com.nivas.billing.lifecycle.BillingNotices;
 import com.nivas.messaging.EventCodec;
@@ -57,12 +58,19 @@ public class ListingReplicaListener {
         boolean wasLive = ref.isActive();
         if (ref.apply(snapshot)) {
             listings.saveAndFlush(ref);
-            // A listing that is no longer live gives its placements back (BE2-04).
-            if (!ref.isActive()) {
+            // DEC-96 (amends DEC-55): a review hold only pauses the listing's
+            // placements; a close gives them back (BE2-04); going live again
+            // ends any pause and credits the held days.
+            if (ref.getStatus() == PropertyStatus.PENDING_REVIEW) {
+                releases.pauseForListing(ref.getId());
+            } else if (!ref.isActive()) {
                 releases.releaseForListing(ref.getId());
-            } else if (!wasLive) {
-                // Going live may have used the seller's last listing slot (BE2-22).
-                notices.quotaReachedIfFull(ref.getOwnerId());
+            } else {
+                releases.resumeForListing(ref.getId());
+                if (!wasLive) {
+                    // Going live may have used the seller's last listing slot (BE2-22).
+                    notices.quotaReachedIfFull(ref.getOwnerId());
+                }
             }
         }
     }

@@ -1,10 +1,11 @@
 Refund: {{params.packageName}}
 
-{{params.reason}} Your payment is being refunded in full and should reach you within 5–7 working days.
+{{params.reasonSentence}} Your payment is being refunded in full and should reach you within 5–7 working days.
 
 Plan: {{params.packageName}}
-Refund: {{params.currency}} {{params.amount}}
-Order reference: {{params.orderId}}
-{{#cta}}
+{{#params.paymentAmountText}}Refund: {{params.paymentAmountText}}
+{{/params.paymentAmountText}}{{#params.invoiceText}}Refund for: invoice {{params.invoiceText}}
+{{/params.invoiceText}}{{^params.invoiceText}}Refund for: your order
+{{/params.invoiceText}}{{#cta}}
 
 {{label}}: {{url}}{{/cta}}

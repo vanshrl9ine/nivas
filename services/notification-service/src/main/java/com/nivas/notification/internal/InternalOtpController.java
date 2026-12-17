@@ -25,6 +25,8 @@ import com.nivas.notification.sms.SmsGateway.Kind;
 import com.nivas.notification.sms.SmsGateway.SmsResult;
 import com.nivas.notification.sms.SmsSender;
 import com.nivas.notification.sms.SmsSender.SmsRefused;
+import com.nivas.notification.whatsapp.WhatsAppSender;
+import com.nivas.notification.whatsapp.WhatsAppSender.WhatsAppRefused;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -41,10 +43,11 @@ import jakarta.validation.constraints.Size;
  *
  * <pre>
  * 202 sent | 503 {"code":"sms_unavailable"} | 429 {"code":"destination_limited"} + Retry-After
- * 400 {"code":"channel_unavailable"}   (WHATSAPP until BE3-20)
+ * 400 {"code":"channel_unavailable"}   (WHATSAPP while it is off, or with no approved template)
  * </pre>
  *
- * <p>An SMS is sent synchronously (one provider retry inside, the whole within
+ * <p>An SMS or WhatsApp code is sent synchronously (WhatsApp: one attempt,
+ * within its own caps, BE3-20); an SMS (one provider retry inside, the whole within
  * the 5 s send budget, under otp-service's 6 s timeout). An EMAIL code is
  * queued like any other email and the answer is 202 once it is recorded.
  *
@@ -88,9 +91,11 @@ public class InternalOtpController {
     private final DeliveryDispatcher dispatcher;
     private final SmsSender sms;
     private final TransactionTemplate transactions;
+    private final WhatsAppSender whatsApp;
 
     public InternalOtpController(DeliveryLog deliveries, DeliveryDispatcher dispatcher, SmsSender sms,
-            TransactionTemplate transactions) {
+            TransactionTemplate transactions, WhatsAppSender whatsApp) {
+        this.whatsApp = whatsApp;
         this.deliveries = deliveries;
         this.dispatcher = dispatcher;
         this.sms = sms;
@@ -106,6 +111,7 @@ public class InternalOtpController {
         return switch (channel) {
             case "SMS" -> sendSms(request, params);
             case "EMAIL" -> queueEmail(request, params);
+            case "WHATSAPP" -> sendWhatsApp(request, params);
             default -> problem(HttpStatus.BAD_REQUEST, "channel_unavailable",
                     "Codes cannot be sent on " + channel + " yet", null);
         };
@@ -137,6 +143,43 @@ public class InternalOtpController {
                         "Too many messages to this number", refused.retryAfter());
             }
             return problem(HttpStatus.SERVICE_UNAVAILABLE, "sms_unavailable", "The code could not be sent", null);
+        }
+    }
+
+    /**
+     * BE3-20: a code on WhatsApp because the person picked WhatsApp for it (no
+     * stored opt-in needed for that). While WhatsApp is off, or has no approved
+     * template for this code, the answer is 400 channel_unavailable before any
+     * row is written, and the web offers SMS instead.
+     */
+    private ResponseEntity<Map<String, Object>> sendWhatsApp(OtpSendRequest request, Map<String, String> params) {
+        String template = request.purpose().template();
+        if (!whatsApp.canSend(template)) {
+            return problem(HttpStatus.BAD_REQUEST, "channel_unavailable", "Codes cannot be sent on WhatsApp", null);
+        }
+        Optional<UUID> created = deliveries.enqueueClaimed(request.dedupeKey(), template,
+                NotificationChannel.WHATSAPP, request.address(), params);
+        if (created.isEmpty()) {
+            return ResponseEntity.accepted().body(Map.of());
+        }
+        UUID deliveryId = created.get();
+        try {
+            String messageId = whatsApp.send(deliveryId, template, request.address(), params);
+            deliveries.markSent(deliveryId, true);
+            deliveries.recordProviderAccepted(deliveryId, messageId, "accepted");
+            return ResponseEntity.accepted().body(Map.of());
+        } catch (WhatsAppRefused refused) {
+            deliveries.markFailed(deliveryId, "WhatsApp not sent (" + refused.reason() + ")", null, true);
+            log.warn("OTP delivery {} ({}) not sent on WhatsApp: {}", deliveryId, request.purpose(), refused.reason());
+            return switch (refused.reason()) {
+                case DESTINATION_LIMITED -> problem(HttpStatus.TOO_MANY_REQUESTS, "destination_limited",
+                        "Too many messages to this number", refused.retryAfter());
+                case DISABLED, UNREGISTERED_TEMPLATE -> problem(HttpStatus.BAD_REQUEST, "channel_unavailable",
+                        "Codes cannot be sent on WhatsApp", null);
+                // The contract's "no code went out" code, whatever the channel: the web already handles it.
+                default -> problem(HttpStatus.SERVICE_UNAVAILABLE, "sms_unavailable", "The code could not be sent",
+                        null);
+            };
         }
     }
 

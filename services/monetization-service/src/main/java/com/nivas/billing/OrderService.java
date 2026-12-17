@@ -606,6 +606,12 @@ public class OrderService {
         params.put("currency", order.getCurrency());
         params.put("reasonCode", order.getFailureReason());
         params.put("reason", refundReason(order.getFailureReason()));
+        // The refunded payment's invoice, when it has one (TD ruling, be3 5e331d4):
+        // the notice then reads "Refund for invoice …". Today every refund comes
+        // before fulfilment, so before an invoice is issued, and the param is left
+        // out; the template then says "Refund for your order".
+        invoiceRepository.findByOrderId(order.getId())
+                .ifPresent(invoice -> params.put("invoiceNumber", invoice.getInvoiceNumber()));
         params.put("url", "/dashboard/orders/" + order.getId());
         params.put("invoicePdfUrl", "/api/v1/orders/" + order.getId() + "/invoice.pdf");
         BuyerNotifications.request(outbox, "order:" + order.getId() + ":refund_issued", "billing.refund_issued",
@@ -662,6 +668,9 @@ public class OrderService {
         params.put("invoiceNumber", invoice.getInvoiceNumber());
         params.put("packageCode", salesPackage.getCode());
         params.put("packageName", salesPackage.getName());
+        // PM-SELLER-06: amountPaise is what the template formats (₹3,499); amount
+        // (rupees, "3499.00") stays for anything that already reads it.
+        params.put("amountPaise", Long.toString(order.getAmountPaise()));
         params.put("amount", amount.toPlainString());
         params.put("currency", order.getCurrency());
         params.put("paidAt", order.getPaidAt().toString());
@@ -670,6 +679,7 @@ public class OrderService {
         if (order.getCouponCode() != null) {
             params.put("couponCode", order.getCouponCode());
             params.put("discount", BigDecimal.valueOf(order.getDiscountPaise()).movePointLeft(2).toPlainString());
+            params.put("discountPaise", Long.toString(order.getDiscountPaise()));
         }
         // The dedupe key makes a re-sent request a single receipt; the order can
         // only be paid once anyway, but notification-service should not have to

@@ -221,6 +221,29 @@ class OtpServiceTest {
         assertUndone();
     }
 
+    /** BE3-20: WhatsApp goes the synchronous way too; while it is off the answer is channel_unavailable. */
+    @Test
+    void aWhatsAppCodeGoesSynchronouslyAndIsChannelUnavailableWhileWhatsAppIsOff() {
+        redis.answer = List.of(1L, 0L);
+
+        service.issue(OtpPurpose.LOGIN, ADDRESS, "whatsapp");
+
+        verify(notifications).sendOtp(eq(OtpPurpose.LOGIN), eq("WHATSAPP"), eq(ADDRESS), anyString(), anyString(),
+                eq(10L));
+        verify(kafka, never()).send(anyString(), anyString(), anyString());
+
+        redis.calls.clear();
+        doThrow(NotificationClient.Refused.onUnavailableChannel()).when(notifications)
+                .sendOtp(any(), anyString(), anyString(), anyString(), anyString(),
+                        org.mockito.ArgumentMatchers.anyLong());
+        assertThatThrownBy(() -> service.issue(OtpPurpose.LOGIN, ADDRESS, "WHATSAPP"))
+                .isInstanceOfSatisfying(ChannelUnavailableException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo("channel_unavailable");
+                    assertThat(ex.getStatus()).isEqualTo(org.springframework.http.HttpStatus.BAD_REQUEST);
+                });
+        assertUndone();
+    }
+
     @Test
     void aDestinationLimitFromNotificationServiceIsARateLimitAndCostsNothing() {
         redis.answer = List.of(1L, 0L);

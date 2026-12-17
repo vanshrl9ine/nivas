@@ -188,13 +188,16 @@ public class DeliveryDispatcher {
 
     /**
      * The explicit address when the request carried one (an OTP to a number not
-     * yet on any account), else the recipient's from the contacts replica.
+     * yet on any account), else the recipient's from the contacts replica: the
+     * phone for SMS and WhatsApp, the email for EMAIL.
      */
     private String addressFor(Delivery delivery) {
         if (delivery.address() != null && !delivery.address().isBlank()) {
             return delivery.address();
         }
-        if (delivery.channel() != NotificationChannel.SMS && delivery.channel() != NotificationChannel.EMAIL) {
+        boolean phone = delivery.channel() == NotificationChannel.SMS
+                || delivery.channel() == NotificationChannel.WHATSAPP;
+        if (!phone && delivery.channel() != NotificationChannel.EMAIL) {
             return null;
         }
         if (delivery.recipientId() == null) {
@@ -207,7 +210,7 @@ public class DeliveryDispatcher {
         if (!contact.enabled()) {
             throw new PermanentDeliveryException("Recipient account is disabled");
         }
-        String address = delivery.channel() == NotificationChannel.EMAIL ? contact.email() : contact.phone();
+        String address = phone ? contact.phone() : contact.email();
         if (address == null || address.isBlank()) {
             throw new PermanentDeliveryException("Recipient has no " + delivery.channel() + " address");
         }

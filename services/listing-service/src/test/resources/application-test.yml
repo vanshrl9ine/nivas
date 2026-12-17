@@ -2,6 +2,13 @@ spring:
   config:
     import: classpath:nivas-test.yml
 nivas:
+  # Nothing listens on port 9: no test reaches a real identity or search service
+  # (the publish checks then skip the price check, as they do in production).
+  client:
+    token-uri: http://127.0.0.1:9/oauth2/token
+  services:
+    search: http://127.0.0.1:9
+    identity: http://127.0.0.1:9
   listing:
     # The flow test drives expiry by hand; the scheduled job would race it.
     expiry-enabled: false

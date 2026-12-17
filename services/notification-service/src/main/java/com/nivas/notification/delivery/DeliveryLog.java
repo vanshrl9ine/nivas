@@ -146,6 +146,24 @@ public class DeliveryLog {
                 .update() == 1;
     }
 
+    /**
+     * A later status from a provider that names its own message id (the
+     * WhatsApp webhook), for a delivery on {@code channel} only.
+     *
+     * @return whether a delivery with this message id exists
+     */
+    public boolean recordProviderStatus(NotificationChannel channel, String providerMessageId, String providerStatus) {
+        return jdbc.sql("""
+                UPDATE notification_deliveries
+                SET provider_status = :status, provider_status_at = now(), updated_at = now()
+                WHERE provider_message_id = :messageId AND channel = :channel
+                """)
+                .param("messageId", truncate(providerMessageId, 100))
+                .param("channel", channel.name())
+                .param("status", truncate(providerStatus, 32))
+                .update() > 0;
+    }
+
     private static String truncate(String value, int max) {
         return value == null || value.length() <= max ? value : value.substring(0, max);
     }

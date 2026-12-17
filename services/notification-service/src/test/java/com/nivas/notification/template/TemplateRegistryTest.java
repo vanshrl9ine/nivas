@@ -2,6 +2,7 @@ package com.nivas.notification.template;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -128,6 +129,30 @@ class TemplateRegistryTest {
         assertThat(email.title()).doesNotContain("\n").doesNotContain("\r");
     }
 
+    /** PM-SELLER-06: rupees in Indian format and the invoice number, never the order's UUID. */
+    @Test
+    void aReceiptShowsRupeesAndTheInvoiceNumberNotTheOrderId() {
+        String orderId = "2e25ef75-def9-4657-bae5-d67e82bea36e";
+        for (NotificationChannel channel : List.of(NotificationChannel.IN_APP, NotificationChannel.EMAIL)) {
+            RenderedMessage receipt = registry.render("billing.receipt", Map.of("orderId", orderId,
+                    "invoiceNumber", "NIV/2026-27/000001", "packageName", "Listing pack (25)", "amount", "3499.00",
+                    "currency", "INR", "url", "/dashboard/orders/" + orderId), channel);
+            assertThat(receipt.body()).isEqualTo("Thank you for your payment of ₹3,499 for Listing pack (25). "
+                    + "Reference: invoice NIV/2026-27/000001. Keep this message for your records.");
+            assertThat(receipt.title()).isEqualTo("Receipt: Listing pack (25)");
+        }
+
+        RenderedMessage paise = registry.render("billing.receipt", Map.of("orderId", orderId, "amountPaise",
+                "12500050", "amount", "125000.50", "currency", "INR", "packageName", "Featured"),
+                NotificationChannel.IN_APP);
+        assertThat(paise.body()).contains("payment of ₹1,25,000.50 for Featured")
+                .contains("Reference: your order.").doesNotContain(orderId).doesNotContain("INR");
+
+        RenderedMessage bare = registry.render("billing.receipt", Map.of("packageName", "Featured", "invoiceNumber",
+                " "), NotificationChannel.IN_APP);
+        assertThat(bare.body()).startsWith("Thank you for your payment for Featured. Reference: your order.");
+    }
+
     @Test
     void doesNotTreatReplacementCharactersSpecially() {
         assertThat(TemplateRegistry.substitute("{{a}}", Map.of("a", "$1 \\ done"), false)).isEqualTo("$1 \\ done");
@@ -183,10 +208,22 @@ class TemplateRegistryTest {
                 "slot_unavailable", "reason", "The slot you booked was taken before your payment arrived.",
                 "url", "/dashboard/orders/ord_42"), NotificationChannel.IN_APP);
         assertThat(refund.title()).isEqualTo("Refund: Search boost");
-        assertThat(refund.body()).startsWith("The slot you booked was taken before your payment arrived. Your payment "
-                + "of INR 4999.00 for Search boost is being refunded").contains("ord_42").doesNotContain("slot_unavailable");
+        // PM-SELLER-06 (TD): rupees in Indian format and no order id; no invoice number sent → "your order".
+        assertThat(refund.body()).isEqualTo("The slot you booked was taken before your payment arrived. Your payment "
+                + "of ₹4,999 for Search boost is being refunded in full and should reach you within 5–7 working "
+                + "days. Refund for your order.");
         assertThat(refund.link()).isEqualTo("/dashboard/orders/ord_42");
         assertThat(registry.knows("billing.refund")).isFalse();
+
+        // With the refunded payment's invoice number; monetization's reasons have no full stop of their own.
+        for (NotificationChannel channel : List.of(NotificationChannel.IN_APP, NotificationChannel.EMAIL)) {
+            RenderedMessage cited = registry.render("billing.refund_issued", Map.of("orderId", "ord_42",
+                    "invoiceNumber", "NIV/2026-27/000001", "packageName", "Featured", "amount", "125000.50",
+                    "currency", "INR", "reason", "The promotion slot was sold while you were paying"), channel);
+            assertThat(cited.body()).isEqualTo("The promotion slot was sold while you were paying. Your payment "
+                    + "of ₹1,25,000.50 for Featured is being refunded in full and should reach you within 5–7 "
+                    + "working days. Refund for invoice NIV/2026-27/000001.");
+        }
     }
 
     @Test

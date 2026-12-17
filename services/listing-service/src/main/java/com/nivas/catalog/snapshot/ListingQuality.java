@@ -15,8 +15,11 @@ import com.nivas.catalog.domain.Property;
  * the things buyers filter or bounce on (photos, area, locality, description)
  * dominate; nice-to-haves are worth a few points each.
  *
- * <p>Pure function of the aggregate, so it is cheap to compute on every snapshot
- * and easy to unit test.
+ * <p>Pure function of the aggregate and of whether its owner's phone is
+ * verified (from the user replica), so it is cheap to compute on every snapshot
+ * and easy to unit test. A complete listing by an owner with a verified phone
+ * scores 100. There is no "verified listing" tip: listings are not verified
+ * (DEC-05, DEC-112 d), so that tip could never be acted on.
  */
 public final class ListingQuality {
 
@@ -26,7 +29,10 @@ public final class ListingQuality {
     private ListingQuality() {
     }
 
-    public static Result assess(Property p) {
+    /** Tip code for the owner's phone; the web links it to the account's contact section (DEC-112 d). */
+    public static final String VERIFY_PHONE = "verify_phone";
+
+    public static Result assess(Property p, boolean ownerPhoneVerified) {
         List<Tip> missing = new ArrayList<>();
         int score = 0;
 
@@ -64,7 +70,7 @@ public final class ListingQuality {
                 || p.getPossessionStatus() == com.nivas.contracts.listing.PossessionStatus.READY_TO_MOVE, 3,
                 "availability",
                 "Say when it is available", missing);
-        score += award(p.isVerified(), 5, "verified", "Get the listing verified", missing);
+        score += award(ownerPhoneVerified, 5, VERIFY_PHONE, "Verify your phone number", missing);
 
         missing.sort((a, b) -> Integer.compare(b.points(), a.points()));
         return new Result(Math.min(score, 100), List.copyOf(missing));

@@ -117,6 +117,32 @@ class ProductionConfigGuardTest {
     }
 
     @Test
+    @DisplayName("DEC-115 d: a service URL left on its localhost default is refused, naming the variable")
+    void localhostServiceUrls() {
+        Map<String, Object> yml = Map.of(
+                "nivas.services.identity", "${NIVAS_IDENTITY_URL:http://localhost:8081}",
+                "nivas.services.search", "${NIVAS_SEARCH_URL:http://localhost:8083}",
+                "nivas.client.token-uri", "${NIVAS_TOKEN_URI:http://localhost:8081/oauth2/token}");
+        assertThat(check(env(production(), yml)).refusals()).containsExactlyInAnyOrder(
+                "NIVAS_IDENTITY_URL points at localhost (nivas.services.identity)",
+                "NIVAS_SEARCH_URL points at localhost (nivas.services.search)",
+                "NIVAS_TOKEN_URI points at localhost (nivas.client.token-uri)");
+
+        Map<String, Object> p = production();
+        p.put("NIVAS_IDENTITY_URL", "http://identity-service:8081");
+        p.put("NIVAS_SEARCH_URL", "http://127.0.0.1:8083");
+        p.put("NIVAS_TOKEN_URI", "http://identity-service:8081/oauth2/token");
+        assertThat(check(env(p, yml)).refusals())
+                .containsExactly("NIVAS_SEARCH_URL points at localhost (nivas.services.search)");
+        p.put("NIVAS_SEARCH_URL", "http://search-service:8083");
+        assertThat(check(env(p, yml)).refusals()).isEmpty();
+
+        // Outside production the defaults are the point.
+        Map<String, Object> local = new LinkedHashMap<>(Map.of("NIVAS_ENV", "local"));
+        assertThat(check(env(local, yml)).refusals()).isEmpty();
+    }
+
+    @Test
     @DisplayName("identity: empty signing key refused")
     void emptySigningKey() {
         MockEnvironment env = env(production(), Map.of("nivas.identity.signing-key", "${NIVAS_SIGNING_KEY:}"));

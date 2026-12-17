@@ -159,7 +159,7 @@ class SmsSenderTest {
                 .isInstanceOfSatisfying(SmsRefused.class,
                         r -> assertThat(r.reason()).isEqualTo(Reason.PROVIDER_FAILED));
         assertThat(gateway.requests).hasSize(2);
-        verify(caps).release("+919876543210");
+        verify(caps).release("+919876543210", "otp.sign_in");
         assertThat(meters.counter("nivas.sms.failed", "provider", "recording", "reason", "PROVIDER_FAILED").count())
                 .isEqualTo(1);
     }

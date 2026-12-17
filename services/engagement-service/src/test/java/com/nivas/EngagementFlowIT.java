@@ -147,6 +147,9 @@ class EngagementFlowIT {
                 .andExpect(jsonPath("$.listings.length()").value(2))
                 .andExpect(jsonPath("$.rows[0].label").value("Availability"))
                 .andExpect(jsonPath("$.rows[0].differs").value(true))
+                // DEC-05, DEC-112 b: no "Verified" row, and no card claims it.
+                .andExpect(jsonPath("$.rows[?(@.label == 'Verified')]").isEmpty())
+                .andExpect(jsonPath("$.listings[?(@.verified == true)]").isEmpty())
                 // BE3-18 (F-38): each item links by ref and slug.
                 .andExpect(jsonPath("$.listings[?(@.id == '" + live + "')].ref").value("NVCMP0001"))
                 .andExpect(jsonPath("$.listings[?(@.id == '" + live + "')].slug")

@@ -42,8 +42,12 @@ public class LeadEvents {
     static final List<String> SEEKER_RECEIPT_CHANNELS = List.of("IN_APP", "EMAIL");
     static final String TEMPLATE_CONTACT_REVEALED = "lead.contact_revealed";
     static final String CHANNEL_IN_APP = "IN_APP";
-    /** Every lead alert goes to the seller on each of these (WhatsApp joins as an opt-in in BE3-20). */
-    static final List<String> SELLER_ALERT_CHANNELS = List.of(CHANNEL_IN_APP, "EMAIL", "SMS");
+    /**
+     * Every lead alert goes to the seller on each of these. WHATSAPP (BE3-20) is
+     * sent only to sellers with a stored WhatsApp opt-in and while WhatsApp is
+     * on; notification-service decides and logs the rest as SKIPPED.
+     */
+    static final List<String> SELLER_ALERT_CHANNELS = List.of(CHANNEL_IN_APP, "EMAIL", "SMS", "WHATSAPP");
     /** Where the alert opens: the seller's CRM, a site path (never an absolute URL). */
     static final String CRM_PATH = "/dashboard/leads";
 

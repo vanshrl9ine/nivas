@@ -45,10 +45,12 @@ public class ReportController {
     }
 
     private final ReportService reports;
+    private final ReporterVerification verification;
     private final RateLimiter rateLimiter;
 
-    public ReportController(ReportService reports, RateLimiter rateLimiter) {
+    public ReportController(ReportService reports, ReporterVerification verification, RateLimiter rateLimiter) {
         this.reports = reports;
+        this.verification = verification;
         this.rateLimiter = rateLimiter;
     }
 
@@ -61,8 +63,10 @@ public class ReportController {
         if (principal != null) {
             limit("listing-reports-user", "u:" + principal.getId(), REPORTS_PER_DAY_PER_USER, Duration.ofDays(1));
         }
-        reports.report(propertyId, body.reason(), body.details(), body.reporterId(),
-                principal == null ? null : principal.getId());
+        UUID userId = principal == null ? null : principal.getId();
+        // Outside the report's transaction: this may ask identity (W3-QA1-BE1-1).
+        boolean phoneVerified = verification.phoneVerified(userId);
+        reports.report(propertyId, body.reason(), body.details(), body.reporterId(), userId, phoneVerified);
         return ResponseEntity.accepted().build();
     }
 

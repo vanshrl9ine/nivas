@@ -135,6 +135,8 @@ nivas:
     # The website's server-side rendering key (backlog §3.8). Unset: no trusted lane.
     trusted-key: ${NIVAS_EDGE_TRUSTED_KEY:}
     trusted-permits-per-window: ${NIVAS_EDGE_TRUSTED_PERMITS:30000}
+    # Every request body is capped here (DEC-115 g): 413 payload_too_large above it.
+    max-request-size: ${NIVAS_EDGE_MAX_REQUEST_SIZE:10MB}
     # Edge-only writes (promoted link clicks, DEC-88): per visitor address the
     # website's server forwards, and for all clicks without one together.
     click-permits-per-client: ${NIVAS_EDGE_CLICK_PERMITS:30}

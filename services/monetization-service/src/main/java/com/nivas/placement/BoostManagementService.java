@@ -94,6 +94,12 @@ public class BoostManagementService {
         }
 
         LocalDate from = today.isAfter(placement.getStartsOn()) ? today : placement.getStartsOn();
+        // A move ends a review-hold pause; the held days are credited on the
+        // row that was paused (DEC-96 e). The new row runs unpaused.
+        if (placement.getPausedFrom() != null) {
+            creditNotes.creditHold(placement, placement.getPausedFrom(), from);
+            placement.endPause();
+        }
         placement.moveAway(from);
         placements.saveAndFlush(placement);
         // The same slot and dates, now for the target: the old row is no longer
@@ -131,9 +137,14 @@ public class BoostManagementService {
         Placement placement = ownedPlacement(placementId, userId);
         LocalDate today = placementService.today();
         requireRunning(placement, today);
+        // A paused placement is credited from its first held day (DEC-96 e).
+        LocalDate creditFrom = placement.getPausedFrom() != null && placement.getPausedFrom().isBefore(today)
+                ? placement.getPausedFrom() : today;
         placement.release(today, ReleaseReason.OWNER_ENDED);
+        placement.endPause();
         placements.saveAndFlush(placement);
-        Optional<CreditNote> note = creditNotes.creditRelease(placement, today, ReleaseReason.OWNER_ENDED.name());
+        Optional<CreditNote> note = creditNotes.creditRelease(placement, creditFrom,
+                ReleaseReason.OWNER_ENDED.name());
         log.info("Placement {} on {} ended early by its buyer from {}", placement.getId(), placement.getSurface(),
                 today);
         return new Outcome(placement, note);

@@ -5,6 +5,7 @@ import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -205,6 +206,8 @@ class AlertEmailIT {
         String id = save(user, "In-app only " + city, "INSTANT", "{\"email\":false,\"inApp\":true}",
                 "{\"city\":\"%s\"}".formatted(city));
         mvc.perform(get("/api/v1/saved-searches").header("Authorization", bearer(user)))
+                // DEC-108 f (W3-QA1-BE3-1): a personal read is private and not stored.
+                .andExpect(header().stringValues("Cache-Control", "private, no-store"))
                 .andExpect(jsonPath("$[0].id").value(id))
                 .andExpect(jsonPath("$[0].alertFrequency").value("INSTANT"))
                 .andExpect(jsonPath("$[0].channels.email").value(false))

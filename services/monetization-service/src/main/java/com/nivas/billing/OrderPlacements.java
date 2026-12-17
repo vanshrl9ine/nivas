@@ -46,7 +46,7 @@ public class OrderPlacements {
                 .map(p -> new OrderPlacement(p.getId(), p.getPropertyId(), p.getSurface().name(), p.getScopeKey(),
                         scopeName(p, listing), p.getStartsOn(), p.getEndsOn(), status(p, today), p.getReleasedOn(),
                         p.getReleaseReason() == null ? null : p.getReleaseReason().name(), p.getMovedOn(),
-                        p.getMovedFrom()))
+                        p.getMovedFrom(), p.getPausedFrom()))
                 .toList();
     }
 

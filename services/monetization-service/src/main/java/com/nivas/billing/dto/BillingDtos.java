@@ -303,7 +303,9 @@ public final class BillingDtos {
             @JsonInclude(JsonInclude.Include.NON_NULL) LocalDate releasedOn,
             @JsonInclude(JsonInclude.Include.NON_NULL) String releaseReason,
             @JsonInclude(JsonInclude.Include.NON_NULL) LocalDate movedOn,
-            @JsonInclude(JsonInclude.Include.NON_NULL) UUID movedFrom) {
+            @JsonInclude(JsonInclude.Include.NON_NULL) UUID movedFrom,
+            /** The first held day while the listing is held for review (DEC-96); null otherwise. */
+            LocalDate pausedFrom) {
     }
 
     /**

@@ -120,6 +120,9 @@ public class NotificationPreferences {
      * a bare number), always may.
      */
     public boolean allows(UUID userId, NotificationCategory category, NotificationChannel channel) {
+        if (channel == NotificationChannel.WHATSAPP) {
+            return whatsAppOptedIn(userId, category);
+        }
         if (userId == null || category == null || !CHOOSABLE.contains(category)) {
             return true;
         }
@@ -128,7 +131,33 @@ public class NotificationPreferences {
             case EMAIL -> Boolean.TRUE.equals(preference.email());
             case IN_APP, PUSH -> Boolean.TRUE.equals(preference.inApp());
             case SMS -> preference.sms() == null || preference.sms();
+            case WHATSAPP -> false;
         };
+    }
+
+    /**
+     * WhatsApp needs an explicit, recorded opt-in (BE3-20, tech-design §A5.5),
+     * whatever the category: for a choosable category, WhatsApp turned on for
+     * that category; for a message that cannot be switched off (a lead alert, a
+     * receipt), WhatsApp turned on for any category, which is the person saying
+     * yes to WhatsApp at all. Nobody is opted in by default, and a message to no
+     * account never goes by WhatsApp this way (codes use the OTP endpoint).
+     */
+    public boolean whatsAppOptedIn(UUID userId, NotificationCategory category) {
+        if (userId == null) {
+            return false;
+        }
+        boolean anyCategory = category == null || !CHOOSABLE.contains(category);
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM notification_preferences
+                                WHERE user_id = :user AND whatsapp AND whatsapp_opted_in_at IS NOT NULL
+                                  AND (:anyCategory OR category = :category))
+                """)
+                .param("user", userId)
+                .param("anyCategory", anyCategory)
+                .param("category", anyCategory ? "" : category.name())
+                .query(Boolean.class)
+                .single();
     }
 
     private Map<NotificationCategory, CategoryPreference> stored(UUID userId) {
