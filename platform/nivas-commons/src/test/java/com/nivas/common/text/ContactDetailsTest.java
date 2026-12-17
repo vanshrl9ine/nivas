@@ -39,6 +39,24 @@ class ContactDetailsTest {
             "Call 987-654-3210",
             "Call 98765, 43210",
             "Chennai 600040, call 9876543210",
+            // DEC-106 (a): brackets and a leading +91 or 0, in the common layouts.
+            "(987) 654-3210",
+            "WhatsApp (987) 654-3210",
+            "+91 (98765) 43210",
+            "098765-43210",
+            "(98765) 43210",
+            "+91 (987) 654 3210",
+            "Call (+91) 98765-43210",
+            "0 98765 43210",
+            "+91 987 654 3210",
+            // DEC-106 (b): landlines with an STD code.
+            "080 4123 4567",
+            "022-2345 6789",
+            "Office (080) 4123 4567",
+            "011-23456789",
+            "0484 2345678",
+            "04652 234567",
+            "Landline 08041234567",
     })
     void phoneNumbersAreFound(String text) {
         assertThat(ContactDetails.find(text)).as(text).contains(ContactDetails.Kind.PHONE);
@@ -90,8 +108,21 @@ class ContactDetailsTest {
             "Carpet area options 650, 850, 1100 sqft",
             "Price range 45,00,000 - 98,50,000",
             "Rent 68,500 to 72,500 a month",
+            // DEC-106: the brackets and landline rules leave these alone.
+            "Plot area (1200) 1500 sqft",
+            "Floors 0, 1, 2 and 3; 1200 sqft each",
+            "Sizes 0800-1200 sqft",
+            "RERA P51800012345",
+            "RERA PRM/KA/RERA/1251/309/PR/171014/000287",
     })
     void ordinaryListingTextIsNot(String text) {
+        assertThat(ContactDetails.find(text)).as(text).isEmpty();
+    }
+
+    /** DEC-99a, DEC-106 (c): a mobile split six and four reads like a PIN code and an area, and is not found. */
+    @ParameterizedTest
+    @ValueSource(strings = { "Call 987654 3210", "987654 3210" })
+    void theSixAndFourSplitIsAKnownGap(String text) {
         assertThat(ContactDetails.find(text)).as(text).isEmpty();
     }
 }

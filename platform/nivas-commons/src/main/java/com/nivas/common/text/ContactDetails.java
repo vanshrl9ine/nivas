@@ -11,8 +11,8 @@ import java.util.regex.Pattern;
 
 /**
  * Finds contact details in free text a seller wrote (F-26, BE1-18): Indian
- * mobile numbers however they are spaced, hyphenated, prefixed or spelled out in
- * English words; email addresses, also with a spelled "at" and "dot"; links and
+ * mobile numbers however they are spaced, hyphenated, bracketed, prefixed or
+ * spelled out in English words; landlines with an STD code (DEC-106 b); email addresses, also with a spelled "at" and "dot"; links and
  * bare domains; and "WhatsApp me" style invitations.
  *
  * <p>The text is normalised first, as the web's redaction does (DEC-78 a): NFKC,
@@ -29,7 +29,17 @@ import java.util.regex.Pattern;
  * or a year from 1900 to 2099 does not start a mobile with the groups after it,
  * and groups that each look like an area or an amount (three to five digits)
  * join only across one-character separators and only to exactly ten digits,
- * except the usual five-and-five split of a mobile.
+ * except the usual five-and-five split of a mobile. Brackets around a group do
+ * not count towards a separator, so {@code (987) 654-3210} joins (DEC-106 a).
+ *
+ * <p>A landline is {@code 0}, a two- to four-digit area code and a six- to
+ * eight-digit number, ten or eleven digits in all, written as one group or
+ * with the {@code 0} and area code as the first group and one-character
+ * separators ({@code 080 4123 4567}, {@code 022-2345 6789}).
+ *
+ * <p>Known gap, kept on purpose (DEC-99a, DEC-106 c): a mobile split six and
+ * four ({@code 987654 3210}) is not found, because a PIN code followed by an
+ * area reads the same way.
  */
 public final class ContactDetails {
 
@@ -54,6 +64,8 @@ public final class ContactDetails {
     private static final Pattern GROUP = Pattern.compile("[0-9]+");
     private static final Pattern PIN_CODE = Pattern.compile("[1-9][0-9]{5}");
     private static final Pattern YEAR = Pattern.compile("19[0-9]{2}|20[0-9]{2}");
+    private static final Pattern LANDLINE = Pattern.compile("0[1-9][0-9]{8,9}");
+    private static final Pattern BRACKETS = Pattern.compile("[()\\[\\]]");
     private static final Pattern MOBILE = Pattern.compile("(?:0|91)?[6-9][0-9]{9}");
 
     private static final Pattern EMAIL = Pattern.compile("[a-z0-9._%+-]+@[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.[a-z]{2,}");
@@ -154,8 +166,8 @@ public final class ContactDetails {
     }
 
     /**
-     * Whether some neighbouring groups join to a mobile number. {@code separators.get(i)} is the text between
-     * {@code groups.get(i)} and {@code groups.get(i + 1)}.
+     * Whether some neighbouring groups join to a mobile or a landline number. {@code separators.get(i)} is the
+     * text between {@code groups.get(i)} and {@code groups.get(i + 1)}.
      */
     static boolean spellsMobile(List<String> groups, List<String> separators) {
         for (int from = 0; from < groups.size(); from++) {
@@ -174,9 +186,11 @@ public final class ContactDetails {
                 allRound &= g.length() >= 3 && g.endsWith("00");
                 allAreaLike &= g.length() >= 3 && g.length() <= 5;
                 if (to > from) {
-                    tightSeparators &= separators.get(to - 1).length() == 1;
+                    tightSeparators &= BRACKETS.matcher(separators.get(to - 1)).replaceAll("").length() <= 1;
                 }
-                if (joined.length() < 10 || joined.length() > 12 || !MOBILE.matcher(joined).matches()) {
+                boolean mobile = joined.length() >= 10 && joined.length() <= 12 && MOBILE.matcher(joined).matches();
+                boolean landline = isLandline(first, joined, to == from, tightSeparators);
+                if (!mobile && !landline) {
                     continue;
                 }
                 if (to == from) {
@@ -184,6 +198,9 @@ public final class ContactDetails {
                 }
                 if (allRound) {
                     continue; // a range of round amounts
+                }
+                if (landline) {
+                    return true;
                 }
                 boolean fiveAndFive = to == from + 1 && first.length() == 5 && g.length() == 5;
                 boolean areaList = allAreaLike && !(tightSeparators && joined.length() == 10);
@@ -193,5 +210,17 @@ public final class ContactDetails {
             }
         }
         return false;
+    }
+
+    /** 0, a 2-4 digit area code and a 6-8 digit number: one group, or the code first and tight separators. */
+    private static boolean isLandline(String first, CharSequence joined, boolean single, boolean tightSeparators) {
+        if (!LANDLINE.matcher(joined).matches()) {
+            return false;
+        }
+        if (single) {
+            return true;
+        }
+        int number = joined.length() - first.length();
+        return tightSeparators && first.length() >= 3 && first.length() <= 5 && number >= 6 && number <= 8;
     }
 }
