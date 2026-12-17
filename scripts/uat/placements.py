@@ -116,10 +116,24 @@ def free_slots(ctx: UatCtx) -> dict:
         except Stop:
             continue
         for p in rows:
-            for preview in p.get("preview") or []:
-                if isinstance(preview, dict) and "freeSlots" in preview:
-                    out[f"{p.get('code')}|{preview.get('surface')}|{preview.get('scopeKey')}"] = preview["freeSlots"]
+            for surface, free in scope_free(p, scope).items():
+                out[f"{p.get('code')}|{surface}|{scope or None}"] = free
     return out
+
+
+def scope_free(package: dict, scope: str) -> dict:
+    """{surface: free slots} for a /packages?scope= row: from `preview` (tech-design §3.14) or, as built,
+    from `freeSlots` (W3-QA1-BE2-3 tracks the shape)."""
+    out = {v.get("surface"): v["freeSlots"] for v in package.get("preview") or []
+           if isinstance(v, dict) and "freeSlots" in v and v.get("scopeKey") in (scope, None, "")}
+    if not out and isinstance(package.get("freeSlots"), dict):
+        out = dict(package["freeSlots"])
+    return out
+
+
+def order_id_of(order: dict):
+    """POST /checkout answers `orderId`; GET /orders/{id} answers `id` (BillingDtos.OrderResponse)."""
+    return order.get("orderId") or order.get("id")
 
 
 def placement(ctx: UatCtx, package: str, listing_code_or_id: str, auth: str = "fixture-owner") -> dict:
@@ -138,15 +152,19 @@ def placement(ctx: UatCtx, package: str, listing_code_or_id: str, auth: str = "f
         raise
     rows = [p for p in order.get("placements") or [] if isinstance(p, dict)]
     if not rows:
-        raise Stop(f"order {order.get('orderId')} for {package} is PAID but lists no placements (BE2-18)")
+        raise Stop(f"order {order_id_of(order)} for {package} is PAID but lists no placements (BE2-18)")
     found = {"order": order, "placements": rows, "listingId": listing_id, "auth": auth}
     ctx.made.setdefault("placements", []).extend(p.get("placementId") for p in rows)
     ctx._cache[key] = found
     return found
 
 
-def run_listing(ctx: UatCtx, label: str, publish: bool = True, price: int = 41000) -> str:
-    """A run-scoped listing under the fixture owner, titled `UAT qa1-<run> …` (archived in UAT-238)."""
+def run_listing(ctx: UatCtx, label: str, publish: bool = True, price: int = 32000) -> str:
+    """A run-scoped listing under the fixture owner, titled `UAT qa1-<run> …` (archived in UAT-238).
+
+    Prices stay under MATCHING's maxPrice, so the boost is served on the rows' searches, and more than 5 % from
+    P1-P3 (36,000 / 40,000 / 44,000) and from each other, or the same-home check (DEC-99 c) refuses the
+    publish as duplicate_own_listing. Returns once monetization's listing replica knows the listing."""
     key = f"run-listing:{label}"
     if key in ctx._cache:
         return ctx._cache[key]
@@ -174,8 +192,24 @@ def run_listing(ctx: UatCtx, label: str, publish: bool = True, price: int = 4100
             time.sleep(1)
         if p.status != 200:
             raise Stop(f"could not publish the run listing {label}: HTTP {p.status} {p.text[:200]}")
+    await_replica(ctx, lid, active=publish)
     ctx._cache[key] = lid
     return lid
+
+
+def await_replica(ctx: UatCtx, lid: str, active: bool, seconds: float = 30) -> None:
+    """Checkout, move and the pricing page read monetization's listing replica, fed from nivas.listing.v1 a
+    second or two after the listing changes; until then the listing reads as not_your_listing."""
+    def known():
+        r = ctx.get("/packages", {"listingId": lid}, auth="fixture-owner")
+        rows = [x for x in (r.json if isinstance(r.json, list) else [])
+                if isinstance(x, dict) and (x.get("slotsPerSurface") or x.get("surfaces"))]
+        if not rows:
+            return True  # nothing promotable on sale: nothing reads the replica
+        reason = rows[0].get("ineligibleReason")
+        return reason != "not_your_listing" and (not active or reason != "listing_not_active")
+    if not eventually(known, seconds=seconds, every=1):
+        raise Stop(f"monetization's listing replica did not pick up run listing {lid} within {seconds:.0f} s")
 
 
 def eventually(probe, seconds: float = 65, every: float = 2):
@@ -299,7 +333,7 @@ def _(ctx, a):
         "(d) 3 BHK": dict(MATCHING, bedrooms=3),
         "(e) max 30k": dict(MATCHING, maxPrice=30000),
         "(f) agent only": dict(MATCHING, sellerType="AGENT"),
-        "(g) furnished": dict(MATCHING, furnishing="FURNISHED"),
+        "(g) furnished": dict(MATCHING, furnishing="FULLY_FURNISHED"),
         "(h) indiranagar": dict(MATCHING, localitySlugs="bengaluru-indiranagar"),
     }
     for label, params in contexts.items():
@@ -360,9 +394,10 @@ def _(ctx, a):
     scopes = {p.get("scopeKey") for p in bought["placements"]}
     a.that(scopes == {LOCALITY}, f"P1's BOOST_LOCALITY booked scope {scopes}, expected {{'{LOCALITY}'}} (BE2-14)")
     rows = [p for p in packages(ctx, scope=LOCALITY) if p.get("code") == "BOOST_LOCALITY"]
-    preview = next((v for p in rows for v in p.get("preview") or [] if v.get("scopeKey") == LOCALITY), None)
-    a.that(preview is not None, f"GET /packages?scope={LOCALITY} has no BOOST_LOCALITY preview for the scope")
-    free = (preview or {}).get("freeSlots", 0)
+    free_by_surface = scope_free(rows[0], LOCALITY) if rows else {}
+    a.that("LOCALITY_TOP" in free_by_surface,
+           f"GET /packages?scope={LOCALITY} gives no LOCALITY_TOP free-slot count for BOOST_LOCALITY")
+    free = free_by_surface.get("LOCALITY_TOP", 0)
     for code in ("P2", "P3", "C1"):
         if free <= 0:
             break
@@ -410,7 +445,7 @@ def _(ctx, a):
 def _(ctx, a):
     bought = placement(ctx, "BOOST_SEARCH", "P1")
     token, placement_id = search_top_token(ctx, ctx.fx("P1")["id"])
-    order_id = bought["order"].get("orderId")
+    order_id = order_id_of(bought["order"])
     before = delivery(ctx, order_id, placement_id=placement_id)
     pv = str(uuid.uuid4())
     r = post_events(ctx, [{"token": token, "type": "IMPRESSION"}], pv)
@@ -445,7 +480,7 @@ def _(ctx, a):
     bought = placement(ctx, "BOOST_SEARCH", "P1")
     p1 = ctx.fx("P1")["id"]
     token, placement_id = search_top_token(ctx, p1)
-    order_id = bought["order"].get("orderId")
+    order_id = order_id_of(bought["order"])
     before = delivery(ctx, order_id, placement_id=placement_id)
     views = [str(uuid.uuid4()) for _ in range(5)]
     for pv in views:
@@ -458,7 +493,8 @@ def _(ctx, a):
         a.status(post_events(ctx, [{"token": token, "type": "CLICK"}], pv), 202)
     seeker = ctx.register_tagged("seeker")
     lead = ctx.request("POST", f"/properties/{p1}/leads", auth=seeker, body={
-        "name": "UAT qa1 seeker", "phone": uatlib.FAKE_PHONE, "promotionToken": token,
+        "name": "UAT qa1 seeker", "email": f"e2e+qa1uat-{ctx.run_id}-attr@nivas.test",  # required (LeadDtos)
+        "phone": uatlib.FAKE_PHONE, "promotionToken": token,
         "message": f"UAT qa1-{ctx.run_id} attribution check"})
     a.that(lead.status in (200, 201, 202), f"enquiry with promotionToken: HTTP {lead.status} {lead.text[:150]}")
     after = eventually(lambda: (lambda d: d if d.get("leads", 0) > before.get("leads", 0) else None)(
@@ -479,7 +515,7 @@ def _(ctx, a):
 
 @check("UAT-167", "delivery report: buyer and ADMIN 200, another seller 404; CSV columns (F-08)", writes=True)
 def _(ctx, a):
-    order_id = placement(ctx, "BOOST_SEARCH", "P1")["order"].get("orderId")
+    order_id = order_id_of(placement(ctx, "BOOST_SEARCH", "P1")["order"])
     a.status(ctx.get(f"/orders/{order_id}/delivery", auth="fixture-owner"), 200)
     a.status(ctx.get(f"/orders/{order_id}/delivery", auth="fixture-agent"), 404)
     csv = ctx.get(f"/orders/{order_id}/delivery.csv", auth="fixture-owner")
@@ -523,7 +559,7 @@ def _(ctx, a):
 @check("UAT-170", "move a boost: same end date, served within 60 s; other city 409; not owned refused (F-09)",
        writes=True)
 def _(ctx, a):
-    target = run_listing(ctx, "move-to", price=42500)
+    target = run_listing(ctx, "move-to", price=28000)
     bought = placement(ctx, "BOOST_SEARCH", "P3")
     source = ctx.fx("P3")["id"]
     pid = bought["placements"][0].get("placementId")
@@ -533,6 +569,11 @@ def _(ctx, a):
     if r.status == 200:
         ctx.made["moved-to"] = target
         ctx._cache[f"placement:BOOST_SEARCH:{target}"] = dict(bought, listingId=target)
+        # The move ends the old row (MOVED) and continues the slot as a new placement (BE2-20); the refusals
+        # below are asked of the running one, or they all read placement_not_active.
+        a.that(dig(r.json, "movedFrom") == pid, f"the moved placement's movedFrom is {dig(r.json, 'movedFrom')}, "
+                                                f"expected {pid}")
+        pid = dig(r.json, "placementId") or pid
     a.that(dig(r.json, "endsOn") == ends, f"endsOn changed on move: {ends} → {dig(r.json, 'endsOn')} (F-09)")
     moved = eventually(lambda: (lambda ids: target in ids and source not in ids)(
         served_ids(serve(ctx, "SEARCH_TOP", **MATCHING))))
@@ -573,12 +614,14 @@ def _(ctx, a):
     if not closed:
         raise NotRun("needs UAT-142.close to have closed a boosted run listing")
     bought = ctx._cache.get(f"placement:BOOST_SEARCH:{closed}")
-    order_id = bought["order"].get("orderId")
+    order_id = order_id_of(bought["order"])
     order = eventually(lambda: (lambda o: o if any(p.get("status") == "RELEASED" for p in o.get("placements") or [])
                                 else None)(ctx.get(f"/orders/{order_id}", auth="fixture-owner").json or {}),
                        seconds=20) or ctx.get(f"/orders/{order_id}", auth="fixture-owner").json or {}
     statuses = [p.get("status") for p in order.get("placements") or []]
-    a.that(statuses and all(s == "RELEASED" for s in statuses), f"placement statuses after close: {statuses}")
+    # UAT-170 moved this order's slot onto the closed listing: the row it left stays MOVED (BE2-20).
+    running = [s for s in statuses if s != "MOVED"]
+    a.that(running and all(s == "RELEASED" for s in running), f"placement statuses after close: {statuses}")
     a.that(bool(order.get("creditNotes")), "no credit note on the order after the release (BE2-04)")
 
 

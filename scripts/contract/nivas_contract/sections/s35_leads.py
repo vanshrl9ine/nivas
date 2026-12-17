@@ -157,6 +157,9 @@ def c_reveal_anon(ctx, a):
 
 
 def c_reveal_unknown(ctx, a):
+    if not ctx.user("seeker").get("phoneVerified") and not ctx.fixture_refs:
+        # The phone check comes first: an unverified seeker meets 403 phone_verification_required for any id.
+        raise NotRun("the seeker account needs a verified phone, or the check meets phone_verification_required")
     r = ctx.request("POST", f"/properties/{ZERO_ID}/contact-reveal", auth="seeker")
     a.problem(r, 404, "listing_not_found")
 

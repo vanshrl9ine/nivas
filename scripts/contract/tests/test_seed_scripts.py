@@ -54,6 +54,7 @@ class FakeApi:
         self.by_email: dict[str, dict] = {}
         self.listings: dict[str, dict] = {}
         self.orders: dict[str, dict] = {}     # gateway order id -> buyer, until the signed webhook arrives
+        self.puts: list[str] = []             # listing ids edited with PUT
         self.localities = {}
         for city, names in LOCALITIES.items():
             for name in names:
@@ -107,6 +108,10 @@ class FakeApi:
                 self.orders[gateway_order] = user
                 return 201, {"orderId": str(uuid.uuid4()), "gateway": {"gatewayOrderId": gateway_order}}
             if parts == ["properties"] and method == "POST":
+                bad = [i for i, img in enumerate(body.get("images") or []) if any(c in (img.get("url") or "") for c in "?#")]
+                if bad:  # be1: a pasted photo link with ? or # is refused (image_url_has_query)
+                    return 400, {"code": "validation_failed", "errors": [
+                        {"field": f"images[{i}].url", "code": "image_url_has_query", "message": "no query"} for i in bad]}
                 lid = str(uuid.uuid4())
                 self.listings[lid] = dict(body, id=lid, owner=user["email"], status="DRAFT",
                                           ref=f"N{len(self.listings) + 1000}",
@@ -117,19 +122,25 @@ class FakeApi:
                 page, size = int(query.get("page", 0)), int(query.get("size", 20))
                 chunk = mine[page * size:(page + 1) * size]
                 return 200, {"content": [{"id": l["id"], "title": l["title"], "status": l["status"],
-                                          "city": l["city"]} for l in chunk],
+                                          "city": l["city"], "price": l["price"]} for l in chunk],
                              "hasNext": (page + 1) * size < len(mine)}
             if len(parts) >= 2 and parts[0] == "properties":
                 listing = self.listings.get(parts[1])
                 if listing is None or listing["owner"] != user["email"]:
                     return 404, {"error": "not found"}
                 if parts[2:] == ["status"]:
+                    if body["status"] == "ACTIVE" and self.own_twin(listing):
+                        return 400, self.twin_problem()
                     listing["status"] = body["status"]
                     return 200, self.detail(listing)
                 if parts[2:] == ["manage"]:
                     return 200, self.detail(listing)
                 if method == "PUT":
-                    listing.update(body, locality=self.localities[body["localityId"]])
+                    edited = dict(listing, **body, locality=self.localities[body["localityId"]])
+                    if edited["status"] == "ACTIVE" and self.own_twin(edited):
+                        return 400, self.twin_problem()
+                    self.puts.append(listing["id"])
+                    listing.update(edited)
                     return 200, self.detail(listing)
                 if method == "DELETE":
                     listing["status"] = "ARCHIVED"
@@ -140,6 +151,19 @@ class FakeApi:
         token = uuid.uuid4().hex
         self.users[token] = account
         return {"accessToken": token, "refreshToken": token, "user": {"email": account["email"]}}
+
+    def own_twin(self, listing):
+        """be1 DEC-99 c: the same seller's live home in the locality, same deal, type and BHK, price within 5 %."""
+        return any(other["id"] != listing["id"] and other["status"] == "ACTIVE" and other["owner"] == listing["owner"]
+                   and other["localityId"] == listing["localityId"]
+                   and all(other.get(k) == listing.get(k) for k in ("listingType", "propertyType", "bedrooms"))
+                   and listing["price"] * 0.95 <= other["price"] <= listing["price"] * 1.05
+                   for other in self.listings.values())
+
+    @staticmethod
+    def twin_problem():
+        return {"code": "validation_failed", "errors": [
+            {"field": "listing", "code": "duplicate_own_listing", "message": "You already have this home live."}]}
 
     @staticmethod
     def detail(listing):
@@ -277,6 +301,29 @@ class FixturesTest(unittest.TestCase):
         self.assertIn(empty, LOCALITIES)
         self.assertFalse([l for l in listings.values() if l["city"] == empty and l["status"] == "ACTIVE"])
         self.assertEqual(manifest["scopes"]["locality"], "bengaluru-koramangala")
+
+    def test_boosted_fixtures_match_the_uat_search(self):
+        # UAT-143/144 serve SEARCH_TOP for MATCHING; P1-P3 must all fall inside it or rotation cannot be seen.
+        sys.path.insert(0, str(ROOT / "scripts" / "uat"))
+        import placements
+        matching = placements.MATCHING
+        for code in ("P1", "P2", "P3"):
+            _, _, city, _, deal, _, bedrooms, price, _, _ = next(f for f in seed.PLACEMENT_FIXTURES if f[0] == code)
+            self.assertEqual((city.lower(), deal, bedrooms), (matching["city"], matching["listingType"],
+                                                               matching["bedrooms"]), code)
+            self.assertLessEqual(price, matching["maxPrice"], code)
+
+    def test_a_live_fixture_with_an_old_price_is_repriced(self):
+        first = self.seed(["placement"])
+        listing = self.server.api.listings[first["fixtures"]["P2"]["id"]]
+        listing["price"] = 99000  # as an older table left it on a stack
+        self.server.api.puts.clear()
+        second = self.seed(["placement"])
+        self.assertEqual(second["fixtures"]["P2"]["id"], listing["id"])
+        self.assertEqual(self.server.api.puts, [listing["id"]], "only the stale fixture is edited")
+        spec_price = next(f[7] for f in seed.PLACEMENT_FIXTURES if f[0] == "P2")
+        self.assertEqual(listing["price"], spec_price)
+        self.assertEqual(listing["status"], "ACTIVE")
 
     def test_titles_and_pincodes_come_from_the_fixture_fields(self):
         self.seed(["seo", "placement"])

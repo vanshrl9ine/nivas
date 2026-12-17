@@ -372,7 +372,7 @@ def build_listing(locality: dict, index: int) -> dict:
         "longitude": round(longitude, 6),
         "amenities": sorted(random.sample(AMENITY_POOL, random.randint(3, 8))),
         "images": [
-            {"url": f"https://images.unsplash.com/{photo}?w=1200&q=80", "caption": None}
+            {"url": f"https://images.unsplash.com/{photo}", "caption": None}
             for photo in photos
         ],
     }
@@ -510,10 +510,14 @@ SEO_FIXTURES = [
     # Published, then closed: the 410 fixture (pass its ref as --gone-ref to the contract checks and smoke).
     ("S10", "owner", "Bengaluru", "Marathahalli", "RENT", "APARTMENT", 2, 30000, "Tidy", {"close": True}),
 ]
+# The fixture owner's listings in one locality with the same type and bedrooms are priced more than 5 % apart
+# (2 BHK 36/40/44k, 3 BHK 47/58/62/66/70/74k): closer ones are refused as duplicate_own_listing (DEC-99 c).
+# P1-P3 also stay under the UAT's maxPrice of 45,000 (scripts/uat/placements.py MATCHING), and a live fixture
+# whose price differs from this table is repriced in place (ensure_fixture).
 PLACEMENT_FIXTURES = [
     # P1-P3: what the UAT buys BOOST_SEARCH / BOOST_LOCALITY for (scope bengaluru / bengaluru-koramangala).
     ("P1", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 2, 40000, "Bright", {}),
-    ("P2", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 2, 42000, "Calm", {}),
+    ("P2", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 2, 36000, "Calm", {}),
     ("P3", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 2, 44000, "Roomy", {}),
     # V1-V6 are the pages viewed in UAT-159, with P1 holding CONQUEST (P1: owner, rent, 2 BHK, 40k, Bengaluru).
     # Only V1 matches (same city and type, FLAT group, bedrooms +-1, price +-25 %, another seller); V2-V6 each
@@ -523,12 +527,13 @@ PLACEMENT_FIXTURES = [
     ("V3", "agent", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 4, 42000, "Wide", {}),      # bedrooms
     ("V4", "agent", "Bengaluru", "Koramangala", "SALE", "APARTMENT", 2, 9500000, "Quiet", {}),   # listing type
     ("V5", "agent", "Pune", "#2", "RENT", "APARTMENT", 2, 38000, "Airy", {}),                   # city
-    ("V6", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 2, 39000, "Rooftop", {}),   # P1's seller
+    # V6 still matches P1 on every rule but the seller (bedrooms 3 is within +-1; 40k is within 47k +-25 %).
+    ("V6", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 3, 47000, "Rooftop", {}),   # P1's seller
     # C1-C5: Koramangala 3 BHK comparables, so price-outlier rules have a market to compare with.
     ("C1", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 3, 58000, "Family", {}),
-    ("C2", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 3, 60000, "Spacious", {}),
+    ("C2", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 3, 70000, "Spacious", {}),
     ("C3", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 3, 62000, "Elegant", {}),
-    ("C4", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 3, 64000, "Modern", {}),
+    ("C4", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 3, 74000, "Modern", {}),
     ("C5", "owner", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 3, 66000, "Grand", {}),
     # A1: the agent listing with agency and RERA details.
     ("A1", "agent", "Bengaluru", "Koramangala", "RENT", "APARTMENT", 2, 43000, "Managed",
@@ -573,7 +578,7 @@ def fixture_body(spec: tuple, locality: dict) -> dict:
         "city": city, "state": locality["state"], "pincode": CITY_PINCODES.get(city, "560034"),
         "latitude": locality.get("latitude"), "longitude": locality.get("longitude"),
         "amenities": ["LIFT", "PARKING", "POWER_BACKUP", "SECURITY"],
-        "images": [{"url": f"https://images.unsplash.com/{PHOTOS[(i + len(code)) % len(PHOTOS)]}?w=1200&q=80",
+        "images": [{"url": f"https://images.unsplash.com/{PHOTOS[(i + len(code)) % len(PHOTOS)]}",
                     "caption": None} for i in range(4)],
     }
     if extras.get("reraId"):
@@ -593,6 +598,14 @@ def my_listings(client: Client) -> dict[str, dict]:
     return found
 
 
+def _price(listing: dict) -> float | None:
+    value = listing.get("price")
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def ensure_fixture(client: Client, spec: tuple, by_city: dict, existing: dict[str, dict]) -> dict:
     code, seller, city, locality_name, *_rest = spec
     extras = spec[-1]
@@ -605,6 +618,12 @@ def ensure_fixture(client: Client, spec: tuple, by_city: dict, existing: dict[st
         current.setdefault("status", "DRAFT")
     listing_id = current["id"]
     status = current.get("status")
+    if not created and status in ("DRAFT", "PENDING_REVIEW"):
+        # A fixture an earlier run could not publish takes the table's current values first.
+        client.request("PUT", f"/api/v1/properties/{listing_id}", body)
+    elif not created and status == "ACTIVE" and not extras and _price(current) != _price(body):
+        # A live fixture from an older table is repriced, so the placement UAT's price filters still match.
+        client.request("PUT", f"/api/v1/properties/{listing_id}", body)
     if status in ("DRAFT", "PENDING_REVIEW"):
         if status == "DRAFT":
             client.patch(f"/api/v1/properties/{listing_id}/status", {"status": "PENDING_REVIEW"})

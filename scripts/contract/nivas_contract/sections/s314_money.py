@@ -376,11 +376,18 @@ def c_checkout_listing_mismatch(ctx, a):
 
 def c_checkout_city_ignored(ctx, a):
     """DEC-61: a city that is not the listing's is ignored; the order's scope is the listing's."""
-    listing = _own_active_listing(ctx)[0]
-    other = "mumbai" if listing.get("citySlug") != "mumbai" else "pune"
-    r = ctx.request("POST", "/checkout", auth="owner", body={"packageCode": "BOOST_CITY_HOME",
-                                                             "listingId": listing["id"], "city": other},
-                    headers={"Idempotency-Key": f"qa1-contract-city-{listing['id'][:8]}"})
+    full = []
+    for listing in _own_active_listing(ctx):
+        other = "mumbai" if listing.get("citySlug") != "mumbai" else "pune"
+        r = ctx.request("POST", "/checkout", auth="owner", body={"packageCode": "BOOST_CITY_HOME",
+                                                                 "listingId": listing["id"], "city": other},
+                        headers={"Idempotency-Key": f"qa1-contract-city-{listing['id'][:8]}"})
+        if r.status == 409 and (r.json or {}).get("code") in ("sold_out", "slot_unavailable", "slots_unavailable"):
+            full.append(listing.get("citySlug"))
+            continue
+        break
+    else:
+        raise NotRun(f"CITY_HOME_FEATURED is sold out in every city of the owner's live listings ({full})")
     a.status(r, 201)
     a.shape(r, CHECKOUT)
     body = r.json or {}

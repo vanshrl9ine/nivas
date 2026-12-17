@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..runner import LiveCheck
+from ..runner import LiveCheck, NotRun
 from ..schema import Arr, Bool, Check, Const, Int, Nullable, Obj, Str
 from .common import (ADDRESS_VISIBILITY, CONTACT_PREFERENCE, DATETIME, REF, STATUSES, URL, UUID, ZERO_ID, err, fx)
 from .data import LISTINGS, USER_IDS
@@ -186,6 +186,8 @@ def c_upload_anon(ctx, a):
 
 
 def c_upload_seeker(ctx, a):
+    if (ctx.get("/media/config").json or {}).get("enabled") is False and not ctx.fixture_refs:
+        raise NotRun("photo uploads are off on this stack (503 uploads_disabled comes before the role check)")
     r = ctx.request("POST", "/media/uploads", body={"contentType": "image/heic", "sizeBytes": 1000}, auth="seeker")
     a.status(r, 403)
 

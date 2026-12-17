@@ -143,13 +143,34 @@ def listing_body(ctx, label: str, **over) -> dict:
             "bedrooms": 2, "bathrooms": 2, "balconies": 1, "furnishing": "SEMI_FURNISHED", "carpetAreaSqft": 900,
             "builtUpAreaSqft": 1100, "city": "Bengaluru", "state": "Karnataka", "pincode": "560034",
             "latitude": 12.935223, "longitude": 77.624481, "addressLine": "12, 5th Cross, Koramangala 4th Block",
-            "amenities": ["LIFT"], "images": [{"url": f"https://images.unsplash.com/photo-1502672260266-"
-                                                      f"1c1ef2d93688?qa1={ctx.run_id}-{label}"}]}
+            "amenities": ["LIFT"],
+            # One photo link per listing (a link reused by another seller is AUTO_FLAGGED). Not a query string:
+            # a pasted link with ? or # is refused with image_url_has_query (be1).
+            "images": [{"url": f"https://images.unsplash.com/photo-1502672260266-1c1ef2d93688-qa1-"
+                               f"{ctx.run_id}-{label}"}]}
+    if "localityId" not in over and over.get("city", "Bengaluru") == "Bengaluru":
+        loc = koramangala(ctx)
+        if loc:
+            body["localityId"] = loc  # the same-home check (DEC-99 c) compares only listings with a locality
     body.update(over)
     return body
 
 
+def koramangala(ctx) -> str | None:
+    """Bengaluru's Koramangala locality id, read once from /localities."""
+    if "koramangala" not in ctx._cache:
+        r = ctx.get("/localities", query={"city": "Bengaluru"})
+        ids = [l.get("id") for l in (r.json if isinstance(r.json, list) else []) if l.get("name") == "Koramangala"]
+        ctx._cache["koramangala"] = ids[0] if ids else None
+    return ctx._cache["koramangala"]
+
+
 def draft(ctx, owner: str, label: str, **over) -> str:
+    if "price" not in over:
+        # A seller's run listings share the locality, deal, type and BHK, so each gets a price 10 % above the
+        # last, or the same-home check (DEC-99 c) refuses the second one as duplicate_own_listing.
+        n = sum(1 for o, _ in ctx.made.get("listings", []) if o == owner)
+        over["price"] = int(round(38000 * 1.1 ** n, -2))
     r = ctx.request("POST", "/properties", auth=owner, body=listing_body(ctx, label, **over))
     if r.status != 201:
         raise Stop(f"could not create listing {label}: HTTP {r.status} {r.text[:200]}")
@@ -246,6 +267,9 @@ def _(ctx, a):
     lid = live_listing(ctx, owner, "reported")
     ref = ref_of(ctx, owner, lid)
     reporters = [verified(ctx, f"reporter{i}")[0] for i in range(3)]
+    # listing-service reads "phone verified" from its user replica (nivas.user.v1), a moment behind identity;
+    # a report sent before it catches up is stored as unverified and does not count (W3-QA1-BE1-1).
+    time.sleep(5)
     a.status(report(ctx, lid, reporters[0]), 202)
     a.problem(report(ctx, lid, reporters[0]), 409, "already_reported")
     a.status(report(ctx, lid, reporters[1]), 202)

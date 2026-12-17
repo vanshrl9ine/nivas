@@ -452,9 +452,13 @@ def _(ctx, a):
         a.that("verif" not in text, f"{p.get('code')} still mentions verification: {text[:80]!r}")
         a.that(p.get("autoVerify") in (None, False), f"{p.get('code')} autoVerify={p.get('autoVerify')}")
     live = {s.strip() for s in (os.environ.get("NIVAS_PLACEMENT_SURFACES_LIVE") or DEFAULT_SURFACES_LIVE).split(",")}
-    a.that(all("surfaces" in p for p in pkgs), "packages carry no `surfaces` field (BE2-13)")
+    # BE2-13 gates on the package's slotsPerSurface keys (tech-design's example also showed `surfaces`).
+    def surfaces(p):
+        return list(p.get("surfaces") or []) or list((p.get("slotsPerSurface") or {}).keys())
+    a.that(all("surfaces" in p or "slotsPerSurface" in p for p in pkgs),
+           "packages carry neither `slotsPerSurface` nor `surfaces` (BE2-13)")
     for p in pkgs:
-        gated = [s for s in (p.get("surfaces") or []) if s not in live]
+        gated = [s for s in surfaces(p) if s not in live]
         a.that(not gated, f"{p.get('code')} is on sale but its surface {gated} is not live")
     for code, surface in SURFACE_PACKAGES.items():
         if surface not in live:
