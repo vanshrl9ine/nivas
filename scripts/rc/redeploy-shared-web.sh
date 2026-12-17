@@ -19,7 +19,8 @@
 # Environment for build and start: NEXT_PUBLIC_SITE_URL=http://localhost:3000, the gateway for the browser and for
 # server rendering, NIVAS_INTERNAL_API_KEY = the backend's edge key (from <nivas>/infra/env/local-stack or
 # $NIVAS_EDGE_TRUSTED_KEY), NIVAS_ENV=local, NIVAS_IMAGE_HOSTS, paid plans off unless --paid-plans on, and
-# NIVAS_REVALIDATE_KEY: random per deploy, kept mode 600 in $NIVAS_RUN_DIR/web-revalidate.key, never printed.
+# for start only, NIVAS_REVALIDATE_KEY: random per start, kept mode 600 in $NIVAS_RUN_DIR/web-revalidate.key, never
+# printed.
 
 set -euo pipefail
 
@@ -130,25 +131,22 @@ build_env() {
   setenv NIVAS_IMAGE_HOSTS "$hosts"
   setenv NEXT_PUBLIC_PAID_PLANS "$([ "$PAID_PLANS" = on ] && echo true || echo '')"
   setenv NEXT_TELEMETRY_DISABLED 1
-  setenv NIVAS_REVALIDATE_KEY "$(revalidate_key)"
   for kv in "${EXTRA_ENV[@]}"; do
     [[ "$kv" =~ ^(NEXT_PUBLIC|NIVAS)_[A-Z0-9_]+= ]] || die "--env takes NEXT_PUBLIC_*/NIVAS_* KEY=VALUE, got '${kv%%=*}'"
     setenv "${kv%%=*}" "${kv#*=}"
   done
 }
 
-# DEC-111: the web's warm-up key. A new random key for each deploy that starts the site (the running site keeps
-# the key it started with, so a verify-only run reuses the file). Mode 600; never printed, never on a command line.
+# DEC-111: the web's warm-up key, for `next start` only (fe1: not needed at build, never NEXT_PUBLIC_*). A new random
+# 64-hex key each time the site starts; the running site keeps the key it started with, so a verify-only run reuses
+# the file. Mode 600; never printed and never on a command line (curl reads the header from a 600 file).
 KEY_FILE="$RUN_DIR/web-revalidate.key"
 HEADER_FILE="$RUN_DIR/web-revalidate.header"
-revalidate_key() {
-  if [ "$DRY_RUN" = 1 ]; then printf 'dry-run-placeholder-not-a-key-00000000'; return 0; fi
-  if want start || [ ! -s "$KEY_FILE" ]; then
-    ( umask 077
-      head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$KEY_FILE.new" && mv -f "$KEY_FILE.new" "$KEY_FILE"
-      printf 'X-Nivas-Revalidate-Key: %s\n' "$(cat "$KEY_FILE")" >"$HEADER_FILE" )
-  fi
-  cat "$KEY_FILE"
+new_revalidate_key() {
+  ( umask 077
+    head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$KEY_FILE.new" && mv -f "$KEY_FILE.new" "$KEY_FILE"
+    printf 'X-Nivas-Revalidate-Key: %s\n' "$(cat "$KEY_FILE")" >"$HEADER_FILE.new" && mv -f "$HEADER_FILE.new" "$HEADER_FILE" )
+  [ "$(wc -c <"$KEY_FILE")" -ge 32 ] || die "could not make the warm-up key"
 }
 
 # NODE_OPTIONS with our heap cap in place of any other (the host is near its memory limit).
@@ -216,6 +214,7 @@ preflight() {
   for k in "${ENV_KEYS[@]}"; do
     if [[ "$k" =~ (KEY|SECRET|TOKEN) ]]; then note "$k=<redacted>"; else note "$k=${ENV_VAL[$k]}"; fi
   done
+  note "NIVAS_REVALIDATE_KEY=<redacted> (start only; new for each start, in $KEY_FILE, DEC-111)"
 }
 
 # ---------------------------------------------------------------- steps
@@ -276,6 +275,8 @@ step_start() {
     with_env "$START_HEAP_MB" setsid nohup node_modules/.bin/next start -p "$PORT"
     return 0
   fi
+  new_revalidate_key
+  setenv NIVAS_REVALIDATE_KEY "$(cat "$KEY_FILE")"   # after the build, so only next start gets it
   with_env "$START_HEAP_MB" sh -c 'setsid nohup node_modules/.bin/next start -p "$1" >"$2" 2>&1 </dev/null & echo $! >"$3"' \
     sh "$PORT" "$RUN_DIR/web.log" "$RUN_DIR/web.pid"
   note "pid $(cat "$RUN_DIR/web.pid")"
@@ -316,7 +317,7 @@ warm_up() {
   [ -s "$HEADER_FILE" ] || die "no warm-up key in $KEY_FILE; redeploy with the start step"
   code="$(curl -s -m 30 -o /dev/null -w '%{http_code}' -X POST -H @"$HEADER_FILE" \
           "http://localhost:$PORT/api/internal/revalidate" || true)"
-  [[ "$code" =~ ^2 ]] || die "warm-up: POST /api/internal/revalidate answered ${code:-nothing} (404: the site has no NIVAS_REVALIDATE_KEY)"
+  [[ "$code" =~ ^2 ]] || die "warm-up: POST /api/internal/revalidate answered ${code:-nothing} (404: the server has no key, a short one or another one)"
   cities="$(curl -s -m 10 "$API/api/v1/places/cities" | python3 -c \
     'import json,sys; print(sum(1 for c in json.load(sys.stdin) if c.get("active", True) is not False))' 2>/dev/null || echo 0)"
   if [ "${cities:-0}" = 0 ]; then
