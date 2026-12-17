@@ -10,7 +10,9 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -26,6 +28,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -148,6 +151,28 @@ class SearchContractIT {
         assertProblem(get("/api/v1/search?page=500&size=100", null), 400, "result_window_exceeded");
     }
 
+    /**
+     * W3-QA1-BE2-1, §3.0.1: field errors are {field, code, message}, and the web branches on code, so every
+     * field error a search 400 names carries one. These are the requests the live contract and UAT-159 make.
+     */
+    @Test
+    void fieldErrorsCarryACode() {
+        Map<String, String> fieldByRequest = new LinkedHashMap<>();
+        fieldByRequest.put("/api/v1/search?city=" + citySlug + "&minPrice=50000&maxPrice=10000", "minPrice");
+        fieldByRequest.put("/api/v1/search/promoted?surfaces=SIMILAR_RAIL,SEARCH_TOP&forListing=" + UUID.randomUUID(),
+                "surfaces");
+        fieldByRequest.put("/api/v1/search/promoted?surfaces=SEARCH_TOP&listingType=RENT&city=" + citySlug
+                + "&furnishing=FURNISHED", "furnishing");
+        fieldByRequest.forEach((request, field) -> {
+            ResponseEntity<String> r = get(request, null);
+            assertProblem(r, 400, "invalid_parameter");
+            JsonNode first = JSON.readTree(r.getBody()).path("errors").path(0);
+            assertThat(first.path("field").asString("")).as(r.getBody()).isEqualTo(field);
+            assertThat(first.path("code").asString("")).as(r.getBody()).isEqualTo("invalid_parameter");
+            assertThat(first.path("message").asString("")).as(r.getBody()).isNotBlank();
+        });
+    }
+
     /** §3.0.1, §3.4: anonymous search is publicly cacheable, signed-in search is private. */
     @Test
     void searchCacheHeaders() {
@@ -174,6 +199,37 @@ class SearchContractIT {
             assertThat(cityHome.getStatusCode().value()).as("%s: %s", spelling, cityHome.getBody()).isEqualTo(200);
             assertThat(JSON.readTree(cityHome.getBody()).get("city").get("slug").asString()).isEqualTo(citySlug);
             assertThat(cityHome.getHeaders().getCacheControl()).contains("public", "max-age=60", "s-maxage=300");
+        }
+    }
+
+    /**
+     * W3-QA1-BE2-3, §3.0.1 (smoke.cache.home): home pages carry a strong ETag and a Last-Modified, and a matching
+     * If-None-Match gets 304 with no body and the same cache headers.
+     */
+    @Test
+    void homePagesRevalidate() {
+        for (String path : List.of("/api/v1/home", "/api/v1/home/" + citySlug)) {
+            ResponseEntity<String> first = get(path, null);
+            assertThat(first.getStatusCode().value()).as("%s: %s", path, first.getBody()).isEqualTo(200);
+            String etag = first.getHeaders().getETag();
+            assertThat(etag).as(path).isNotBlank().startsWith("\"").endsWith("\"");
+            assertThat(first.getHeaders().getLastModified()).as(path).isPositive();
+            ResponseEntity<String> again = get(path, null);
+            assertThat(again.getHeaders().getETag()).as(path).isEqualTo(etag);
+            assertThat(again.getBody()).as(path).isEqualTo(first.getBody());
+
+            ResponseEntity<String> notModified = http.get().uri(path).header(HttpHeaders.IF_NONE_MATCH, etag)
+                    .retrieve().toEntity(String.class);
+            assertThat(notModified.getStatusCode().value()).as(path).isEqualTo(304);
+            assertThat(notModified.getBody()).as(path).isNull();
+            assertThat(notModified.getHeaders().getETag()).as(path).isEqualTo(etag);
+            assertThat(notModified.getHeaders().getCacheControl()).as(path)
+                    .contains("public", "max-age=60", "s-maxage=300");
+
+            ResponseEntity<String> stale = http.get().uri(path).header(HttpHeaders.IF_NONE_MATCH, "\"home-stale\"")
+                    .retrieve().toEntity(String.class);
+            assertThat(stale.getStatusCode().value()).as(path).isEqualTo(200);
+            assertThat(stale.getBody()).as(path).isEqualTo(first.getBody());
         }
     }
 
@@ -252,6 +308,11 @@ class SearchContractIT {
         assertThat(r.getStatusCode().value()).as(r.getBody()).isEqualTo(status);
         assertThat(String.valueOf(r.getHeaders().getContentType())).startsWith("application/problem+json");
         assertThat(JSON.readTree(r.getBody()).path("code").asString("")).as(r.getBody()).isEqualTo(code);
+        JsonNode errors = JSON.readTree(r.getBody()).path("errors");
+        for (int i = 0; i < errors.size(); i++) {
+            assertThat(errors.get(i).path("code").asString("")).as("§3.0.1 errors[%d].code: %s", i, r.getBody())
+                    .isNotBlank();
+        }
     }
 
     void publish(ListingSnapshot s) {

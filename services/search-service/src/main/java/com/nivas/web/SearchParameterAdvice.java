@@ -49,7 +49,7 @@ public class SearchParameterAdvice {
     @ExceptionHandler(BindException.class)
     public ResponseEntity<ProblemDetail> handleBinding(BindException ex) {
         List<FieldError> errors = ex.getBindingResult().getFieldErrors().stream()
-                .map(error -> new FieldError(error.getField(),
+                .map(error -> new FieldError(error.getField(), SearchApiException.INVALID_PARAMETER,
                         error.isBindingFailure() || error.getDefaultMessage() == null
                                 ? "is invalid" : error.getDefaultMessage()))
                 .toList();

@@ -290,6 +290,8 @@ class BillingFlowIT {
         // It started today, so none of it was delivered: the whole amount comes back.
         assertThat(note.path("daysUnused").asInt()).isEqualTo(note.path("daysBooked").asInt());
         assertThat(note.path("totalPaise").asLong()).isEqualTo(released.path("amountPaise").asLong());
+        assertThat(note.path("amount").decimalValue())
+                .isEqualByComparingTo(java.math.BigDecimal.valueOf(note.path("totalPaise").asLong(), 2));
         assertThat(note.path("taxablePaise").asLong() + note.path("cgstPaise").asLong()
                 + note.path("sgstPaise").asLong() + note.path("igstPaise").asLong())
                 .isEqualTo(note.path("totalPaise").asLong());
@@ -468,6 +470,8 @@ class BillingFlowIT {
         assertThat(note.path("daysUnused").asInt()).isEqualTo(2);
         assertThat(note.path("daysBooked").asInt()).isEqualTo(30);
         assertThat(note.path("totalPaise").asLong()).isEqualTo(order.path("amountPaise").asLong() * 2 / 30);
+        assertThat(note.path("amount").decimalValue())
+                .isEqualByComparingTo(java.math.BigDecimal.valueOf(order.path("amountPaise").asLong() * 2 / 30, 2));
         assertThat(jdbc.queryForObject("SELECT held_from FROM credit_notes WHERE placement_id = ?::uuid",
                 java.time.LocalDate.class, b.placementId())).isEqualTo(istToday().minusDays(2));
     }

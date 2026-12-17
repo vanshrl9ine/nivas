@@ -44,10 +44,23 @@ public class CreditNoteService {
     private static final Logger log = LoggerFactory.getLogger(CreditNoteService.class);
     private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
 
-    /** One credit note as the order page shows it. */
+    /**
+     * A credit note as every response shows it (order read, delivery report,
+     * a boost's end). {@code amount} is the total in rupees ({@code totalPaise / 100},
+     * like an order's {@code amountRupees}), as contract §3.14 has it
+     * (W3-QA2-BE2-1, DEC-108 a).
+     */
     public record CreditNote(UUID id, String number, UUID placementId, String invoiceNumber, String reason,
-            int daysUnused, int daysBooked, String currency, long totalPaise, long taxablePaise, long cgstPaise,
-            long sgstPaise, long igstPaise, Instant issuedAt) {
+            int daysUnused, int daysBooked, String currency, java.math.BigDecimal amount, long totalPaise,
+            long taxablePaise, long cgstPaise, long sgstPaise, long igstPaise, Instant issuedAt) {
+
+        public CreditNote(UUID id, String number, UUID placementId, String invoiceNumber, String reason,
+                int daysUnused, int daysBooked, String currency, long totalPaise, long taxablePaise,
+                long cgstPaise, long sgstPaise, long igstPaise, Instant issuedAt) {
+            this(id, number, placementId, invoiceNumber, reason, daysUnused, daysBooked, currency,
+                    java.math.BigDecimal.valueOf(totalPaise).movePointLeft(2), totalPaise, taxablePaise, cgstPaise,
+                    sgstPaise, igstPaise, issuedAt);
+        }
     }
 
     private final JdbcClient jdbc;

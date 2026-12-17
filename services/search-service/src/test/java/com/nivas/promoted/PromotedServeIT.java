@@ -468,6 +468,54 @@ class PromotedServeIT {
                 .forEach(l -> assertThat(l.has("promotion")).isFalse());
     }
 
+    /**
+     * W3-QA1-BE2-3: a promoted card's token is signed per build, yet the ETag stays strong. The same page is served
+     * again, byte for byte, while its content holds, and answers 304; a new placement is new content.
+     */
+    @Test
+    void cityHomeWithPromotedItemsKeepsAStrongEtag() throws InterruptedException {
+        Home featured = home();
+        Home organic = home();
+        index(featured, organic);
+        registerCity(city, "Etagville");
+        List<UUID> placementIds = new java.util.concurrent.CopyOnWriteArrayList<>(List.of(UUID.randomUUID()));
+        when(placements.live(anyString(), any())).thenAnswer(call -> {
+            String surface = call.getArgument(0);
+            if (PlacementClient.CITY_HOME_FEATURED.equals(surface) && city.equals(call.getArgument(1))) {
+                return new LivePlacements(surface, city, List.of(featured.id), List.of(new LivePlacement(
+                        placementIds.get(placementIds.size() - 1), featured.id, 0, LocalDate.now().plusDays(10))),
+                        false);
+            }
+            return new LivePlacements(surface, call.getArgument(1), List.of(), false);
+        });
+
+        ResponseEntity<String> first = http.get().uri("/api/v1/home/{city}", city).retrieve().toEntity(String.class);
+        assertThat(first.getStatusCode().value()).as(first.getBody()).isEqualTo(200);
+        assertThat(first.getBody()).contains("impressionToken");
+        String etag = first.getHeaders().getETag();
+        assertThat(etag).startsWith("\"").doesNotStartWith("W/");
+        assertThat(first.getHeaders().getLastModified()).isPositive();
+
+        // Past the next second, a fresh build would sign a different token.
+        Thread.sleep(1_100);
+        ResponseEntity<String> again = http.get().uri("/api/v1/home/{city}", city).retrieve().toEntity(String.class);
+        assertThat(again.getBody()).isEqualTo(first.getBody());
+        assertThat(again.getHeaders().getETag()).isEqualTo(etag);
+        assertThat(again.getHeaders().getLastModified()).isEqualTo(first.getHeaders().getLastModified());
+
+        ResponseEntity<String> notModified = http.get().uri("/api/v1/home/{city}", city)
+                .header(HttpHeaders.IF_NONE_MATCH, etag).retrieve().toEntity(String.class);
+        assertThat(notModified.getStatusCode().value()).isEqualTo(304);
+        assertThat(notModified.getBody()).isNull();
+
+        placementIds.add(UUID.randomUUID());
+        ResponseEntity<String> changed = http.get().uri("/api/v1/home/{city}", city)
+                .header(HttpHeaders.IF_NONE_MATCH, etag).retrieve().toEntity(String.class);
+        assertThat(changed.getStatusCode().value()).isEqualTo(200);
+        assertThat(changed.getHeaders().getETag()).isNotEqualTo(etag);
+        assertThat(changed.getBody()).contains(placementIds.get(1).toString());
+    }
+
     // -- POST /internal/search/promoted (F-07) -------------------------------------------
 
     @Test
