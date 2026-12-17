@@ -9,8 +9,9 @@
 # Steps, in order (see scripts/README.md, "Redeploying the shared stack"):
 #   build     ./mvnw -DskipTests package in the checkout, low heap, under the heavy lock
 #   stage     copy the ten jars to $NIVAS_RUN_DIR/releases/<sha>-<time>/ (the running jars are never rebuilt in place)
+#   backup    pg_dumpall of the shared Postgres to $NIVAS_RUN_DIR/backups/ (mode 600 from the start), while the old
+#             services still run, so a failed backup stops the run before anything is down
 #   stop      stop only the processes named by $NIVAS_RUN_DIR/<svc>.pid, after checking each is that service's jar
-#   backup    pg_dumpall of the shared Postgres to $NIVAS_RUN_DIR/backups/ (before any migration)
 #   start     start each service in turn with infra/env/local-stack + the launch overrides; Flyway migrates on start;
 #             wait for its readiness before the next
 #   backfill  listing snapshot republish -> user republish -> consumer lag 0 -> search rebuild
@@ -29,7 +30,7 @@ declare -A PORT=([identity-service]=8081 [listing-service]=8082 [search-service]
                  [engagement-service]=8085 [monetization-service]=8086 [analytics-service]=8087
                  [notification-service]=8088 [otp-service]=8089 [gateway]=8080)
 GATEWAY_MANAGEMENT_PORT=8180
-ALL_STEPS=(build stage stop backup start backfill verify)
+ALL_STEPS=(build stage backup stop start backfill verify)
 ALLOWED_ORIGINS="http://localhost:3000,http://localhost:5173$(for p in $(seq 3100 3110); do printf ',http://localhost:%s' "$p"; done)"
 SMS_STUB=http://127.0.0.1:9119
 RAZORPAY_STUB=http://127.0.0.1:9109
@@ -374,9 +375,15 @@ step_backup() {
   run mkdir -p "$RUN_DIR/backups"
   printf '   $ docker exec %s pg_dumpall -U nivas --clean --if-exists | gzip > %s\n' "$PG_CONTAINER" "$out"
   if [ "$DRY_RUN" = 0 ]; then
-    docker exec "$PG_CONTAINER" pg_dumpall -U nivas --clean --if-exists | gzip >"$out"
-    chmod 600 "$out"
-    note "$(du -h "$out" | cut -f1) written"
+    # Owner-only from the first byte (RC-OPS-TESTS-4): the dump holds every service's data. It runs before the stop
+    # step, so a failed dump ends the run with the old services still up, and leaves no partial file behind.
+    if ! (umask 077 && set -o pipefail &&
+          docker exec "$PG_CONTAINER" pg_dumpall -U nivas --clean --if-exists | gzip >"$out.part"); then
+      rm -f "$out.part"
+      die "the Postgres backup failed; nothing was stopped"
+    fi
+    mv "$out.part" "$out"
+    note "$(du -h "$out" | cut -f1) written (mode $(stat -c %a "$out"))"
   fi
 }
 
@@ -588,8 +595,8 @@ if want start && ! want stage; then
   [ -n "$RELEASE_DIR" ] || die "no staged release in $RUN_DIR/releases holds ${SERVICES[*]}; include the stage step"
 fi
 want stage && step_stage
-want stop && step_stop
 want backup && step_backup
+want stop && step_stop
 want start && step_start
 want backfill && step_backfill
 want verify && step_verify

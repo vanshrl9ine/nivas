@@ -128,17 +128,19 @@ scripts/rc/redeploy-shared-web.sh --checkout <nivas-web checkout> --nivas <nivas
 scripts/rc/redeploy-shared-web.sh --checkout <nivas-web checkout> --nivas <nivas checkout> [--stop-pid <pid>]
 ```
 
-Stack (`redeploy-shared-stack.sh`), steps `build stage stop backup start backfill verify` (`--only`, `--skip`):
+Stack (`redeploy-shared-stack.sh`), steps `build stage backup stop start backfill verify` (`--only`, `--skip`):
 
 1. **build**: `./mvnw -q -B -T 1 -DskipTests package` in the checkout with `MAVEN_OPTS=-Xmx1g`, under the heavy lock;
    refused when less than 2.5 GB is free (`--min-free-mb`). The jars are copied to
    `$NIVAS_RUN_DIR/releases/<sha>-<time>/` and the services run from there, so a later build in any checkout never
    rewrites a running jar. A checkout the stack is running from cannot be built (use another one, or `--skip build`).
-2. **stop**: only the pids in `$NIVAS_RUN_DIR/<svc>.pid`, and only after checking each is `java -jar <svc>…jar` and
+2. **backup**: `pg_dumpall --clean --if-exists` of `nivas-postgres` to `$NIVAS_RUN_DIR/backups/pg-<time>.sql.gz`,
+   written under `umask 077` (mode 600 from the first byte) before the old services stop and before any migration.
+   A failed dump removes the partial file and ends the run with the stack still up. Each database is dumped as a
+   consistent snapshot; a write in the seconds between the dump and the stop is not in it.
+3. **stop**: only the pids in `$NIVAS_RUN_DIR/<svc>.pid`, and only after checking each is `java -jar <svc>…jar` and
    owns the service's port; TERM, then KILL after 30 s. A stale pid file with the port held by someone else stops
    the run before anything is changed. Old logs and pid files move to `prev-<time>/`.
-3. **backup**: `pg_dumpall --clean --if-exists` of `nivas-postgres` to `$NIVAS_RUN_DIR/backups/pg-<time>.sql.gz`
-   (mode 600) once the old services are stopped and before any migration.
 4. **start**: the ten services one at a time (identity, otp, notification, listing, search, lead, engagement,
    monetization, analytics, gateway), each with `-Xmx384m`, waiting for its readiness
    (`/actuator/health/readiness`; the gateway's on management port 8180) before the next. Flyway migrates each
