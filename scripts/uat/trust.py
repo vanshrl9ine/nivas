@@ -787,9 +787,15 @@ def _(ctx, a):
             a.note(f"receipt part NOTRUN: {e}")
             return
         email = f"e2e+qa1uat-{ctx.run_id}-prefs@nivas.test"
-        found = stub_call(ctx.mailpit, "GET", "/api/v1/search?" + urllib.parse.urlencode(
-            {"query": f'to:"{email}"', "limit": 20})) or {}
-        a.that(bool(found.get("messages")), "the receipt was not emailed with Listing updates off")
+        # The receipt goes out asynchronously, and the welcome mail is not it. An account that pays the moment it
+        # registers can beat notification's contact replica (nivas.user.v1): the first attempt fails "no contact
+        # details yet" and the retry one minute later sends it. Allow two minutes.
+        deadline, found = time.monotonic() + 120, {}
+        while time.monotonic() < deadline and not found.get("messages"):
+            found = stub_call(ctx.mailpit, "GET", "/api/v1/search?" + urllib.parse.urlencode(
+                {"query": f'to:"{email}" subject:"Receipt"', "limit": 20})) or {}
+            time.sleep(0 if found.get("messages") else 2)
+        a.that(bool(found.get("messages")), "the receipt was not emailed within 120 s with Listing updates off")
 
 
 @check("UAT-230", "GST: 29… CGST+SGST, 27… IGST, bad checksum 400, another user's PDF 404")
