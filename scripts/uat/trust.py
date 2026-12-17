@@ -297,8 +297,14 @@ def _(ctx, a):
     gone = wait_status(ctx, f"/seo/listings/{ref}", (404,), seconds=60)
     a.that(gone.status == 404, f"three verified reporters: SEO detail still {gone.status} after 60 s (DEC-15)")
     a.that(ctx.get(f"/properties/{lid}").status == 404, "the public detail still answers after the auto-hide")
-    hits = items_of(ctx.get("/search", query={"city": CITY, "size": 100, "q": ctx.run_id}).json)
-    a.that(all(h.get("id") != lid for h in hits), "the auto-hidden listing is still in search")
+    # Search follows the hide through Kafka (0.8 s on the RC2 stack); the detail and SEO reads are immediate.
+    deadline = time.monotonic() + 30
+    while True:
+        hits = items_of(ctx.get("/search", query={"city": CITY, "size": 100, "q": ctx.run_id}).json)
+        if all(h.get("id") != lid for h in hits) or time.monotonic() > deadline:
+            break
+        time.sleep(1)
+    a.that(all(h.get("id") != lid for h in hits), "the auto-hidden listing is still in search after 30 s")
     a.that(wait_notification(ctx, owner, "moderation.report_received", 30) is not None,
            "the seller got no moderation.report_received notice")
     ctx._cache["reported"] = (owner, lid, ref, reporters)
@@ -435,7 +441,8 @@ def _(ctx, a):
     a.that(notice is not None, "the seller got no moderation.takedown notice")
     if notice:
         text = json.dumps(notice).lower()
-        a.that("fraud" in text, "the takedown notice does not give the reason")
+        # The notice states the FRAUD reason in plain words ("it looked like a scam, for example …"), not the code.
+        a.that("fraud" in text or "scam" in text, "the takedown notice does not give the reason")
         a.that("appeal" in text or "policy" in text, "the takedown notice has no policy link or appeal route")
     outcome = wait_notification(ctx, reporter, "moderation.report_outcome", 30)
     a.that(outcome is not None and "action taken" in json.dumps(outcome).lower(),
