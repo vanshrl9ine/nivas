@@ -12,7 +12,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,6 +36,7 @@ import com.nivas.common.exception.ApiException;
 import com.nivas.common.exception.ApiException.FieldError;
 import com.nivas.common.exception.BadRequestException;
 import com.nivas.common.exception.ValidationException;
+import com.nivas.common.text.ContactDetails;
 import com.nivas.contracts.events.EventTypes;
 import com.nivas.contracts.identity.Role;
 import com.nivas.profile.ProfileDtos.ProfileUpdate;
@@ -54,8 +54,12 @@ public class AccountService {
     static final Duration EMAIL_LINK_TTL = Duration.ofHours(1);
     static final int MIN_PASSWORD_CHARS = 12;
     static final int MAX_PASSWORD_CHARS = 72;
-    /** Shown publicly next to an agent's listings, so no contact details may hide in it. */
-    private static final Pattern CONTACT_LIKE = Pattern.compile("@|[0-9][0-9 ().+-]{8,}[0-9]");
+    /**
+     * Field error code for an agency name that carries a phone, email, link or
+     * "WhatsApp me": the name is shown publicly next to an agent's listings, and
+     * it is checked by the same detector as a listing's text (DEC-108 h).
+     */
+    static final String CONTACT_DETAILS = "contact_details";
 
     /** 400 {@code invalid_rera_number}. */
     public static class InvalidReraNumber extends ApiException {
@@ -120,14 +124,14 @@ public class AccountService {
         if (update.fullName() != null) {
             String name = update.fullName().strip();
             if (name.isEmpty()) {
-                throw field("fullName", "Enter your name");
+                throw field("fullName", "required", "Enter your name");
             }
             changed |= !name.equals(user.getFullName());
             user.setFullName(name);
         }
         if (update.sellerType() != null) {
             if (update.sellerType() != Role.OWNER && update.sellerType() != Role.AGENT) {
-                throw field("sellerType", "Choose OWNER or AGENT");
+                throw field("sellerType", "invalid_parameter", "Choose OWNER or AGENT");
             }
             if (user.getRole() == Role.ADMIN) {
                 throw new BadRequestException("An administrator's role is not changed from the profile");
@@ -141,8 +145,8 @@ public class AccountService {
                     : user.getAgentReraState();
             String number = update.agentReraNumber() != null ? blankToNull(update.agentReraNumber())
                     : user.getAgentReraNumber();
-            if (agency != null && CONTACT_LIKE.matcher(agency).find()) {
-                throw field("agencyName", "Leave contact details out of the agency name");
+            if (agency != null && ContactDetails.contains(agency)) {
+                throw field("agencyName", CONTACT_DETAILS, "Leave contact details out of the agency name");
             }
             if (number != null) {
                 number = ReraNumbers.normalise(number, state).orElseThrow(InvalidReraNumber::new);
@@ -267,8 +271,8 @@ public class AccountService {
                 .orElseThrow(() -> new BadCredentialsException("This account no longer exists"));
     }
 
-    private static ValidationException field(String name, String message) {
-        return new ValidationException("Some fields need attention", List.of(new FieldError(name, message)));
+    private static ValidationException field(String name, String code, String message) {
+        return new ValidationException("Some fields need attention", List.of(new FieldError(name, code, message)));
     }
 
     private static String blankToNull(String value) {

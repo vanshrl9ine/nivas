@@ -414,8 +414,20 @@ class AuthFlowIT {
         assertThat(updateProfile(access, Map.of("sellerType", "AGENT", "agentReraState", "Maharashtra",
                 "agentReraNumber", "9876543210")).getBody().get("code").asString())
                 .isEqualTo("invalid_rera_number");
-        assertThat(updateProfile(access, Map.of("agencyName", "Call 98765 43210")).getStatusCode())
-                .isEqualTo(HttpStatus.BAD_REQUEST);
+        // DEC-108 h: the shared contact detector, and the field error carries a code.
+        ResponseEntity<JsonNode> withPhone = updateProfile(access, Map.of("agencyName", "Call 98765 43210"));
+        assertThat(withPhone.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(withPhone.getBody().get("errors")).singleElement().satisfies(error -> {
+            assertThat(error.get("field").asString()).isEqualTo("agencyName");
+            assertThat(error.get("code").asString()).isEqualTo("contact_details");
+        });
+        assertThat(updateProfile(access, Map.of("agencyName", "Mehta Realty, mehta at gmail dot com"))
+                .getBody().get("errors").get(0).get("code").asString()).isEqualTo("contact_details");
+        // A long reference number is not a phone (W3-QA1-BE3-4).
+        ResponseEntity<JsonNode> withReference = updateProfile(access,
+                Map.of("agencyName", "UAT qa1 Realty 202612170044"));
+        assertThat(withReference.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(withReference.getBody().get("agencyName").asString()).isEqualTo("UAT qa1 Realty 202612170044");
 
         ResponseEntity<JsonNode> updated = updateProfile(access, Map.of("fullName", " Kiran Mehta ",
                 "sellerType", "AGENT", "agencyName", "Mehta Realty", "agentReraState", "Maharashtra",
