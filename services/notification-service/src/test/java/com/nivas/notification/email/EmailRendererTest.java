@@ -108,6 +108,33 @@ class EmailRendererTest {
         }
     }
 
+    /** PM-SELLER-06: the receipt email's table and text show rupees and the invoice, never the order id. */
+    @Test
+    void aReceiptEmailShowsRupeesAndTheInvoiceNumber() {
+        String orderId = "2e25ef75-def9-4657-bae5-d67e82bea36e";
+        EmailContent email = renderer.render(UUID.randomUUID(), "billing.receipt", UUID.randomUUID(),
+                java.util.Map.of("orderId", orderId, "invoiceNumber", "NIV/2026-27/000001", "packageName",
+                        "Listing pack (25)", "amount", "125000.50", "currency", "INR", "url",
+                        "/dashboard/orders/" + orderId));
+        for (String part : List.of(email.html(), email.text())) {
+            assertThat(part).contains("₹1,25,000.50").contains("NIV/2026-27/000001")
+                    .doesNotContain("INR").doesNotContain("Order reference").doesNotContain("Reference");
+            // Only the link to the order carries its id.
+            assertThat(part.replace("/dashboard/orders/" + orderId, "")).doesNotContain(orderId);
+        }
+        assertThat(email.text()).contains("Amount: ₹1,25,000.50\nInvoice: NIV/2026-27/000001\n");
+
+        EmailContent noInvoice = renderer.render(UUID.randomUUID(), "billing.receipt", UUID.randomUUID(),
+                java.util.Map.of("orderId", orderId, "packageName", "Featured", "amount", "3499.00",
+                        "currency", "INR"));
+        for (String part : List.of(noInvoice.html(), noInvoice.text())) {
+            assertThat(part).contains("₹3,499").doesNotContain("3,499.00").doesNotContain(orderId)
+                    .doesNotContain("Invoice");
+        }
+        assertThat(noInvoice.text()).contains("Amount: ₹3,499\nReference: your order\n");
+        assertThat(noInvoice.html()).contains("Reference</td><td>your order</td>");
+    }
+
     @Test
     void listingUpdatesPointAtTheSignedCategoryUnsubscribe() {
         UUID recipient = UUID.randomUUID();

@@ -119,7 +119,8 @@ class SmtpEmailIT {
         UUID lead = send("lead.new", "owner@example.test", Map.of("listingTitle", "2 BHK in Baner", "city", "Pune",
                 "ref", "NV7K2Q9X", "url", "/dashboard/leads"));
         UUID receipt = send("billing.receipt", "payer@example.test", Map.of("packageName", "Gold", "currency", "INR",
-                "amount", "999.00", "orderId", "ord_42", "url", "/dashboard/orders"));
+                "amount", "999.00", "orderId", "ord_42", "invoiceNumber", "NIV/2026-27/000042",
+                "url", "/dashboard/orders"));
         UUID alert = send("saved_search.alert", "seeker@example.test", Map.of("matchCount", "2",
                 "savedSearchName", "2 BHK Baner", "url", "/search?city=pune", "unsubscribeToken", "v1.alert.sig",
                 "ref", "NV7K2Q9X", "listingTitle", "2 BHK in Baner"));
@@ -153,6 +154,12 @@ class SmtpEmailIT {
                 .contains(SITE + "/reset-password?token=tok-123&utm_source=nivas&utm_medium=email");
         assertThat(parts(byTo.get("owner@example.test")).html)
                 .contains(SITE + "/properties/NV7K2Q9X?utm_source=nivas&amp;utm_medium=email&amp;utm_campaign=lead_new");
+        // PM-SELLER-06: rupees in Indian format and the invoice number, not the order id.
+        for (String part : new String[] { parts(byTo.get("payer@example.test")).text,
+                parts(byTo.get("payer@example.test")).html }) {
+            assertThat(part).contains("₹999").contains("NIV/2026-27/000042").doesNotContain("INR 999.00")
+                    .doesNotContain("ord_42");
+        }
         assertThat(byTo.get("seeker@example.test").getHeader("List-Unsubscribe")[0]).isEqualTo(
                 "<https://api.nivas.test/api/v1/saved-searches/unsubscribe/one-click?t=v1.alert.sig>, "
                         + "<mailto:unsubscribe@nivas.test?subject=unsubscribe>");

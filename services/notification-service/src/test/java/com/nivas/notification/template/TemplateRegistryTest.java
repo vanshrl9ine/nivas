@@ -2,6 +2,7 @@ package com.nivas.notification.template;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -126,6 +127,30 @@ class TemplateRegistryTest {
         RenderedMessage email = registry.render("billing.receipt",
                 Map.of("packageName", "Gold\r\nBcc: victim@example.com"), NotificationChannel.EMAIL);
         assertThat(email.title()).doesNotContain("\n").doesNotContain("\r");
+    }
+
+    /** PM-SELLER-06: rupees in Indian format and the invoice number, never the order's UUID. */
+    @Test
+    void aReceiptShowsRupeesAndTheInvoiceNumberNotTheOrderId() {
+        String orderId = "2e25ef75-def9-4657-bae5-d67e82bea36e";
+        for (NotificationChannel channel : List.of(NotificationChannel.IN_APP, NotificationChannel.EMAIL)) {
+            RenderedMessage receipt = registry.render("billing.receipt", Map.of("orderId", orderId,
+                    "invoiceNumber", "NIV/2026-27/000001", "packageName", "Listing pack (25)", "amount", "3499.00",
+                    "currency", "INR", "url", "/dashboard/orders/" + orderId), channel);
+            assertThat(receipt.body()).isEqualTo("Thank you for your payment of ₹3,499 for Listing pack (25). "
+                    + "Reference: invoice NIV/2026-27/000001. Keep this message for your records.");
+            assertThat(receipt.title()).isEqualTo("Receipt: Listing pack (25)");
+        }
+
+        RenderedMessage paise = registry.render("billing.receipt", Map.of("orderId", orderId, "amountPaise",
+                "12500050", "amount", "125000.50", "currency", "INR", "packageName", "Featured"),
+                NotificationChannel.IN_APP);
+        assertThat(paise.body()).contains("payment of ₹1,25,000.50 for Featured")
+                .contains("Reference: your order.").doesNotContain(orderId).doesNotContain("INR");
+
+        RenderedMessage bare = registry.render("billing.receipt", Map.of("packageName", "Featured", "invoiceNumber",
+                " "), NotificationChannel.IN_APP);
+        assertThat(bare.body()).startsWith("Thank you for your payment for Featured. Reference: your order.");
     }
 
     @Test
