@@ -395,8 +395,16 @@ def walkthrough(api: Api, args, run_id: str) -> int:
     second = create_listing(api, "Quiet", "Bengaluru", 2)
     status, body = publish(api, second)
     check(status == 409, "the second is refused with 409", f"got {status}: {body}")
-    check("upgrade" in json.dumps(body).lower(),
-          "and the message says what to do about it")
+    # DEC-112 (c): a neutral refusal with the plan's numbers; the wording never
+    # pushes an upgrade, since listing cannot tell whether paid plans are on.
+    body = body if isinstance(body, dict) else {}
+    check(body.get("code") == "plan_limit_reached",
+          "with code plan_limit_reached", f"got {body.get('code')!r}")
+    check(body.get("listingsAllowed") == 1 and body.get("listingsUsed") == 1,
+          "and says the plan allows one listing and one is in use",
+          f"got allowed={body.get('listingsAllowed')!r} used={body.get('listingsUsed')!r}")
+    check("upgrade" not in json.dumps(body).lower(),
+          "without telling the seller to upgrade")
 
     # ------------------------------------------------------------- upgrade
     print("\nBuying a listing pack")
