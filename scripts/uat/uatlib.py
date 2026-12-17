@@ -41,6 +41,8 @@ def items_of(body) -> list[dict]:
         for key in ("content", "items", "placements"):
             if isinstance(body.get(key), list):
                 return [i for i in body[key] if isinstance(i, dict)]
+        if isinstance(body.get("results"), dict):  # GET /search: {results: {content, totalElements}, facets, …}
+            return items_of(body["results"])
     return []
 
 

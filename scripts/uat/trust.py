@@ -127,6 +127,9 @@ def verified(ctx, label: str, role: str = "SEEKER") -> tuple[str, str]:
         if v.status != 200 or not dig(v.json, "phoneVerified"):
             raise Stop(f"phone verify for {label}: HTTP {v.status} {v.text[:200]}")
         ctx._cache[f"verified:{key}"] = phone
+        # lead and listing read "phone verified" from their replicas of identity (nivas.user.v1), 0.2-1 s behind;
+        # a reveal or report sent sooner is treated as unverified (W3-QA1-BE3-3, W3-QA1-BE1-1).
+        time.sleep(2)
         return key, phone
     raise Stop("every fake number +91 90000 001[20-99] is already verified on another account; run cleanup")
 
@@ -234,9 +237,15 @@ def wait_notification(ctx, key: str, template: str, seconds: float = 60) -> dict
     return None
 
 
-def report(ctx, lid: str, key: str | None, reason: str = "FRAUD_ADVANCE_PAYMENT"):
-    return ctx.request("POST", f"/properties/{lid}/reports", auth=key,
-                       body={"reason": reason, "details": f"UAT qa1-{ctx.run_id}: asked for a deposit before a visit"})
+def report(ctx, lid: str, key: str | None, reason: str = "FRAUD_ADVANCE_PAYMENT", flood: bool = False):
+    """POST a report. Every report, signed in or not, takes from 5 an hour per IP (§3.13), and one runner has one
+    IP: a signed-in report refused for that is the environment, not the product, so the row is not run."""
+    r = ctx.request("POST", f"/properties/{lid}/reports", auth=key,
+                    body={"reason": reason, "details": f"UAT qa1-{ctx.run_id}: asked for a deposit before a visit"})
+    if r.status == 429 and not flood:
+        raise NotRun(f"this runner's report allowance (5 an hour per IP, §3.13) is spent; rerun the row with --only "
+                     f"after {r.headers.get('Retry-After') or '?'} s (UAT-212-flood spends it on purpose, so it runs last)")
+    return r
 
 
 def max_decimals(value) -> int:
@@ -267,9 +276,6 @@ def _(ctx, a):
     lid = live_listing(ctx, owner, "reported")
     ref = ref_of(ctx, owner, lid)
     reporters = [verified(ctx, f"reporter{i}")[0] for i in range(3)]
-    # listing-service reads "phone verified" from its user replica (nivas.user.v1), a moment behind identity;
-    # a report sent before it catches up is stored as unverified and does not count (W3-QA1-BE1-1).
-    time.sleep(5)
     a.status(report(ctx, lid, reporters[0]), 202)
     a.problem(report(ctx, lid, reporters[0]), 409, "already_reported")
     a.status(report(ctx, lid, reporters[1]), 202)
@@ -283,9 +289,15 @@ def _(ctx, a):
     a.that(wait_notification(ctx, owner, "moderation.report_received", 30) is not None,
            "the seller got no moderation.report_received notice")
     ctx._cache["reported"] = (owner, lid, ref, reporters)
-    # Anonymous reports only raise priority; past 5 an hour from one IP they are refused (run last: spends the IP).
+
+
+@check("UAT-212-flood", "reports: an anonymous flood from one IP is refused 429 and hides nothing", run_last=True)
+def _(ctx, a):
+    # Anonymous reports only raise priority; past 5 an hour from one IP they are refused. Run last: it spends this
+    # runner's report allowance, which the signed-in report rows (UAT-212, 215, 216) need.
+    owner = seller(ctx, "flood-owner")
     other = live_listing(ctx, owner, "flooded")
-    statuses = [report(ctx, other, None, "OTHER").status for _ in range(7)]
+    statuses = [report(ctx, other, None, "OTHER", flood=True).status for _ in range(7)]
     a.that(429 in statuses, f"7 anonymous reports from one IP were never limited: {statuses}")
     a.that(ctx.get(f"/properties/{other}").status == 200, "anonymous reports hid a listing (DEC-15)")
 
@@ -427,21 +439,30 @@ def _(ctx, a):
     copy = draft(ctx, owner, "dup-copy", price=40500)
     r = publish(ctx, owner, copy)
     a.that(r.status == 400 and "duplicate_own_listing" in r.text, f"same-seller copy at 40,500: HTTP {r.status}")
-    other = seller(ctx, "dup-other")
-    photo = listing_body(ctx, "dup-original")["images"]
-    reused = live_listing(ctx, other, "dup-photo", images=photo, price=52000, bedrooms=3)
-    flagged = items_of(ctx.get("/admin/moderation/queue", query={"type": "AUTO_FLAGGED", "size": 100},
-                               auth="admin").json)
-    a.that(any(dig(f, "listing", "id") == reused for f in flagged), "a reused photo is not in AUTO_FLAGGED")
-    a.that(ctx.get(f"/properties/{reused}").status == 200, "the reused-photo listing is not live")
+    if dig(ctx.get("/media/config").json, "enabled") is False:
+        # DEC-99 (d): only uploaded photos are hashed (dHash); a pasted link is never compared, so the copy
+        # needs uploads (MinIO) on the stack. W3-QA1-BE1-2 asks whether a reused pasted link should flag too.
+        a.note("reused-photo part NOTRUN: uploads are off on this stack (GET /media/config enabled=false)")
+    else:
+        other = seller(ctx, "dup-other")
+        photo = listing_body(ctx, "dup-original")["images"]
+        reused = live_listing(ctx, other, "dup-photo", images=photo, price=52000, bedrooms=3)
+        flagged = items_of(ctx.get("/admin/moderation/queue", query={"type": "AUTO_FLAGGED", "size": 100},
+                                   auth="admin").json)
+        a.that(any(dig(f, "listing", "id") == reused for f in flagged), "a reused photo is not in AUTO_FLAGGED")
+        a.that(ctx.get(f"/properties/{reused}").status == 200, "the reused-photo listing is not live")
     comparables = [c for c in ("C1", "C2", "C3", "C4", "C5") if dig(ctx.fixtures, "fixtures", c, "id")]
     if len(comparables) < 5:
         a.note("outlier part NOTRUN: needs the C1-C5 fixtures (seed-demo.py --placement-fixtures)")
         return
-    cheap = draft(ctx, owner, "outlier", bedrooms=3, price=2000)
-    warn = publish(ctx, owner, cheap)
-    a.that(warn.status == 422 and "publish_warning" in warn.text, f"3 BHK at 2,000: HTTP {warn.status}")
-    ok = publish(ctx, owner, cheap, confirmWarnings=["PRICE_OUTLIER"])
+    # DEC-99 (e): the outlier check runs on create (where confirmWarnings travels), not on the status change.
+    warn = ctx.request("POST", "/properties", auth=owner, body=listing_body(ctx, "outlier", bedrooms=3, price=2000))
+    a.that(warn.status == 422 and "publish_warning" in warn.text and "PRICE_OUTLIER" in warn.text,
+           f"creating a 3 BHK at 2,000: HTTP {warn.status} {warn.text[:150]}")
+    if warn.status == 201:
+        ctx.made.setdefault("listings", []).append((owner, warn.json["id"]))
+    cheap = draft(ctx, owner, "outlier", bedrooms=3, price=2000, confirmWarnings=["PRICE_OUTLIER"])
+    ok = publish(ctx, owner, cheap)
     a.status(ok, 200, 201)
     flagged = items_of(ctx.get("/admin/moderation/queue", query={"type": "AUTO_FLAGGED", "size": 100},
                                auth="admin").json)
@@ -464,6 +485,8 @@ def _(ctx, a):
             body = [h for h in items_of(body) if h.get("id") == lid]
         a.that("5th Cross" not in json.dumps(body), f"{label} carries the private address line")
         for path, value in coordinates(body):
+            if ".locality." in path:
+                continue  # the locality's registry centre (GET /localities), the same for every home there
             a.that(max_decimals(value) <= 2, f"{label} {path}={value} has more than 2 decimals")
     seeker, _ = verified(ctx, "revealer")
     rev = ctx.request("POST", f"/properties/{lid}/contact-reveal", auth=seeker, body={})
@@ -477,16 +500,18 @@ def _(ctx, a):
 @check("UAT-223", "agent RERA: agency and RERA on agent listings; project RERA required where configured")
 def _(ctx, a):
     agent = seller(ctx, "rera-agent", "AGENT")
+    # Not the whole run id: identity refuses an agency name with 10+ digits as contact details (W3-QA1-BE3-4).
+    agency = f"UAT qa1 Realty {ctx.run_id.rsplit('-', 1)[-1]}"
     p = ctx.request("PATCH", "/auth/me/profile", auth=agent, body={
-        "agencyName": f"UAT qa1 Realty {ctx.run_id}", "agentReraNumber": "A51700012345", "agentReraState": "MH"})
+        "agencyName": agency, "agentReraNumber": "A51700012345", "agentReraState": "MH"})
     a.status(p, 200)
     lid = live_listing(ctx, agent, "rera-agent")
     ref = ref_of(ctx, agent, lid)
     deadline, sel = time.monotonic() + 60, {}
-    while time.monotonic() < deadline and not sel.get("agencyName"):
+    while time.monotonic() < deadline and sel.get("agencyName") != agency:
         sel = dig(ctx.get(f"/seo/listings/{ref}").json, "seller") or {}
-        time.sleep(0 if sel.get("agencyName") else 2)
-    a.that(sel.get("agencyName") == f"UAT qa1 Realty {ctx.run_id}", f"agency on the agent listing: {sel}")
+        time.sleep(0 if sel.get("agencyName") == agency else 2)
+    a.that(sel.get("agencyName") == agency, f"agency on the agent listing: {sel}")
     a.that(sel.get("reraNumber") == "A51700012345" and sel.get("reraState") == "MH", f"RERA on the listing: {sel}")
     owner_ref = ref_of(ctx, seller(ctx, "rera-owner"), live_listing(ctx, seller(ctx, "rera-owner"), "rera-owner"))
     osel = dig(ctx.get(f"/seo/listings/{owner_ref}").json, "seller") or {}
@@ -694,16 +719,19 @@ def _(ctx, a):
             a.that(inv.get("igstPaise", 0) > 0 and not inv.get("cgstPaise"), f"{g}: expected IGST, got {inv}")
         a.that(dig(ctx.order(key, oid), "invoice", "gstin") == g, f"{g} is not on the order's invoice")
         pdf = f"/orders/{oid}/invoice.pdf"
-        a.that(ctx.get(pdf, auth=key).status == 200, "the buyer cannot download the invoice PDF")
-        a.that(ctx.get(pdf, auth=account(ctx, "gst-stranger", "OWNER")).status == 404,
-               "another user can read the invoice PDF")
+        as_pdf = {"Accept": "application/pdf"}  # the endpoint produces only application/pdf (406 otherwise)
+        mine = ctx.get(pdf, auth=key, headers=as_pdf)
+        a.that(mine.status == 200 and mine.text.startswith("%PDF"), f"the buyer cannot download the invoice PDF: "
+                                                                    f"HTTP {mine.status}")
+        stranger = ctx.get(pdf, auth=account(ctx, "gst-stranger", "OWNER"), headers=as_pdf)
+        a.that(stranger.status == 404, f"another user's invoice PDF: HTTP {stranger.status}, expected 404")
 
 
 # ------------------------------------------------------------------------------------------- seeker APIs
 
 def search_total(ctx, **query) -> int:
     r = ctx.get("/search", query={**query, "size": 1})
-    return int(dig(r.json, "totalElements") or 0) if r.status == 200 else -1
+    return int(dig(r.json, "results", "totalElements") or dig(r.json, "totalElements") or 0) if r.status == 200 else -1
 
 
 @check("UAT-200", "relaxations: counts equal /search after removing the filter; widen = +20 %", writes=False)
@@ -732,7 +760,8 @@ def _(ctx, a):
 @check("UAT-199", "alert from a landing: city/locality criteria saved as sent and read back", writes=True)
 def _(ctx, a):
     key = account(ctx, "alerts")
-    criteria = {"city": CITY, "locality": LOCALITY, "listingType": "RENT", "bedrooms": 2}
+    # The saved criteria are the /search request (§3.15): localitySlugs and bedrooms are lists.
+    criteria = {"city": CITY, "localitySlugs": [LOCALITY], "listingType": "RENT", "bedrooms": [2]}
     r = ctx.request("POST", "/saved-searches", auth=key, body={"name": f"UAT qa1-{ctx.run_id} landing alert",
                                                                 "criteria": criteria, "alertFrequency": "INSTANT",
                                                                 "source": "landing"})
@@ -741,7 +770,7 @@ def _(ctx, a):
     ctx.made.setdefault("saved-searches", []).append((key, sid))
     saved = next((s for s in items_of(ctx.get("/saved-searches", auth=key).json) if s.get("id") == sid), {})
     for k, v in criteria.items():
-        a.that(str(dig(saved, "criteria", k)).lower() == str(v).lower(), f"criteria {k} read back as "
+        a.that(json.dumps(dig(saved, "criteria", k)).lower() == json.dumps(v).lower(), f"criteria {k} read back as "
                f"{dig(saved, 'criteria', k)}")
 
 
