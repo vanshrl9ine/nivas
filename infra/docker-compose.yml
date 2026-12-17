@@ -192,10 +192,11 @@ services:
 
   # S3-compatible object storage for listing photos (DEC-13). The browser PUTs
   # originals straight here with presigned URLs, so the web origins are allowed
-  # by CORS. The images come from quay.io (Docker Hub no longer serves
-  # minio/minio); NIVAS_MINIO_IMAGE / NIVAS_MC_IMAGE override them.
+  # by CORS. MinIO no longer publishes minio/minio or minio/mc to anonymous
+  # pulls, so the defaults are community rebuilds of the upstream images
+  # (coollabsio/minio, pgsty/mc); NIVAS_MINIO_IMAGE / NIVAS_MC_IMAGE override them.
   minio:
-    image: ${NIVAS_MINIO_IMAGE:-quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z}
+    image: ${NIVAS_MINIO_IMAGE:-coollabsio/minio:RELEASE.2025-04-22T22-12-26Z}
     container_name: nivas-minio
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
@@ -218,7 +219,7 @@ services:
   # lifecycle on nivas-uploads/incoming/, and the service's own access key
   # (limited to the two buckets). Safe to run again.
   mc:
-    image: ${NIVAS_MC_IMAGE:-quay.io/minio/mc:RELEASE.2025-04-16T18-13-26Z}
+    image: ${NIVAS_MC_IMAGE:-pgsty/mc:RELEASE.2026-12-16T00-00-00Z}
     container_name: nivas-minio-init
     entrypoint: ["/bin/sh", "/init/init-buckets.sh"]
     environment:

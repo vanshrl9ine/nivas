@@ -42,11 +42,11 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 @RequiresDocker
 class MinioStorageIT {
 
-    // Neither Docker Hub (minio/minio) nor quay.io serves the upstream MinIO image to
-    // anonymous pulls any more, so CI uses Bitnami's pinned MinIO build, started through
-    // its own run script. NIVAS_MINIO_IMAGE overrides it (an upstream image or a mirror).
+    // MinIO no longer publishes minio/minio to anonymous pulls (Docker Hub or quay.io), so
+    // the default is the same upstream release as republished by Coolify; it has the
+    // upstream entrypoint, so MinIOContainer runs it as is. NIVAS_MINIO_IMAGE overrides it.
     static final String IMAGE = System.getenv().getOrDefault("NIVAS_MINIO_IMAGE",
-            "bitnamilegacy/minio:2025.7.23-debian-12-r5");
+            "coollabsio/minio:RELEASE.2025-04-22T22-12-26Z");
     static final String UPLOADS = "nivas-uploads";
     static final String MEDIA = "nivas-media";
 
@@ -57,13 +57,6 @@ class MinioStorageIT {
     @BeforeAll
     static void start() {
         minio = new MinIOContainer(DockerImageName.parse(IMAGE).asCompatibleSubstituteFor("minio/minio"));
-        if (IMAGE.contains("bitnami")) {
-            // Bitnami's entrypoint only starts MinIO through its run script; it reads the same
-            // MINIO_ROOT_USER / MINIO_ROOT_PASSWORD the container sets, and serves on 9000.
-            minio.withEnv("MINIO_ROOT_USER", minio.getUserName())
-                    .withEnv("MINIO_ROOT_PASSWORD", minio.getPassword())
-                    .withCreateContainerCmdModifier(cmd -> cmd.withCmd("/opt/bitnami/scripts/minio/run.sh"));
-        }
         try {
             minio.start();
         } catch (RuntimeException e) {
@@ -94,9 +87,8 @@ class MinioStorageIT {
     }
 
     /**
-     * Bitnami's image answers its health check while its setup still restarts MinIO with the
-     * root user, so the first calls can be refused as an unknown access key. Wait up to 60 s
-     * for the configured credentials to be accepted.
+     * MinIO can answer its health check a moment before it accepts the root credentials, so
+     * the first call is retried for up to 60 s before the buckets are created.
      */
     static void awaitCredentials() {
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
