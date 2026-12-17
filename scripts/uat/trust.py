@@ -111,6 +111,7 @@ def verified(ctx, label: str, role: str = "SEEKER") -> tuple[str, str]:
         ctx._cache["phones-used"].add(phone)
         before = sms_count(ctx, phone)
         r = ctx.request("POST", "/auth/me/phone/request", auth=key, body={"phone": phone})
+        otp_limit(r, f"phone code for {label}")
         if r.status == 409:
             continue  # verified by an earlier run's account (before review B3-W1-3)
         if r.status == 503:
@@ -238,6 +239,14 @@ def wait_notification(ctx, key: str, template: str, seconds: float = 60) -> dict
                 return n
         time.sleep(2)
     return None
+
+
+def otp_limit(r, what: str) -> None:
+    """A code request refused 429 rate_limited is the per-IP/per-number allowance (§3.7) that earlier rows of one
+    runner spent: the environment, not the product, so the row is not run (as for reports)."""
+    if r.status == 429:
+        raise NotRun(f"{what}: this runner's code-request allowance is spent (429 {dig(r.json, 'code')}); rerun the "
+                     f"row with --only after {r.headers.get('Retry-After') or '?'} s")
 
 
 def report(ctx, lid: str, key: str | None, reason: str = "FRAUD_ADVANCE_PAYMENT", flood: bool = False):
@@ -648,15 +657,26 @@ def _(ctx, a):
 
 @check("UAT-224", "phone-only account adds an email (Mailpit link), sets a password and signs in by email")
 def _(ctx, a):
-    phone = next(p for p in reversed(fake_phones(ctx)) if p not in ctx._cache.setdefault("phones-used", set()))
-    ctx._cache["phones-used"].add(phone)
-    before = sms_count(ctx, phone)
-    a.status(ctx.request("POST", "/auth/otp/request", body={"phone": phone}), 202)
-    r = ctx.request("POST", "/auth/otp/verify", body={"phone": phone, "code": phone_code(ctx, phone, after=before),
-                                                     "fullName": f"UAT qa1 {ctx.run_id} phone only"})
-    a.status(r, 200)
-    ctx._tokens["phone-only"] = dig(r.json, "accessToken")
-    uid = dig(me(ctx, "phone-only"), "id")
+    # The fake numbers are shared by every run: a number an earlier UAT-224 used signs in to that run's account,
+    # which already has an email and a password. Take the next number then (at most three: OTP requests are
+    # limited per IP).
+    uid = None
+    for phone in [p for p in reversed(fake_phones(ctx)) if p not in ctx._cache.setdefault("phones-used", set())][:3]:
+        ctx._cache["phones-used"].add(phone)
+        before = sms_count(ctx, phone)
+        r = ctx.request("POST", "/auth/otp/request", body={"phone": phone})
+        otp_limit(r, "phone sign-in code")
+        a.status(r, 202)
+        r = ctx.request("POST", "/auth/otp/verify", body={"phone": phone, "code": phone_code(ctx, phone, after=before),
+                                                         "fullName": f"UAT qa1 {ctx.run_id} phone only"})
+        a.status(r, 200)
+        ctx._tokens["phone-only"] = dig(r.json, "accessToken")
+        mine = me(ctx, "phone-only")
+        if mine.get("id") and not mine.get("hasPassword") and not mine.get("email"):
+            uid = mine.get("id")
+            break
+    if uid is None:
+        raise Stop("three fake numbers in a row belong to earlier runs' phone-only accounts; run the account cleanup")
     email = f"e2e+qa1uat-{ctx.run_id}-phoneonly@nivas.test"
     ctx.made.setdefault("accounts", []).append(email)
     a.status(ctx.request("POST", "/auth/me/email", auth="phone-only", body={"email": email}), 202)
