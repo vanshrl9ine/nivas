@@ -29,8 +29,12 @@ import java.util.regex.Pattern;
  * or a year from 1900 to 2099 does not start a mobile with the groups after it,
  * and groups that each look like an area or an amount (three to five digits)
  * join only across one-character separators and only to exactly ten digits,
- * except the usual five-and-five split of a mobile. Brackets around a group do
- * not count towards a separator, so {@code (987) 654-3210} joins (DEC-106 a).
+ * except the usual five-and-five split of a mobile. Whitespace and brackets
+ * around a separator do not count towards its width, so {@code (987) 654-3210},
+ * {@code 987 - 654 - 3210} and {@code 987  654  3210} join (DEC-106 a, DEC-115 b).
+ * A 3-3-4 or 4-3-3 run followed directly (only whitespace and one "." or ",")
+ * by an area unit ({@code 650, 850, 1100 sqft}) is a list of sizes, not a
+ * mobile (DEC-115 i).
  *
  * <p>A landline is {@code 0}, a two- to four-digit area code and a six- to
  * eight-digit number, ten or eleven digits in all, written as one group or
@@ -65,7 +69,15 @@ public final class ContactDetails {
     private static final Pattern PIN_CODE = Pattern.compile("[1-9][0-9]{5}");
     private static final Pattern YEAR = Pattern.compile("19[0-9]{2}|20[0-9]{2}");
     private static final Pattern LANDLINE = Pattern.compile("0[1-9][0-9]{8,9}");
-    private static final Pattern BRACKETS = Pattern.compile("[()\\[\\]]");
+    /** Ignored when measuring a separator: whitespace and brackets (DEC-106 a, DEC-115 b). */
+    /**
+     * An area unit right after a run (DEC-115 i), matched on the lower-cased text that follows it: only
+     * whitespace and one "." or "," may come between.
+     */
+    private static final Pattern AREA_UNIT_AFTER = Pattern.compile("^\\s*[.,]?\\s*(?:sq\\.?\\s*ft|sqft|sft"
+            + "|sq\\.?\\s*m|sqm|sq\\.?\\s*yds?|sq\\.?\\s*yards?|square\\s+feet"
+            + "|square\\s+met(?:re|er)s?|acres?|cents|guntha|gaj)\\b");
+    private static final Pattern SEPARATOR_PADDING = Pattern.compile("[\\s()\\[\\]]");
     private static final Pattern MOBILE = Pattern.compile("(?:0|91)?[6-9][0-9]{9}");
 
     private static final Pattern EMAIL = Pattern.compile("[a-z0-9._%+-]+@[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.[a-z]{2,}");
@@ -158,7 +170,8 @@ public final class ContactDetails {
                 groups.add(group.group());
                 end = group.end();
             }
-            if (spellsMobile(groups, separators)) {
+            boolean unitAfter = AREA_UNIT_AFTER.matcher(unamounted.substring(run.end())).find();
+            if (spellsMobile(groups, separators, unitAfter)) {
                 return true;
             }
         }
@@ -169,7 +182,7 @@ public final class ContactDetails {
      * Whether some neighbouring groups join to a mobile or a landline number. {@code separators.get(i)} is the
      * text between {@code groups.get(i)} and {@code groups.get(i + 1)}.
      */
-    static boolean spellsMobile(List<String> groups, List<String> separators) {
+    static boolean spellsMobile(List<String> groups, List<String> separators, boolean unitAfter) {
         for (int from = 0; from < groups.size(); from++) {
             String first = groups.get(from);
             boolean opensJoin = !PIN_CODE.matcher(first).matches() && !YEAR.matcher(first).matches();
@@ -186,7 +199,7 @@ public final class ContactDetails {
                 allRound &= g.length() >= 3 && g.endsWith("00");
                 allAreaLike &= g.length() >= 3 && g.length() <= 5;
                 if (to > from) {
-                    tightSeparators &= BRACKETS.matcher(separators.get(to - 1)).replaceAll("").length() <= 1;
+                    tightSeparators &= SEPARATOR_PADDING.matcher(separators.get(to - 1)).replaceAll("").length() <= 1;
                 }
                 boolean mobile = joined.length() >= 10 && joined.length() <= 12 && MOBILE.matcher(joined).matches();
                 boolean landline = isLandline(first, joined, to == from, tightSeparators);
@@ -199,6 +212,9 @@ public final class ContactDetails {
                 if (allRound) {
                     continue; // a range of round amounts
                 }
+                if (!landline && unitAfter && to == groups.size() - 1 && isSizeList(groups.subList(from, to + 1))) {
+                    continue; // "650, 850, 1100 sqft": a list of sizes (DEC-115 i)
+                }
                 if (landline) {
                     return true;
                 }
@@ -210,6 +226,17 @@ public final class ContactDetails {
             }
         }
         return false;
+    }
+
+    /** Three groups laid out 3-3-4 or 4-3-3, the mobile layouts a list of sizes shares (DEC-115 i). */
+    private static boolean isSizeList(List<String> join) {
+        if (join.size() != 3) {
+            return false;
+        }
+        int a = join.get(0).length();
+        int b = join.get(1).length();
+        int c = join.get(2).length();
+        return (a == 3 && b == 3 && c == 4) || (a == 4 && b == 3 && c == 3);
     }
 
     /** 0, a 2-4 digit area code and a 6-8 digit number: one group, or the code first and tight separators. */

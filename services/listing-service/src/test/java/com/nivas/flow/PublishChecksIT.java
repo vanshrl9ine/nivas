@@ -190,6 +190,18 @@ class PublishChecksIT {
                 Map.of("url", "https://cdn.test/2.jpg", "caption", "Balcony. WhatsApp 98765 43210"))));
         assertThat(status(owner, captioned, "PENDING_REVIEW").getBody().get("errors").get(0).get("field")
                 .asString()).isEqualTo("images[1].caption");
+        // And a PUBLIC address line, which the page shows as typed (RC-WEB-CORRECTNESS-1, DEC-115 c).
+        Map<String, Object> spelled = Map.of("addressLine", "Flat 2, priya{at}gmail{dot}com",
+                "addressVisibility", "PUBLIC");
+        var addressed = status(owner, create(owner, spelled), "PENDING_REVIEW");
+        assertThat(addressed.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        JsonNode addressError = addressed.getBody().get("errors").get(0);
+        assertThat(addressError.get("field").asString()).isEqualTo("addressLine");
+        assertThat(addressError.get("code").asString()).isEqualTo("contact_details_in_text");
+        // A PRIVATE address line is never shown, so it is not checked.
+        Map<String, Object> hidden = Map.of("addressLine", "Flat 2, priya{at}gmail{dot}com",
+                "addressVisibility", "PRIVATE");
+        assertThat(status(owner, create(owner, hidden), "PENDING_REVIEW").getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
     @Test

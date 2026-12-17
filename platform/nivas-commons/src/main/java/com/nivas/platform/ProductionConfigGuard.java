@@ -41,6 +41,10 @@ import com.nivas.common.NivasEnvironment;
  *       instances);</li>
  *   <li>OTP codes printed to logs ({@code …log-otp-codes=true});</li>
  *   <li>{@code localhost} or {@code 127.0.0.1} in the allowed browser origins;</li>
+ *   <li>a service URL ({@code nivas.services.*}, {@code nivas.client.token-uri})
+ *       on {@code localhost} or {@code 127.0.0.1}: the default when its
+ *       {@code NIVAS_*_URL} is unset, so a missing URL would quietly turn a
+ *       check off (DEC-115 d);</li>
  *   <li>the mock or an unset payment gateway, and a Razorpay test key id
  *       ({@code rzp_test_…});</li>
  *   <li>SMTP with STARTTLS off on a port other than 465;</li>
@@ -161,6 +165,17 @@ public class ProductionConfigGuard implements EnvironmentPostProcessor, Ordered 
                 refusals.add(origins + " includes localhost");
             }
         }
+
+        // DEC-115 (d): an unset NIVAS_<SERVICE>_URL falls back to localhost, and the callers then degrade quietly
+        // (identity's phone check reads "not verified", the price check is skipped).
+        raw.forEach((name, rawValue) -> {
+            if (name.startsWith("nivas.services.") || name.equals("nivas.client.token-uri")) {
+                String value = safeGet(env, name);
+                if (value != null && LOCALHOST.matcher(value).find()) {
+                    refusals.add(reportedName(name, rawValue) + " points at localhost (" + name + ")");
+                }
+            }
+        });
 
         String application = env.getProperty("spring.application.name", "");
         boolean monetization = application.equals("monetization-service")

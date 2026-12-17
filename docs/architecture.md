@@ -62,7 +62,7 @@ an alias, so it can be thrown away and rebuilt at any time.
 
 | Service | Port | Owns (data and behaviour) | Database | Publishes | Consumes |
 | --- | --- | --- | --- | --- | --- |
-| gateway | 8080 | Routing, CORS, edge rate limits, edge trust | — (Redis) | — | — |
+| gateway | 8080 | Routing, CORS, edge rate limits, edge trust, request body cap | — (Redis) | — | — |
 | identity | 8081 | Accounts, sign-in, tokens and JWKS, password reset, email verification, admin audit, account deletion | `identity` | `nivas.user.v1`, `nivas.notification.v1` | — |
 | listing | 8082 | Listings and their lifecycle, places registry, SEO and sitemap feed, reports and moderation, photo uploads, view counts | `listing` | `nivas.listing.v1`, `nivas.listing-views.v1`, `nivas.notification.v1` | user, billing (entitlements) |
 | search | 8083 | Search, home sections, trending, map search, price stats, promoted serving | — (Elasticsearch, derived) | — | listing, listing-views |
@@ -95,6 +95,7 @@ caller degrades as listed.
 | lead → listing | `GET /internal/listings/{id}/contact` | Owner, status, contact preference and address for a reveal (§3.13) | Reveal 503 `temporarily_unavailable` (fails closed) |
 | lead → listing | `GET /internal/listings/{id}` | Replica miss on an enquiry | 503 |
 | listing → search | `GET /internal/search/price-stats` | F-26 price outlier check | Check skipped |
+| listing → identity | `GET /internal/users/{id}/phone-verification` | A reporter whose replica row says "unverified" (W3-QA1-BE1-1, DEC-108 b, DEC-109 a); 500 ms | The replica's answer stands: the report counts as unverified |
 | monetization → listing | `GET /internal/listings/{id}` | A boost bought seconds after publishing, before the replica caught up | Checkout 409 or 503 |
 | monetization → analytics | `GET /internal/analytics/placements/stats` | The seller's placement report | "Figures temporarily unavailable" |
 | identity → otp, lead → otp | `POST /internal/otp/send`, `POST /internal/otp/verify` | Sign-in, phone verification, lead OTP | 503 `sms_unavailable` |
@@ -215,6 +216,7 @@ variable, never its value.
 | Empty `nivas.identity.signing-key` | `NIVAS_SIGNING_KEY` (PKCS#8 PEM), shared by every identity instance |
 | `…log-otp-codes=true` | Unset `NIVAS_LOG_OTP_CODES` |
 | `localhost`/`127.0.0.1` in allowed origins | `NIVAS_ALLOWED_ORIGINS` = the production web origins |
+| A service URL (`nivas.services.*`, `nivas.client.token-uri`) on `localhost`/`127.0.0.1`, which is every one's default (DEC-115 d); the message names the variable, e.g. "NIVAS_IDENTITY_URL points at localhost" | Set each `NIVAS_<SERVICE>_URL` and `NIVAS_TOKEN_URI` the service reads |
 | monetization: payment gateway `mock` or unset; a `rzp_test_` key id; the Razorpay gateway with an empty `NIVAS_RAZORPAY_KEY_ID`, `NIVAS_RAZORPAY_KEY_SECRET` or `NIVAS_RAZORPAY_WEBHOOK_SECRET` | `NIVAS_PAYMENT_GATEWAY=razorpay`, live `NIVAS_RAZORPAY_*` |
 | Paid plans on with an empty GST variable | `NIVAS_GSTIN`, `NIVAS_GST_STATE_CODE`, `NIVAS_LEGAL_NAME`, `NIVAS_REGISTERED_ADDRESS` |
 | SMTP with `NIVAS_SMTP_STARTTLS=false` on a port other than 465 | STARTTLS on, or implicit TLS on 465 |
@@ -231,11 +233,11 @@ on the mock gateway are refused, and so is a property named like a secret
 cleanly when unset, by design: the adapters fall back to logging or off.
 In particular email (`NIVAS_EMAIL_PROVIDER` stays `logging`), SMS (only a
 warning; phone OTP then answers 503), photo uploads, WhatsApp, server-side GA,
-**a blank `NIVAS_EDGE_TRUSTED_KEY`** (the trusted lane is simply off) and every
-service URL (`NIVAS_<SERVICE>_URL`, `NIVAS_NOTIFICATION_URL` in otp,
-`NIVAS_SEARCH_URL` in listing, which default to localhost). A clean start is
-therefore not proof that these are configured; the launch runbook's post-start
-checks are. In production it warns for DEBUG/TRACE
+**a blank `NIVAS_EDGE_TRUSTED_KEY`** (the trusted lane is simply off), and a
+service URL that is set but wrong. An unset service URL falls back to
+localhost and is refused (see the table), but a set one is not probed. A clean
+start is therefore not proof that these are configured; the launch runbook's
+post-start checks are. In production it warns for DEBUG/TRACE
 logging, trace sampling above 0.2, SMS on the logging provider (phone OTP then
 answers 503 `sms_unavailable`) and `NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL=false`.
 
@@ -256,11 +258,11 @@ reads; re-run it when a service gains a variable:
 | Service | Variables |
 | --- | --- |
 | every service | `NIVAS_PORT`; with a database `NIVAS_DB_URL`, `NIVAS_DB_USER`, `NIVAS_DB_PASSWORD`; with Kafka `NIVAS_KAFKA_SERVERS`; with Redis `NIVAS_REDIS_HOST`, `NIVAS_REDIS_PORT`; `NIVAS_ALLOWED_ORIGINS` (CORS) |
-| gateway | `NIVAS_ALLOWED_ORIGINS`, `NIVAS_EDGE_TRUSTED_KEY` (= web `NIVAS_INTERNAL_API_KEY`), `NIVAS_EDGE_TRUSTED_PERMITS`, `NIVAS_EDGE_PERMITS`, `NIVAS_EDGE_CLICK_PERMITS`, `NIVAS_EDGE_CLICK_GLOBAL_PERMITS`, `NIVAS_LB_CIDR_REGEX`, `NIVAS_MANAGEMENT_PORT`, service URLs `NIVAS_<SERVICE>_URL` (`IDENTITY`, `LISTING`, `SEARCH`, `LEAD`, `ENGAGEMENT`, `MONETIZATION`, `ANALYTICS`, `NOTIFICATION`) |
+| gateway | `NIVAS_ALLOWED_ORIGINS`, `NIVAS_EDGE_TRUSTED_KEY` (= web `NIVAS_INTERNAL_API_KEY`), `NIVAS_EDGE_TRUSTED_PERMITS`, `NIVAS_EDGE_PERMITS`, `NIVAS_EDGE_CLICK_PERMITS`, `NIVAS_EDGE_CLICK_GLOBAL_PERMITS`, `NIVAS_EDGE_MAX_REQUEST_SIZE` (every request body, default `10MB`; 413 `payload_too_large` above it, DEC-115 g), `NIVAS_LB_CIDR_REGEX`, `NIVAS_MANAGEMENT_PORT`, service URLs `NIVAS_<SERVICE>_URL` (`IDENTITY`, `LISTING`, `SEARCH`, `LEAD`, `ENGAGEMENT`, `MONETIZATION`, `ANALYTICS`, `NOTIFICATION`) |
 | identity | `NIVAS_SIGNING_KEY`, `NIVAS_SIGNING_KEY_ID`, `NIVAS_CLIENT_<SERVICE>` (`{bcrypt}` hashes), `NIVAS_ADMIN_EMAILS` (optional), `NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL` (true), `NIVAS_OTP_URL`, `NIVAS_LOGIN_FAILURES_PER_ACCOUNT` (10), `NIVAS_LOGIN_FAILURES_PER_IP` (50), `NIVAS_REGISTER_PER_IP_HOUR` (20) |
 | every service calling another | `NIVAS_CLIENT_SECRET`, `NIVAS_TOKEN_URI`, `NIVAS_JWKS_URI` |
 | otp | `NIVAS_OTP_PEPPER`, `NIVAS_NOTIFICATION_URL` (synchronous OTP send; default `http://localhost:8088`, not checked by the guard: unset in production, every code answers 503 `sms_unavailable`) |
-| listing | `NIVAS_SEARCH_URL` (F-26 price-outlier check; default `http://localhost:8083`; unreachable means the check is silently skipped), `NIVAS_MEDIA_UPLOADS_ENABLED`, `NIVAS_MEDIA_S3_ENDPOINT/PRESIGN_ENDPOINT/REGION/PATH_STYLE/ACCESS_KEY/SECRET_KEY`, `NIVAS_MEDIA_BUCKET_UPLOADS`, `NIVAS_MEDIA_BUCKET_PUBLIC`, `NIVAS_MEDIA_BASE_URL`, `NIVAS_MEDIA_ORPHAN_TTL`, `NIVAS_IMAGE_URL_HOSTS`, `NIVAS_RERA_REQUIRED_STATES`, `NIVAS_REPORT_ACK_SLA`, `NIVAS_GA_MP_ENABLED`, `NIVAS_GA_MEASUREMENT_ID`, `NIVAS_GA_API_SECRET`, `NIVAS_GA_MP_BASE_URL` |
+| listing | `NIVAS_SEARCH_URL` (F-26 price-outlier check; default `http://localhost:8083`; unreachable means the check is silently skipped), `NIVAS_IDENTITY_URL` (identity's phone check for reporters, DEC-108 b; default `http://localhost:8081`; unreachable = not verified, so reports from just-verified reporters do not count towards auto-hide), `NIVAS_MEDIA_UPLOADS_ENABLED`, `NIVAS_MEDIA_S3_ENDPOINT/PRESIGN_ENDPOINT/REGION/PATH_STYLE/ACCESS_KEY/SECRET_KEY`, `NIVAS_MEDIA_BUCKET_UPLOADS`, `NIVAS_MEDIA_BUCKET_PUBLIC`, `NIVAS_MEDIA_BASE_URL`, `NIVAS_MEDIA_ORPHAN_TTL`, `NIVAS_IMAGE_URL_HOSTS`, `NIVAS_RERA_REQUIRED_STATES`, `NIVAS_REPORT_ACK_SLA`, `NIVAS_GA_MP_ENABLED`, `NIVAS_GA_MEASUREMENT_ID`, `NIVAS_GA_API_SECRET`, `NIVAS_GA_MP_BASE_URL` |
 | search | `NIVAS_ES_URIS`, `NIVAS_LISTING_URL`, `NIVAS_MONETIZATION_URL`, `NIVAS_PROMOTION_TOKEN_SECRET` (+ `_PREVIOUS`), `NIVAS_TRENDING_MIN_VIEWS` (20), `NIVAS_TRENDING_MIN_LISTINGS` (4), `NIVAS_PROMOTED_TIMEOUT` (PT0.3S), `NIVAS_PROMOTED_PLACEMENT_CACHE_TTL` (PT30S), `NIVAS_PLACES_REFRESH` (PT5M) |
 | analytics | `NIVAS_PROMOTION_TOKEN_SECRET` (+ `_PREVIOUS`), `NIVAS_PROMOTION_IP_EVENTS_PER_MINUTE` (120), `NIVAS_WEEKLY_DIGEST_ENABLED` (true), `NIVAS_WEEKLY_DIGEST_CRON` (Monday 09:00 IST) |
 | lead | `NIVAS_LISTING_URL`, `NIVAS_OTP_URL`, `NIVAS_LEAD_VERIFY_SECRET` (+ `_PREVIOUS`), `NIVAS_LEAD_OTP_REQUIRED` (false), `NIVAS_SMS_PROVIDER` (read to tell whether phone OTP can work) |
@@ -462,14 +464,20 @@ PENDING ──captured──▶ PAID
    without the GST variables, SMTP with STARTTLS off on a port other than 465,
    SMTP without public https `NIVAS_SITE_URL` and `NIVAS_PUBLIC_API_URL`,
    uploads without an https `NIVAS_MEDIA_BASE_URL`, notification without
-   `NIVAS_POSTAL_ADDRESS`, localhost origins, and at the gateway a development
-   or short edge key and a missing `NIVAS_LB_CIDR_REGEX`. Everything else is
-   **optional and not checked**, and a service starts cleanly without it:
-   SMTP (with SPF, DKIM and DMARC), the SMS provider and DLT ids, S3 credentials
-   and buckets, WhatsApp, GA Measurement Protocol, every service URL, and the
-   edge key: gateway `NIVAS_EDGE_TRUSTED_KEY`, which must equal the web's
-   `NIVAS_INTERNAL_API_KEY` and be at least 32 characters. Set them by these
-   exact names.
+   `NIVAS_POSTAL_ADDRESS`, localhost origins, a service URL left on its
+   localhost default, and at the gateway a development or short edge key and a
+   missing `NIVAS_LB_CIDR_REGEX`. Everything else is **optional and not
+   checked**, and a service starts cleanly without it: SMTP (with SPF, DKIM and
+   DMARC), the SMS provider and DLT ids, S3 credentials and buckets, WhatsApp,
+   GA Measurement Protocol, and the edge key: gateway `NIVAS_EDGE_TRUSTED_KEY`,
+   which must equal the web's `NIVAS_INTERNAL_API_KEY` and be at least 32
+   characters. Set them by these exact names. Service URLs that matter even
+   though a wrong one only degrades quietly:
+   - `NIVAS_IDENTITY_URL` for **listing** (reporter phone check) and **lead**
+     (reveal and enquiry phone check, DEC-109): identity unreachable = not
+     verified, so a just-verified user's report does not count and their
+     reveal is refused;
+   - `NIVAS_SEARCH_URL` for listing (the price-outlier check is skipped).
 2. **Kafka topics**, including `nivas.promotion.v1` if the cluster does not
    auto-create (OPS-4).
 3. **Deploy and migrate**: every service applies its own migrations on start;
@@ -493,6 +501,9 @@ PENDING ──captured──▶ PAID
    - a phone OTP request reaches the SMS provider (otp's
      `NIVAS_NOTIFICATION_URL`) and listing's publish check reaches search
      (`NIVAS_SEARCH_URL`);
+   - listing and lead reach identity (`NIVAS_IDENTITY_URL`): a user who has
+     just verified their phone can reveal a contact at once (lead), and
+     listing logs no "Identity did not confirm the reporter's phone" warning;
    - QA1-M read-only production smoke, after every deploy.
 6. **Switch features on one at a time**, each after its UAT rows pass on
    staging: email (`NIVAS_EMAIL_PROVIDER=smtp`), SMS, photo uploads, paid plans

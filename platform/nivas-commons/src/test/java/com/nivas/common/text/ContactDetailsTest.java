@@ -57,6 +57,21 @@ class ContactDetailsTest {
             "0484 2345678",
             "04652 234567",
             "Landline 08041234567",
+            // DEC-115 (b): 3-3-4 and 4-3-3 with a separator padded by whitespace.
+            "Call 987 - 654 - 3210",
+            "987  654  3210",
+            "9876 - 543 - 210",
+            "Call 987 . 654 . 3210",
+            "987, 654, 3210",
+            "080 - 4123 - 4567",
+            // fe1's DEC-115 (b) vectors (web 8dc472d).
+            "Call 987 / 654 / 3210",
+            "Call 987, 654, 3210",
+            "Call (987) - 654 - 3210",
+            // DEC-115 (i): a unit only counts right after the run, and only for 3-3-4 and 4-3-3.
+            "Call 987 654 3210 about the 1200 sqft flat",
+            "98765 43210 sqft",
+            "987 654 3210, call for sqft details",
     })
     void phoneNumbersAreFound(String text) {
         assertThat(ContactDetails.find(text)).as(text).contains(ContactDetails.Kind.PHONE);
@@ -72,6 +87,11 @@ class ContactDetailsTest {
             "More photos on www.example.com | LINK",
             "Listed also on mybroker.in | LINK",
             "chat at wa.me/919876543210 | LINK",
+            "priya {at} gmail {dot} com | EMAIL",
+            "priya <at> gmail <dot> com | EMAIL",
+            "Flat 2, priya{at}gmail{dot}com | EMAIL",
+            "priya<at>gmail.com | EMAIL",
+            "priya (at) gmail <dot> com | EMAIL",
             "WhatsApp me for photos | MESSAGING",
             "Whatsapp: available all day | MESSAGING",
             "message on WhatsApp for a visit | MESSAGING",
@@ -114,6 +134,24 @@ class ContactDetailsTest {
             "Sizes 0800-1200 sqft",
             "RERA P51800012345",
             "RERA PRM/KA/RERA/1251/309/PR/171014/000287",
+            // DEC-115 (b): area lists stay area lists with padded separators.
+            "Chennai 600040 1200 sqft",
+            "1200 - 1500 - 1800 sqft",
+            "Sizes 650 - 850 - 1100 sqft",
+            "Sizes 750  950  1250 sq ft",
+            "Sizes 1200  1500  1800 sqft",
+            // DEC-115 (i): 3-3-4 and 4-3-3 runs right before an area unit are sizes.
+            "Plots of 650 850 1250 sq yds",
+            "Options 750, 950, 1250 sq. ft",
+            "Options 750, 950, 1250, sq.ft",
+            "Sizes 650 / 870 / 1120 square feet",
+            "Carpet 7250, 850, 990 sqm",
+            "Land 650 850 1120 cents",
+            "Plots 650 850 1120 gaj",
+            "Plots 650 850 1120 Guntha",
+            "Farm plots 650 850 1120 acres",
+            "Studios 650 - 820 - 1140 SFT",
+            "Units 650, 850, 1120 square metres",
     })
     void ordinaryListingTextIsNot(String text) {
         assertThat(ContactDetails.find(text)).as(text).isEmpty();

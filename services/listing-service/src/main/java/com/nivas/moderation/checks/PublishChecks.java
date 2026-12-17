@@ -80,6 +80,12 @@ public class PublishChecks {
                 errors.add(new ApiException.FieldError("images[" + i + "].caption", CONTACT_DETAILS, CONTACT_MESSAGE));
             }
         }
+        // RC-WEB-CORRECTNESS-1 (DEC-115 c): a PUBLIC address line is shown as typed. A PRIVATE one never leaves
+        // the service except to a seeker the seller has accepted, so it is not checked.
+        if (property.getAddressVisibility() == com.nivas.contracts.listing.AddressVisibility.PUBLIC
+                && ContactDetails.contains(property.getAddressLine())) {
+            errors.add(new ApiException.FieldError("addressLine", CONTACT_DETAILS, CONTACT_MESSAGE));
+        }
         if (!errors.isEmpty()) {
             log.info("Publish check blocked listing {}: {}", property.getId(), CONTACT_DETAILS);
             throw new ValidationException(CONTACT_MESSAGE, errors);
