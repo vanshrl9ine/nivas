@@ -8,6 +8,7 @@ nivas:
     token-uri: http://127.0.0.1:9/oauth2/token
   services:
     search: http://127.0.0.1:9
+    identity: http://127.0.0.1:9
   listing:
     # The flow test drives expiry by hand; the scheduled job would race it.
     expiry-enabled: false

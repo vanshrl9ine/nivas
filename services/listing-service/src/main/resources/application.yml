@@ -79,13 +79,16 @@ nivas:
       property-public: 10m
       localities: 6h
   # Calls to other services: search-service's price stats for the publish
-  # checks (BE1-18). The client is the identity-registered listing-service.
+  # checks (BE1-18), and identity's phone verification for a reporter whose
+  # replica row says unverified (W3-QA1-BE1-1, DEC-108 b). The client is the
+  # identity-registered listing-service.
   client:
     id: listing-service
     secret: ${NIVAS_CLIENT_SECRET:dev-listing-secret}
     token-uri: ${NIVAS_TOKEN_URI:http://localhost:8081/oauth2/token}
   services:
     search: ${NIVAS_SEARCH_URL:http://localhost:8083}
+    identity: ${NIVAS_IDENTITY_URL:http://localhost:8081}
   listing:
     active-period: 60d
     refresh-cooldown: 24h
@@ -93,6 +96,7 @@ nivas:
     # States (codes such as MH, or names) where an under-construction sale needs a
     # project RERA id (F-30). Legal confirms the list; empty means none.
     rera-required-states: ${NIVAS_RERA_REQUIRED_STATES:}
+    identity-check-timeout: PT0.5S
     # The price outlier check gives search-service this long, then skips (§3.12).
     price-stats-timeout: PT0.3S
   analytics:

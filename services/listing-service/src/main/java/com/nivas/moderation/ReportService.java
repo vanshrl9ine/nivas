@@ -22,8 +22,6 @@ import com.nivas.contracts.events.NotificationRequested;
 import com.nivas.contracts.events.Topics;
 import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.messaging.OutboxRecorder;
-import com.nivas.seller.SellerProfile;
-import com.nivas.seller.SellerProfileRepository;
 
 /**
  * Visitor reports on live listings (F-24, BE1-11).
@@ -47,27 +45,27 @@ public class ReportService {
     private final ListingReports reports;
     private final PropertyRepository properties;
     private final PropertyService propertyService;
-    private final SellerProfileRepository profiles;
     private final OutboxRecorder outbox;
     private final Clock clock;
 
     public ReportService(ListingReports reports, PropertyRepository properties, PropertyService propertyService,
-            SellerProfileRepository profiles, OutboxRecorder outbox, Clock clock) {
+            OutboxRecorder outbox, Clock clock) {
         this.reports = reports;
         this.properties = properties;
         this.propertyService = propertyService;
-        this.profiles = profiles;
         this.outbox = outbox;
         this.clock = clock;
     }
 
     /**
-     * @param userId the signed-in reporter, or null
+     * @param userId        the signed-in reporter, or null
+     * @param phoneVerified whether that reporter has a verified phone ({@link ReporterVerification})
      * @throws ListingNotFoundException          unless the listing is live
      * @throws ReportProblems.AlreadyReported    a repeat from the same user or browser within the window
      */
     @Transactional
-    public void report(UUID listingId, ReportReason reason, String details, UUID reporterKey, UUID userId) {
+    public void report(UUID listingId, ReportReason reason, String details, UUID reporterKey, UUID userId,
+            boolean phoneVerified) {
         reports.lockListing(listingId);
         Property listing = properties.findById(listingId)
                 .filter(property -> property.getStatus() == PropertyStatus.ACTIVE)
@@ -77,8 +75,7 @@ public class ReportService {
         if (reports.reportedSince(listingId, userId, reporterKey, since)) {
             throw new ReportProblems.AlreadyReported();
         }
-        boolean verified = userId != null
-                && profiles.findById(userId).map(SellerProfile::isPhoneVerified).orElse(false);
+        boolean verified = userId != null && phoneVerified;
         reports.insert(listingId, reason, details == null || details.isBlank() ? null : details.strip(), userId,
                 reporterKey, verified, now);
 
