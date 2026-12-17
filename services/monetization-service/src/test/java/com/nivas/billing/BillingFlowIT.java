@@ -136,12 +136,17 @@ class BillingFlowIT {
         assertThat(emailed.path("template").asString()).isEqualTo("billing.receipt");
         assertThat(emailed.path("dedupeKey").asString()).isEqualTo(receipt.path("dedupeKey").asString() + ":email");
         assertThat(emailed.path("params")).isEqualTo(receipt.path("params"));
+        // PM-SELLER-06: the receipt names the invoice, not the order id, and gives the amount in paise.
+        assertThat(receipt.path("params").path("invoiceNumber").asString()).matches("NIV/\\d{4}-\\d{2}/\\d{6}");
+        assertThat(receipt.path("params").path("amountPaise").asString()).isEqualTo("99900");
         assertThat(outboxTopic(EventTypes.NOTIFICATION_REQUESTED, seller)).isEqualTo(Topics.NOTIFICATION);
         assertThat(outboxTopic(EventTypes.ORDER_PAID, seller)).isEqualTo(Topics.BILLING);
 
         // The invoice: numbered, and the GST lines add back up to the total.
         JsonNode invoice = get("/api/v1/orders/" + orderId + "/invoice", seller).getBody();
         assertThat(invoice.path("invoiceNumber").asString()).matches("NIV/\\d{4}-\\d{2}/\\d{6}");
+        assertThat(receipt.path("params").path("invoiceNumber").asString())
+                .isEqualTo(invoice.path("invoiceNumber").asString());
         assertThat(invoice.path("supplyType").asString()).isEqualTo("INTER");
         assertThat(invoice.path("cgstPaise").asLong()).isZero();
         assertThat(invoice.path("igstPaise").asLong()).isEqualTo(15_239);
@@ -732,6 +737,20 @@ class BillingFlowIT {
                 SELECT count(*) FROM invoices i JOIN orders o ON o.id = i.order_id
                 WHERE o.coupon_code = ? AND i.discount_paise = 69980
                 """, Long.class, code)).isEqualTo(5);
+
+        // PM-SELLER-06: each receipt gives the paid amount and the discount in paise.
+        List<JsonNode> receipts = jdbc.queryForList("SELECT payload::text FROM outbox_events WHERE event_type = ?",
+                String.class, EventTypes.NOTIFICATION_REQUESTED).stream()
+                .map(row -> objectMapper.readTree(row).path("payload"))
+                .filter(payload -> "IN_APP".equals(payload.path("channel").asString())
+                        && "billing.receipt".equals(payload.path("template").asString())
+                        && code.equalsIgnoreCase(payload.path("params").path("couponCode").asString("")))
+                .toList();
+        assertThat(receipts).hasSize(5).allSatisfy(receipt -> {
+            assertThat(receipt.path("params").path("amountPaise").asString()).isEqualTo("279920");
+            assertThat(receipt.path("params").path("discountPaise").asString()).isEqualTo("69980");
+            assertThat(receipt.path("params").path("invoiceNumber").asString()).matches("NIV/\\d{4}-\\d{2}/\\d{6}");
+        });
     }
 
     /**
