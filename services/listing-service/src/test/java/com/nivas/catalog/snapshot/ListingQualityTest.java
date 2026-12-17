@@ -10,6 +10,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import com.nivas.catalog.domain.Locality;
 import com.nivas.catalog.domain.Property;
 import com.nivas.catalog.domain.PropertyImage;
 import com.nivas.contracts.listing.Amenity;
@@ -29,7 +30,7 @@ class ListingQualityTest {
     @Test
     @DisplayName("a bare listing scores low and is told the biggest fixes first")
     void bareListing() {
-        ListingQuality.Result result = ListingQuality.assess(bare());
+        ListingQuality.Result result = ListingQuality.assess(bare(), false);
 
         assertThat(result.score()).isLessThan(20);
         assertThat(result.tips()).isNotEmpty();
@@ -40,26 +41,45 @@ class ListingQualityTest {
         }
     }
 
-    @Test
-    @DisplayName("a complete, verified listing scores 100 with nothing left to fix")
-    void completeListing() {
+    /** A listing with every field the score looks at. */
+    private static Property complete() {
         Property p = bare();
         p.updateBasics("Bright 2 BHK", "x".repeat(250), PropertyType.APARTMENT, ListingType.RENT);
         p.updateLayout((short) 2, (short) 2, (short) 1, Furnishing.SEMI_FURNISHED, 900, 1100, (short) 3,
                 (short) 10, (short) 4);
-        p.updateLocation(null, "MG Road", "Pune", "Maharashtra", "411001", 18.52, 73.85);
+        p.updateLocation(new Locality("pune-kothrud", "Kothrud", "Pune", "Maharashtra", 18.50, 73.81), "MG Road",
+                "Pune", "Maharashtra", "411001", 18.52, 73.85);
         p.updateAttributes(PossessionStatus.READY_TO_MOVE, null, Facing.EAST);
         p.replaceAmenities(EnumSet.of(Amenity.LIFT, Amenity.PARKING, Amenity.SECURITY));
         for (int i = 0; i < 5; i++) {
             p.addImage(new PropertyImage("https://cdn.test/" + i + ".jpg", null, (short) i, 1600, 900));
         }
-        p.verify();
+        return p;
+    }
 
-        ListingQuality.Result result = ListingQuality.assess(p);
+    @Test
+    @DisplayName("a complete listing by an owner with a verified phone scores 100 with nothing left to fix")
+    void completeListing() {
+        ListingQuality.Result result = ListingQuality.assess(complete(), true);
 
-        // Locality is the one thing left (it needs a Locality entity).
-        assertThat(result.tips()).extracting(ListingQuality.Tip::code).containsExactly("locality");
-        assertThat(result.score()).isEqualTo(90);
+        assertThat(result.tips()).isEmpty();
+        assertThat(result.score()).isEqualTo(100);
+    }
+
+    @Test
+    @DisplayName("PM-SELLER-02: the only tip left is to verify the owner's phone, never to verify the listing")
+    void anUnverifiedPhoneIsTheLastTip() {
+        ListingQuality.Result result = ListingQuality.assess(complete(), false);
+
+        assertThat(result.tips()).containsExactly(
+                new ListingQuality.Tip("verify_phone", "Verify your phone number", 5));
+        assertThat(result.score()).isEqualTo(95);
+        // A listing an admin marked verified earns nothing for it (DEC-05).
+        Property marked = complete();
+        marked.verify();
+        assertThat(ListingQuality.assess(marked, false).score()).isEqualTo(95);
+        assertThat(ListingQuality.assess(bare(), false).tips()).extracting(ListingQuality.Tip::code)
+                .doesNotContain("verified");
     }
 
     @Test
@@ -69,19 +89,19 @@ class ListingQualityTest {
         for (int i = 0; i < 8; i++) {
             p.addImage(new PropertyImage("https://cdn.test/" + i + ".jpg", null, (short) i, 1600, 900));
         }
-        assertThat(ListingQuality.assess(p).tips()).extracting(ListingQuality.Tip::code).doesNotContain("photos");
+        assertThat(ListingQuality.assess(p, false).tips()).extracting(ListingQuality.Tip::code).doesNotContain("photos");
     }
 
     @Test
     @DisplayName("an under-construction listing without a date is asked when it will be ready")
     void underConstructionNeedsADate() {
         Property ready = bare();
-        assertThat(ListingQuality.assess(ready).tips()).extracting(ListingQuality.Tip::code)
+        assertThat(ListingQuality.assess(ready, false).tips()).extracting(ListingQuality.Tip::code)
                 .doesNotContain("availability");
 
         Property building = bare();
         building.updateAttributes(PossessionStatus.UNDER_CONSTRUCTION, null, null);
-        assertThat(ListingQuality.assess(building).tips()).extracting(ListingQuality.Tip::code)
+        assertThat(ListingQuality.assess(building, false).tips()).extracting(ListingQuality.Tip::code)
                 .contains("availability");
     }
 }

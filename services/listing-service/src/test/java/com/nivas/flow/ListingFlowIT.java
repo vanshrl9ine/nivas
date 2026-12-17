@@ -125,7 +125,15 @@ class ListingFlowIT {
         UUID second = create();
         var refused = goLive(second);
         assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
-        assertThat(refused.getBody()).contains("free plan");
+        // A stable code and the numbers; never "upgrade" while paid plans may be off (PM-SELLER-01, DEC-112 c).
+        JsonNode full = codec.objectMapper().readTree(refused.getBody());
+        assertThat(full.get("code").asString()).isEqualTo("plan_limit_reached");
+        assertThat(full.get("detail").asString())
+                .isEqualTo("Your plan allows 1 live listing and you already have 1. Close one to publish this.");
+        assertThat(full.get("plan").asString()).isEqualTo("FREE_LISTING");
+        assertThat(full.get("listingsAllowed").asInt()).isEqualTo(1);
+        assertThat(full.get("listingsUsed").asInt()).isEqualTo(1);
+        assertThat(refused.getBody().toLowerCase()).doesNotContain("upgrade");
 
         // A purchase in monetization arrives as an event; no call is made back.
         replicate(Topics.BILLING, EventTypes.ENTITLEMENT_CHANGED, owner, 0,

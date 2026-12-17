@@ -171,7 +171,10 @@ public class PropertyService {
     public ListingQuality.Result quality(UUID propertyId, AppUserPrincipal principal) {
         Property property = load(propertyId);
         requireCanManage(property, principal);
-        return ListingQuality.assess(property);
+        // The owner's phone, from the user replica (DEC-112 d).
+        boolean phoneVerified = sellers.findById(property.getOwnerId())
+                .map(com.nivas.seller.SellerProfile::isPhoneVerified).orElse(false);
+        return ListingQuality.assess(property, phoneVerified);
     }
 
     // -- writes --------------------------------------------------------------
