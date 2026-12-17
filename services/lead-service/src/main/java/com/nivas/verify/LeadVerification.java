@@ -16,8 +16,8 @@ import com.nivas.common.SignedTokens;
 import com.nivas.common.exception.ApiException;
 import com.nivas.common.ratelimit.RateLimiter;
 import com.nivas.contact.SellerCard;
-import com.nivas.users.UserContacts;
 import com.nivas.users.UserContacts.UserContact;
+import com.nivas.users.VerifiedPhones;
 
 /**
  * F-28 verified enquiries (BE3-13): a code to the enquirer's phone the first
@@ -56,15 +56,15 @@ public class LeadVerification {
     private final LeadOtpClient otp;
     private final SignedTokens tokens;
     private final RateLimiter rateLimiter;
-    private final UserContacts users;
+    private final VerifiedPhones verifiedPhones;
 
     public LeadVerification(LeadVerifyProperties properties, LeadOtpClient otp, SignedTokens tokens,
-            RateLimiter rateLimiter, UserContacts users) {
+            RateLimiter rateLimiter, VerifiedPhones verifiedPhones) {
         this.properties = properties;
         this.otp = otp;
         this.tokens = tokens;
         this.rateLimiter = rateLimiter;
-        this.users = users;
+        this.verifiedPhones = verifiedPhones;
     }
 
     /** {@code POST /properties/{id}/leads/otp}: 5 per IP and 3 per number an hour, then otp-service's own limits. */
@@ -83,8 +83,7 @@ public class LeadVerification {
      */
     public Result check(String phone, String otpCode, String verificationToken, UUID userId) {
         String e164 = SellerCard.e164(phone);
-        Optional<UserContact> account = userId == null ? Optional.empty()
-                : users.find(userId).filter(UserContact::enabled).filter(UserContact::hasVerifiedPhone);
+        Optional<UserContact> account = userId == null ? Optional.empty() : verifiedAccount(userId);
         if (account.isPresent() && SellerCard.e164(account.get().phone()).equals(e164)) {
             return new Result(true, null);
         }
@@ -101,6 +100,15 @@ public class LeadVerification {
             return Result.UNVERIFIED;
         }
         throw new OtpRequired();
+    }
+
+    /** DEC-108 b: the replica's "no" is checked with identity; a replica still behind counts as no. */
+    private Optional<UserContact> verifiedAccount(UUID userId) {
+        try {
+            return verifiedPhones.find(userId);
+        } catch (VerifiedPhones.ReplicaBehind ex) {
+            return Optional.empty();
+        }
     }
 
     private boolean tokenFor(String e164, String token) {

@@ -5,3 +5,8 @@
 # production sets nivas.env itself.
 nivas:
   env: test
+  # DEC-108 b: never the shared stack's identity on 8081. Tests that exercise the
+  # phone check point this at their own stub; elsewhere nothing answers, which
+  # reads as "not verified" (fail closed), the same as before the check existed.
+  services:
+    identity: http://127.0.0.1:1

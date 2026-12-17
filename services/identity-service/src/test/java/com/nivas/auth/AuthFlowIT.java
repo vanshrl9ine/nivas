@@ -162,6 +162,8 @@ class AuthFlowIT {
         // The access token reaches a protected endpoint; nothing reaches it without one.
         ResponseEntity<JsonNode> me = me(access);
         assertThat(me.getStatusCode()).isEqualTo(HttpStatus.OK);
+        // DEC-108 f: a personal read is for this browser only.
+        assertThat(me.getHeaders().get(HttpHeaders.CACHE_CONTROL)).containsExactly("private, no-store");
         assertThat(me.getBody().get("id").asString()).isEqualTo(user.get("id").asString());
         assertThat(http.get().uri("/api/v1/auth/me").retrieve().toBodilessEntity().getStatusCode())
                 .isEqualTo(HttpStatus.UNAUTHORIZED);
@@ -414,8 +416,20 @@ class AuthFlowIT {
         assertThat(updateProfile(access, Map.of("sellerType", "AGENT", "agentReraState", "Maharashtra",
                 "agentReraNumber", "9876543210")).getBody().get("code").asString())
                 .isEqualTo("invalid_rera_number");
-        assertThat(updateProfile(access, Map.of("agencyName", "Call 98765 43210")).getStatusCode())
-                .isEqualTo(HttpStatus.BAD_REQUEST);
+        // DEC-108 h: the shared contact detector, and the field error carries a code.
+        ResponseEntity<JsonNode> withPhone = updateProfile(access, Map.of("agencyName", "Call 98765 43210"));
+        assertThat(withPhone.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(withPhone.getBody().get("errors")).singleElement().satisfies(error -> {
+            assertThat(error.get("field").asString()).isEqualTo("agencyName");
+            assertThat(error.get("code").asString()).isEqualTo("contact_details");
+        });
+        assertThat(updateProfile(access, Map.of("agencyName", "Mehta Realty, mehta at gmail dot com"))
+                .getBody().get("errors").get(0).get("code").asString()).isEqualTo("contact_details");
+        // A long reference number is not a phone (W3-QA1-BE3-4).
+        ResponseEntity<JsonNode> withReference = updateProfile(access,
+                Map.of("agencyName", "UAT qa1 Realty 202612170044"));
+        assertThat(withReference.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(withReference.getBody().get("agencyName").asString()).isEqualTo("UAT qa1 Realty 202612170044");
 
         ResponseEntity<JsonNode> updated = updateProfile(access, Map.of("fullName", " Kiran Mehta ",
                 "sellerType", "AGENT", "agencyName", "Mehta Realty", "agentReraState", "Maharashtra",
@@ -482,7 +496,10 @@ class AuthFlowIT {
         JsonNode keys = jwks.getBody().get("keys");
         assertThat(keys.size()).isEqualTo(1);
         JsonNode key = keys.get(0);
-        assertThat(key.get("kid").asString()).isEqualTo("it-key");
+        // No signing key is configured here, so the key is ephemeral and its id is its
+        // thumbprint, not the configured "it-key" (DEC-108 g): new on every start.
+        assertThat(key.get("kid").asString()).isNotEqualTo("it-key").isEqualTo(
+                com.nimbusds.jose.jwk.JWK.parse(key.toString()).computeThumbprint().toString());
         assertThat(key.get("kty").asString()).isEqualTo("RSA");
         assertThat(key.get("alg").asString()).isEqualTo("RS256");
         assertThat(key.get("use").asString()).isEqualTo("sig");
@@ -497,7 +514,7 @@ class AuthFlowIT {
             userId = UUID.fromString(body.get("user").get("id").asString());
             access = body.get("accessToken").asString();
         }
-        assertThat(SignedJWT.parse(access).getHeader().getKeyID()).isEqualTo("it-key");
+        assertThat(SignedJWT.parse(access).getHeader().getKeyID()).isEqualTo(key.get("kid").asString());
         assertThat(SignedJWT.parse(access).getHeader().getAlgorithm().getName()).isEqualTo("RS256");
 
         Jwt jwt = viaJwks.decode(access);
@@ -1112,6 +1129,52 @@ class AuthFlowIT {
         assertThat(http.post().uri("/api/v1/admin/users/republish").header("Authorization", "Bearer " + sellerAccess)
                 .retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(userEvents(sellerId)).isEqualTo(before + 2);
+    }
+
+    /** DEC-108 b (W3-QA1-BE1-1, W3-QA1-BE3-3): listing and lead ask when their replica says unverified. */
+    @Test
+    void listingAndLeadReadWhetherAPhoneIsVerifiedNowAndNoOneElseDoes() {
+        JsonNode registered = register(uniqueEmail(), PASSWORD, "OWNER").getBody();
+        String userId = registered.get("user").get("id").asString();
+        String access = registered.get("accessToken").asString();
+        String digits = randomMobile();
+        String lead = serviceToken("lead-service", "dev-lead-secret");
+        String listing = serviceToken("listing-service", "dev-listing-secret");
+
+        ResponseEntity<JsonNode> before = phoneVerification(userId, lead);
+        assertThat(before.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(before.getHeaders().getCacheControl()).contains("no-store").contains("private");
+        assertThat(before.getBody().get("userId").asString()).isEqualTo(userId);
+        assertThat(before.getBody().get("phoneVerified").asBoolean()).isFalse();
+
+        phoneRequest(access, digits);
+        assertThat(phoneVerify(access, digits, VALID_CODE).getStatusCode()).isEqualTo(HttpStatus.OK);
+        ResponseEntity<JsonNode> after = phoneVerification(userId, listing);
+        assertThat(after.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(after.getBody().get("phoneVerified").asBoolean()).isTrue();
+        // Only the answer: no number, no other personal data.
+        assertThat(after.getBody().propertyNames()).containsExactlyInAnyOrder("userId", "phoneVerified");
+        assertThat(after.getBody().toString()).doesNotContain(digits);
+
+        ResponseEntity<JsonNode> unknown = phoneVerification(UUID.randomUUID().toString(), lead);
+        assertThat(unknown.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(unknown.getBody().get("code").asString()).isEqualTo("user_not_found");
+
+        // Another service's token, a person's token (even for their own account) and no token are refused.
+        assertThat(phoneVerification(userId, serviceToken("search-service", "dev-search-secret")).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(phoneVerification(userId, access).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(http.get().uri("/internal/users/{id}/phone-verification", userId).retrieve().toBodilessEntity()
+                .getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    private String serviceToken(String clientId, String secret) {
+        return token("client_credentials", clientId, secret, null).getBody().get("access_token").asString();
+    }
+
+    private ResponseEntity<JsonNode> phoneVerification(String userId, String bearer) {
+        return http.get().uri("/internal/users/{id}/phone-verification", userId)
+                .header("Authorization", "Bearer " + bearer).retrieve().toEntity(JsonNode.class);
     }
 
     private long userEvents(String userId) {

@@ -35,6 +35,7 @@ import com.nivas.listing.ListingRef;
 import com.nivas.listing.ListingRefRepository;
 import com.nivas.users.UserContacts;
 import com.nivas.users.UserContacts.UserContact;
+import com.nivas.users.VerifiedPhones;
 
 /**
  * Contact reveal (§3.5, DEC-01): a signed-in user with a verified phone sees
@@ -62,11 +63,18 @@ public class ContactRevealService {
     private final UserContacts users;
     private final ListingDirectory listingDirectory;
     private ListingContactClient contacts;
+    private VerifiedPhones verifiedPhones;
 
     /** BE3-15; set by Spring (setter, so the reveal's constructor keeps its shape). */
     @org.springframework.beans.factory.annotation.Autowired
     void contacts(ListingContactClient contacts) {
         this.contacts = contacts;
+    }
+
+    /** DEC-108 b; set by Spring, as {@link #contacts}. */
+    @org.springframework.beans.factory.annotation.Autowired
+    void verifiedPhones(VerifiedPhones verifiedPhones) {
+        this.verifiedPhones = verifiedPhones;
     }
     private final ListingRefRepository listings;
     private final ContactReveals reveals;
@@ -93,29 +101,28 @@ public class ContactRevealService {
     /** Not {@code @Transactional}: the listing check may call listing-service. */
     public ContactRevealResponse reveal(UUID listingId, UUID userId, String requestedToken) {
         String promotionToken = PromotionTokens.check(requestedToken);
-        UserContact seeker = users.find(userId)
-                .filter(UserContact::enabled)
-                .filter(UserContact::hasVerifiedPhone)
-                .orElseThrow(PhoneVerificationRequired::new);
+        // DEC-108 b: a "no" from the replica is checked with identity, so a reveal
+        // straight after verifying is not refused (W3-QA1-BE3-3).
+        UserContact seeker = verified(userId).orElseThrow(PhoneVerificationRequired::new);
 
         ListingRef listing = liveListing(listingId);
         if (listing.isOwnedBy(userId)) {
             throw new OwnListing();
         }
-        // Fails closed: without the seller's record there is nothing true to show.
-        UserContact seller = users.find(listing.getOwnerId()).orElseThrow(() -> {
-            log.warn("Reveal on listing {}: seller {} not in the user replica", listingId, listing.getOwnerId());
-            return new TemporarilyUnavailable();
-        });
-        if (!seller.enabled()) {
-            throw new ListingNotFound();
-        }
-        // DEC-64: only the account's current OTP-verified number is shown. No phone,
-        // an unverified one or a changed number not yet re-verified all answer
-        // like a seller with no phone; checked on repeats too.
-        if (!seller.hasVerifiedPhone()) {
+        UserContact seller = verified(listing.getOwnerId()).orElseGet(() -> {
+            // Fails closed: without the seller's record there is nothing true to show.
+            UserContact known = users.find(listing.getOwnerId()).orElseThrow(() -> {
+                log.warn("Reveal on listing {}: seller {} not in the user replica", listingId, listing.getOwnerId());
+                return new TemporarilyUnavailable();
+            });
+            if (!known.enabled()) {
+                throw new ListingNotFound();
+            }
+            // DEC-64: only the account's current OTP-verified number is shown. No phone,
+            // an unverified one or a changed number not yet re-verified all answer
+            // like a seller with no phone; checked on repeats too.
             throw new SellerEnquiriesOnly();
-        }
+        });
         // F-27 (BE3-15): asked before anything is counted, so a failed lookup costs
         // the buyer no quota and gives the seller no lead. Fails closed.
         Address address = address(listingId);
@@ -172,6 +179,15 @@ public class ContactRevealService {
             throw new SellerEnquiriesOnly();
         }
         return contact.privateAddress() ? new Address(contact.addressLine().strip(), contact.pincode()) : null;
+    }
+
+    /** The account with a verified phone; 503 when identity says verified but the replica lags behind. */
+    private Optional<UserContact> verified(UUID userId) {
+        try {
+            return verifiedPhones.find(userId);
+        } catch (VerifiedPhones.ReplicaBehind ex) {
+            throw new TemporarilyUnavailable();
+        }
     }
 
     private ListingRef liveListing(UUID listingId) {

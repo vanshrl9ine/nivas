@@ -10,8 +10,6 @@
   "3.6.lead-counts-cap": { "ticket": "BE3-05", "owner": "be3", "priority": "P1" },
   "3.6.me-enquiries": { "ticket": "BE3-14", "owner": "be3", "priority": "P1" },
 
-  "3.7.me-fields": { "ticket": "BE3-16", "owner": "be3", "priority": "P1" },
-
   "3.11.clicks-forged": { "ticket": "W2-QA1-BE1-2", "owner": "be1", "priority": "P0", "note": "since B1-W1-2 the gateway does not mark the click POST edge-trusted: 401 edge_only" },
 
   "3.16.preferences": { "ticket": "BE3-17", "owner": "be3", "priority": "P1" }

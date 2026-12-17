@@ -80,6 +80,8 @@ nivas:
     listing: ${NIVAS_LISTING_URL:http://localhost:8082}
     # F-28 verified enquiries (BE3-13): LEAD_CONTACT codes.
     otp: ${NIVAS_OTP_URL:http://localhost:8089}
+    # DEC-108 b: "is this phone verified now?" when the replica says no.
+    identity: ${NIVAS_IDENTITY_URL:http://localhost:8081}
   lead:
     # F-28 (BE3-13): on only with NIVAS_LEAD_OTP_REQUIRED=true and SMS counting as
     # enabled (T-10: a real provider, or logging on local/ci/test).
@@ -93,6 +95,12 @@ nivas:
       permits: 5
       window: 1h
     dedupe-window: 24h
+    # DEC-108 b: identity is asked when the replica says a phone is not verified;
+    # a "yes" waits for the replica to bring the number.
+    phone-check:
+      timeout: ${NIVAS_LEAD_PHONE_CHECK_TIMEOUT:1s}
+      replica-wait: ${NIVAS_LEAD_PHONE_CHECK_REPLICA_WAIT:2s}
+      poll-interval: 100ms
     stats-window: 30d
     follow-up-scan-interval: PT1M
     follow-up-batch-size: 200
