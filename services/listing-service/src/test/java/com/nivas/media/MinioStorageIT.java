@@ -42,10 +42,11 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 @RequiresDocker
 class MinioStorageIT {
 
-    // Docker Hub no longer serves minio/minio, so the default comes from MinIO's
-    // own registry on quay.io; NIVAS_MINIO_IMAGE overrides it (e.g. a mirror).
+    // Neither Docker Hub (minio/minio) nor quay.io serves the upstream MinIO image to
+    // anonymous pulls any more, so CI uses Bitnami's pinned MinIO build, started through
+    // its own run script. NIVAS_MINIO_IMAGE overrides it (an upstream image or a mirror).
     static final String IMAGE = System.getenv().getOrDefault("NIVAS_MINIO_IMAGE",
-            "quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z");
+            "bitnamilegacy/minio:2025.7.23-debian-12-r5");
     static final String UPLOADS = "nivas-uploads";
     static final String MEDIA = "nivas-media";
 
@@ -56,6 +57,11 @@ class MinioStorageIT {
     @BeforeAll
     static void start() {
         minio = new MinIOContainer(DockerImageName.parse(IMAGE).asCompatibleSubstituteFor("minio/minio"));
+        if (IMAGE.contains("bitnami")) {
+            // Bitnami's entrypoint only starts MinIO through its run script; it reads the same
+            // MINIO_ROOT_USER / MINIO_ROOT_PASSWORD the container sets, and serves on 9000.
+            minio.withCreateContainerCmdModifier(cmd -> cmd.withCmd("/opt/bitnami/scripts/minio/run.sh"));
+        }
         try {
             minio.start();
         } catch (RuntimeException e) {
