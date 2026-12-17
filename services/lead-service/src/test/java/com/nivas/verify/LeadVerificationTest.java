@@ -22,7 +22,10 @@ import com.nivas.common.SignedTokens;
 import com.nivas.common.exception.ApiException;
 import com.nivas.common.ratelimit.RateLimiter;
 import com.nivas.contracts.identity.Role;
+import com.nivas.users.IdentityPhoneVerification;
+import com.nivas.users.PhoneCheckProperties;
 import com.nivas.users.UserContacts;
+import com.nivas.users.VerifiedPhones;
 import com.nivas.users.UserContacts.UserContact;
 
 /** BE3-13 (F-28): when an enquiry needs a code, and what stands in for one. */
@@ -33,12 +36,14 @@ class LeadVerificationTest {
     final LeadOtpClient otp = mock(LeadOtpClient.class);
     final RateLimiter rateLimiter = mock(RateLimiter.class);
     final UserContacts users = mock(UserContacts.class);
+    final IdentityPhoneVerification identity = mock(IdentityPhoneVerification.class);
     final SignedTokens tokens = SignedTokens.withDevSecrets(
             Clock.fixed(Instant.parse("2026-12-01T10:00:00Z"), ZoneOffset.UTC));
 
     LeadVerification verification(boolean required, String provider, String env) {
         return new LeadVerification(new LeadVerifyProperties(required, provider, env), otp, tokens, rateLimiter,
-                users);
+                new VerifiedPhones(users, identity, new PhoneCheckProperties(null, Duration.ofMillis(200),
+                        Duration.ofMillis(20))));
     }
 
     LeadVerification required() {
@@ -105,6 +110,29 @@ class LeadVerificationTest {
         UUID userId = UUID.randomUUID();
         when(users.find(userId)).thenReturn(Optional.of(
                 new UserContact(userId, "Una", null, PHONE, false, Role.SEEKER, null, true)));
+
+        assertThatThrownBy(() -> required().check(PHONE, null, null, userId))
+                .isInstanceOfSatisfying(ApiException.class, ex -> assertThat(ex.getCode()).isEqualTo("otp_required"));
+    }
+
+    /** DEC-108 b: an enquiry straight after verifying is not asked for a code because the replica lags. */
+    @Test
+    void aPhoneVerifiedMomentsAgoCountsOnceTheReplicaCatchesUp() {
+        UUID userId = UUID.randomUUID();
+        when(identity.verifiedNow(userId)).thenReturn(true);
+        when(users.find(userId)).thenReturn(Optional.of(
+                new UserContact(userId, "Una", null, null, false, Role.SEEKER, null, true)), Optional.of(
+                new UserContact(userId, "Una", null, PHONE, true, Role.SEEKER, null, true)));
+
+        assertThat(required().check(PHONE, null, null, userId).phoneVerified()).isTrue();
+    }
+
+    @Test
+    void aReplicaThatNeverCatchesUpStillNeedsACode() {
+        UUID userId = UUID.randomUUID();
+        when(identity.verifiedNow(userId)).thenReturn(true);
+        when(users.find(userId)).thenReturn(Optional.of(
+                new UserContact(userId, "Una", null, null, false, Role.SEEKER, null, true)));
 
         assertThatThrownBy(() -> required().check(PHONE, null, null, userId))
                 .isInstanceOfSatisfying(ApiException.class, ex -> assertThat(ex.getCode()).isEqualTo("otp_required"));

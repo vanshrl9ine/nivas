@@ -1131,6 +1131,52 @@ class AuthFlowIT {
         assertThat(userEvents(sellerId)).isEqualTo(before + 2);
     }
 
+    /** DEC-108 b (W3-QA1-BE1-1, W3-QA1-BE3-3): listing and lead ask when their replica says unverified. */
+    @Test
+    void listingAndLeadReadWhetherAPhoneIsVerifiedNowAndNoOneElseDoes() {
+        JsonNode registered = register(uniqueEmail(), PASSWORD, "OWNER").getBody();
+        String userId = registered.get("user").get("id").asString();
+        String access = registered.get("accessToken").asString();
+        String digits = randomMobile();
+        String lead = serviceToken("lead-service", "dev-lead-secret");
+        String listing = serviceToken("listing-service", "dev-listing-secret");
+
+        ResponseEntity<JsonNode> before = phoneVerification(userId, lead);
+        assertThat(before.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(before.getHeaders().getCacheControl()).contains("no-store").contains("private");
+        assertThat(before.getBody().get("userId").asString()).isEqualTo(userId);
+        assertThat(before.getBody().get("phoneVerified").asBoolean()).isFalse();
+
+        phoneRequest(access, digits);
+        assertThat(phoneVerify(access, digits, VALID_CODE).getStatusCode()).isEqualTo(HttpStatus.OK);
+        ResponseEntity<JsonNode> after = phoneVerification(userId, listing);
+        assertThat(after.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(after.getBody().get("phoneVerified").asBoolean()).isTrue();
+        // Only the answer: no number, no other personal data.
+        assertThat(after.getBody().propertyNames()).containsExactlyInAnyOrder("userId", "phoneVerified");
+        assertThat(after.getBody().toString()).doesNotContain(digits);
+
+        ResponseEntity<JsonNode> unknown = phoneVerification(UUID.randomUUID().toString(), lead);
+        assertThat(unknown.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(unknown.getBody().get("code").asString()).isEqualTo("user_not_found");
+
+        // Another service's token, a person's token (even for their own account) and no token are refused.
+        assertThat(phoneVerification(userId, serviceToken("search-service", "dev-search-secret")).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(phoneVerification(userId, access).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(http.get().uri("/internal/users/{id}/phone-verification", userId).retrieve().toBodilessEntity()
+                .getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    private String serviceToken(String clientId, String secret) {
+        return token("client_credentials", clientId, secret, null).getBody().get("access_token").asString();
+    }
+
+    private ResponseEntity<JsonNode> phoneVerification(String userId, String bearer) {
+        return http.get().uri("/internal/users/{id}/phone-verification", userId)
+                .header("Authorization", "Bearer " + bearer).retrieve().toEntity(JsonNode.class);
+    }
+
     private long userEvents(String userId) {
         return jdbc.queryForObject("SELECT count(*) FROM outbox_events WHERE aggregate_id = ? AND event_type = 'user.updated'",
                 Long.class, userId);
