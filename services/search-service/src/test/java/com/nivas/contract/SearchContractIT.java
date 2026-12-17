@@ -10,7 +10,9 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -148,6 +150,28 @@ class SearchContractIT {
         assertProblem(get("/api/v1/search?page=500&size=100", null), 400, "result_window_exceeded");
     }
 
+    /**
+     * W3-QA1-BE2-1, §3.0.1: field errors are {field, code, message}, and the web branches on code, so every
+     * field error a search 400 names carries one. These are the requests the live contract and UAT-159 make.
+     */
+    @Test
+    void fieldErrorsCarryACode() {
+        Map<String, String> fieldByRequest = new LinkedHashMap<>();
+        fieldByRequest.put("/api/v1/search?city=" + citySlug + "&minPrice=50000&maxPrice=10000", "minPrice");
+        fieldByRequest.put("/api/v1/search/promoted?surfaces=SIMILAR_RAIL,SEARCH_TOP&forListing=" + UUID.randomUUID(),
+                "surfaces");
+        fieldByRequest.put("/api/v1/search/promoted?surfaces=SEARCH_TOP&listingType=RENT&city=" + citySlug
+                + "&furnishing=FURNISHED", "furnishing");
+        fieldByRequest.forEach((request, field) -> {
+            ResponseEntity<String> r = get(request, null);
+            assertProblem(r, 400, "invalid_parameter");
+            JsonNode first = JSON.readTree(r.getBody()).path("errors").path(0);
+            assertThat(first.path("field").asString("")).as(r.getBody()).isEqualTo(field);
+            assertThat(first.path("code").asString("")).as(r.getBody()).isEqualTo("invalid_parameter");
+            assertThat(first.path("message").asString("")).as(r.getBody()).isNotBlank();
+        });
+    }
+
     /** §3.0.1, §3.4: anonymous search is publicly cacheable, signed-in search is private. */
     @Test
     void searchCacheHeaders() {
@@ -252,6 +276,11 @@ class SearchContractIT {
         assertThat(r.getStatusCode().value()).as(r.getBody()).isEqualTo(status);
         assertThat(String.valueOf(r.getHeaders().getContentType())).startsWith("application/problem+json");
         assertThat(JSON.readTree(r.getBody()).path("code").asString("")).as(r.getBody()).isEqualTo(code);
+        JsonNode errors = JSON.readTree(r.getBody()).path("errors");
+        for (int i = 0; i < errors.size(); i++) {
+            assertThat(errors.get(i).path("code").asString("")).as("§3.0.1 errors[%d].code: %s", i, r.getBody())
+                    .isNotBlank();
+        }
     }
 
     void publish(ListingSnapshot s) {

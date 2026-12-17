@@ -31,9 +31,10 @@ public class SearchApiException extends ApiException {
         return new SearchApiException(HttpStatus.BAD_REQUEST, INVALID_PARAMETER, message);
     }
 
+    /** A 400 naming the field; the field error carries {@code invalid_parameter} too (§3.0.1). */
     public static SearchApiException invalidParameter(String field, String message) {
         return new SearchApiException(HttpStatus.BAD_REQUEST, INVALID_PARAMETER, message,
-                List.of(new FieldError(field, message)));
+                List.of(new FieldError(field, INVALID_PARAMETER, message)));
     }
 
     public static SearchApiException resultWindowExceeded(String message) {
