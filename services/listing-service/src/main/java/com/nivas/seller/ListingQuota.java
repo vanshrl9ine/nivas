@@ -33,14 +33,16 @@ public class ListingQuota {
     static final int FREE_LISTING_LIMIT = 1;
 
     private final SellerEntitlementRepository entitlements;
+    private final SellerProfileRepository profiles;
     private final PropertyRepository properties;
     private final JdbcTemplate jdbc;
     private final Clock clock;
     private final EntitlementClient billing;
 
-    public ListingQuota(SellerEntitlementRepository entitlements, PropertyRepository properties, JdbcTemplate jdbc,
-            Clock clock, EntitlementClient billing) {
+    public ListingQuota(SellerEntitlementRepository entitlements, SellerProfileRepository profiles,
+            PropertyRepository properties, JdbcTemplate jdbc, Clock clock, EntitlementClient billing) {
         this.entitlements = entitlements;
+        this.profiles = profiles;
         this.properties = properties;
         this.jdbc = jdbc;
         this.clock = clock;
@@ -65,6 +67,36 @@ public class ListingQuota {
     }
 
     /**
+     * One transaction at a time per seller, until it ends. Whatever is read
+     * after this sees what the previous holder committed. Take it before any
+     * row lock on the seller's listings, as {@code archiveAllOf} does, or the
+     * two can deadlock.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lock(UUID sellerId) {
+        jdbc.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(?)) AS locked", Integer.class,
+                lockKey(sellerId));
+    }
+
+    /**
+     * Must run inside the transaction that writes the listing. A seller's
+     * access token outlives their account by up to 15 minutes.
+     *
+     * <p>Disabling a seller archives their listings under the same lock. So
+     * either this transaction commits first and the archive finds its listing,
+     * or it waits here and then sees the seller disabled.
+     *
+     * @throws SellerDisabled 403 {@code seller_disabled}
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void requireEnabled(UUID sellerId) {
+        lock(sellerId);
+        if (profiles.existsByUserIdAndEnabledFalse(sellerId)) {
+            throw new SellerDisabled();
+        }
+    }
+
+    /**
      * Must run inside the transaction that publishes the listing.
      *
      * <p>Count-then-publish is a race: six concurrent publishes all counted
@@ -77,8 +109,7 @@ public class ListingQuota {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public Quota requireCapacity(UUID sellerId) {
-        jdbc.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(?)) AS locked", Integer.class,
-                lockKey(sellerId));
+        lock(sellerId);
         Quota quota = of(sellerId);
         if (quota.remaining() > 0) {
             return quota;
@@ -92,7 +123,7 @@ public class ListingQuota {
         throw new PlanLimitReached(latest.plan(), latest.allowed(), latest.used());
     }
 
-    /** One advisory-lock key per seller. A collision only serialises two sellers' publishes. */
+    /** One advisory-lock key per seller. A collision only serialises two sellers' writes. */
     private static long lockKey(UUID sellerId) {
         return sellerId.getMostSignificantBits() ^ sellerId.getLeastSignificantBits();
     }

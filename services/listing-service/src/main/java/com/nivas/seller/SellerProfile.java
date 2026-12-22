@@ -52,6 +52,10 @@ public class SellerProfile {
     @Column(name = "agent_rera_state", length = 80)
     private String agentReraState;
 
+    /** False once the account is deactivated or deleted: nothing of theirs may go live. */
+    @Column(name = "enabled", nullable = false)
+    private boolean enabled = true;
+
     @Column(name = "source_version", nullable = false)
     private long sourceVersion;
 
@@ -66,14 +70,14 @@ public class SellerProfile {
         this.sourceVersion = -1;
     }
 
-    /** {@link #apply(String, String, String, long, boolean, String, String, String)} without the public details. */
+    /** The full {@code apply} for an enabled account without the public details. */
     public boolean apply(String fullName, String phone, String role, long version) {
-        return apply(fullName, phone, role, version, false, null, null, null);
+        return apply(fullName, phone, role, version, false, null, null, null, true);
     }
 
     /** @return false when the event is older than the copy already held */
     public boolean apply(String fullName, String phone, String role, long version, boolean phoneVerified,
-            String agencyName, String agentReraNumber, String agentReraState) {
+            String agencyName, String agentReraNumber, String agentReraState, boolean enabled) {
         if (version < sourceVersion) {
             return false;
         }
@@ -89,6 +93,7 @@ public class SellerProfile {
         this.agencyName = agencyName;
         this.agentReraNumber = agentReraNumber;
         this.agentReraState = agentReraState;
+        this.enabled = enabled;
         this.sourceVersion = version;
         this.updatedAt = Instant.now();
         return true;
@@ -124,6 +129,10 @@ public class SellerProfile {
 
     public String getAgentReraState() {
         return agentReraState;
+    }
+
+    public boolean isEnabled() {
+        return enabled;
     }
 
     /** OWNER or AGENT; never ADMIN. */

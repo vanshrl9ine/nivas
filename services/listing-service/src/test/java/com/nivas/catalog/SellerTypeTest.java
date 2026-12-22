@@ -34,6 +34,21 @@ class SellerTypeTest {
         assertThat(profile("ADMIN").getSellerType()).isEqualTo(SellerType.OWNER);
     }
 
+    @Test
+    @DisplayName("enabled follows events both ways, never an older one; the same version again applies (a republish)")
+    void enabledFollowsTheNewestEvent() {
+        SellerProfile seller = profile("OWNER");
+        assertThat(seller.isEnabled()).isTrue();
+        assertThat(seller.apply("Asha", null, "OWNER", 3, false, null, null, null, false)).isTrue();
+        assertThat(seller.isEnabled()).isFalse();
+        assertThat(seller.apply("Asha", null, "OWNER", 2, false, null, null, null, true)).isFalse();
+        assertThat(seller.isEnabled()).isFalse();
+        assertThat(seller.apply("Asha", null, "OWNER", 4, false, null, null, null, true)).isTrue();
+        assertThat(seller.isEnabled()).isTrue();
+        assertThat(seller.apply("Asha", null, "OWNER", 4, false, null, null, null, false)).isTrue();
+        assertThat(seller.isEnabled()).isFalse();
+    }
+
     private static SellerProfile profile(String role) {
         SellerProfile profile = new SellerProfile(UUID.randomUUID());
         profile.apply("Asha", null, role, 1);
@@ -44,7 +59,7 @@ class SellerTypeTest {
     @DisplayName("the public seller block: short name, agency details for agents only")
     void summary() {
         SellerProfile owner = new SellerProfile(UUID.randomUUID());
-        owner.apply("Priya  Sharma ", "+919800000000", "OWNER", 1, true, "Ignored Agency", "X", "Y");
+        owner.apply("Priya  Sharma ", "+919800000000", "OWNER", 1, true, "Ignored Agency", "X", "Y", true);
         com.nivas.seller.SellerSummary ownerView = com.nivas.seller.SellerSummary.of(owner);
         assertThat(ownerView.displayName()).isEqualTo("Priya S.");
         assertThat(ownerView.phoneVerified()).isTrue();
@@ -52,7 +67,7 @@ class SellerTypeTest {
         assertThat(ownerView.reraNumber()).isNull();
 
         SellerProfile agent = new SellerProfile(UUID.randomUUID());
-        agent.apply("ravi kumar", null, "AGENT", 1, false, "Southside Homes", "PRM/1", "Karnataka");
+        agent.apply("ravi kumar", null, "AGENT", 1, false, "Southside Homes", "PRM/1", "Karnataka", true);
         com.nivas.seller.SellerSummary agentView = com.nivas.seller.SellerSummary.of(agent);
         assertThat(agentView.displayName()).isEqualTo("ravi K.");
         assertThat(agentView.type()).isEqualTo(SellerType.AGENT);
@@ -94,10 +109,10 @@ class SellerTypeTest {
     @DisplayName("an agent's RERA number is shown only when it looks like one")
     void agentReraNumberMustLookLikeOne() {
         SellerProfile agent = new SellerProfile(UUID.randomUUID());
-        agent.apply("Ravi Kumar", null, "AGENT", 1, true, "Southside Homes", "call 9876543210", "Karnataka");
+        agent.apply("Ravi Kumar", null, "AGENT", 1, true, "Southside Homes", "call 9876543210", "Karnataka", true);
         assertThat(com.nivas.seller.SellerSummary.of(agent).reraNumber()).isNull();
         agent.apply("Ravi Kumar", null, "AGENT", 2, true, "Southside Homes", "PRM/KA/RERA/1251/309/AG/180209/1",
-                "Karnataka");
+                "Karnataka", true);
         assertThat(com.nivas.seller.SellerSummary.of(agent).reraNumber())
                 .isEqualTo("PRM/KA/RERA/1251/309/AG/180209/1");
     }

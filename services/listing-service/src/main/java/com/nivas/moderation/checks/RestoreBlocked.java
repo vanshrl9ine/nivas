@@ -9,7 +9,7 @@ import com.nivas.common.exception.ApiException;
 /**
  * A moderator tried to put a listing back live (restore, or dismissing the
  * reports that hid it) and it fails a publish check (B1-W3-1, DEC-99 a) or its
- * seller's plan is full (B1-W2-9): 409
+ * seller's plan is full (B1-W2-9) or account is disabled: 409
  * {@code publish_check_failed}, with the checks in {@code errors}. Nothing
  * changes; the listing stays held or taken down until its seller fixes it.
  */
