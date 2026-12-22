@@ -109,6 +109,9 @@ nivas:
     retry-max-backoff: 30m
     retry-interval: PT15S
     retry-batch-size: 50
+    # The privacy policy's limit for enquiries, which these messages repeat.
+    # Changing it means changing the policy page.
+    retention: P24M
   # Email (BE3-08, tech-design A5.1). Off by default: the logging provider
   # writes a masked line. NIVAS_EMAIL_PROVIDER=smtp sends through spring.mail.
   email:

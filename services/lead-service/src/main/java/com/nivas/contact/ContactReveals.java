@@ -31,6 +31,7 @@ public class ContactReveals {
     /**
      * Records a counted reveal at {@code now}, unless one already counts (after
      * {@code since}). Atomic: of two concurrent first reveals, exactly one wins.
+     * A row moved forward keeps nothing of the earlier reveal, not even its date.
      *
      * @return the row id when this call counted the reveal; empty when another already had
      */
@@ -38,7 +39,8 @@ public class ContactReveals {
         return jdbc.sql("""
                 INSERT INTO contact_reveals (user_id, listing_id, revealed_at)
                 VALUES (:user, :listing, :now)
-                ON CONFLICT (user_id, listing_id) DO UPDATE SET revealed_at = EXCLUDED.revealed_at, lead_id = NULL
+                ON CONFLICT (user_id, listing_id) DO UPDATE
+                   SET revealed_at = EXCLUDED.revealed_at, created_at = EXCLUDED.created_at, lead_id = NULL
                  WHERE contact_reveals.revealed_at <= :since
                 RETURNING id
                 """)
@@ -51,5 +53,22 @@ public class ContactReveals {
     public void attachLead(UUID revealId, UUID leadId) {
         jdbc.sql("UPDATE contact_reveals SET lead_id = :lead WHERE id = :id")
                 .param("lead", leadId).param("id", revealId).update();
+    }
+
+    /**
+     * Deletes up to {@code limit} rows whose latest reveal was before {@code cutoff}, oldest first.
+     *
+     * @return how many were deleted
+     */
+    public int deleteRevealedBefore(Instant cutoff, int limit) {
+        return jdbc.sql("""
+                DELETE FROM contact_reveals WHERE id = ANY (ARRAY(
+                    SELECT id FROM contact_reveals WHERE revealed_at < :cutoff
+                    ORDER BY revealed_at
+                    LIMIT :limit
+                    FOR UPDATE SKIP LOCKED))
+                """)
+                .param("cutoff", java.sql.Timestamp.from(cutoff)).param("limit", limit)
+                .update();
     }
 }

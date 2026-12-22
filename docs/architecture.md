@@ -143,9 +143,9 @@ migrations.
 | listing | V1 schema · V2 localities · V3 entitlement versions · V4 deferrable image positions · V5 expiry reminders · V6 cities, place slugs, aliases · V7 public ref, listing number, closed time · V7_1 ref backfill (Java) · V7_2 seller profile fields · V7_3 sitemap index · V8 verified reset · V9 reports · V10 media uploads · V11 moderation · V12 privacy and RERA (`address_visibility`, `contact_preference`, `conquest_opt_out`, PIN prefixes) · V13 Jaipur · V13_1 server-side GA `listing_published` · V14 description SimHash (publish checks) · V15 status before a takedown, photo link index |
 | monetization | V1 schema · V2 refunds · V3 entitlement versions · V4 verified-only webhook event ids · V5 launch catalogue · V6 scope keys to slugs · V7 placement release and credit notes · V8 checkout idempotency · V9 gateway order fields and expiry · V10 placement moves · V11 billing details and GST · V12 billing notices · V13 GA purchases · V14 order closure and admin audit · V15 review-hold pauses |
 | analytics | V1 schema · V2 lead versions · V3 promotion counts (`promotion_seen`, `placement_daily`) · V4 listing status days · V5 weekly digest |
-| lead | V1 schema · V2 scoped idempotency keys · V3 user contacts · V4 contact reveals · V5 lead source and attribution · V6 enquiry notes · V7 listing ref for display |
+| lead | V1 schema · V2 scoped idempotency keys · V3 user contacts · V4 contact reveals · V5 lead source and attribution · V6 enquiry notes · V7 listing ref for display · V8 retention indexes |
 | identity | V1 schema · V2 password reset · V3 admin audit · V4 account deletion · V5 email verification and profile |
-| notification | V1 schema · V2 SMS provider status · V3 DEAD deliveries · V4 notification preferences · V5 WhatsApp channel |
+| notification | V1 schema · V2 SMS provider status · V3 DEAD deliveries · V4 notification preferences · V5 WhatsApp channel · V6 delivery retention index |
 | engagement | V1 schema · V1_1 rename NONE frequencies · V2 alert frequency and channels · V3 alert sponsor exposures · V4 alert lease · V5 listing slug · V6 shortlist price alerts |
 
 search, otp and the gateway have no database. The search index is rebuilt from
@@ -418,6 +418,15 @@ new decision.
   client id, and only when the browser sent it with analytics consent.
   Promotion counts hold a random page-view id for 48 h and nothing else about
   the viewer.
+- **Enquiries and records of numbers shown are deleted after 24 months**, as the
+  website's privacy policy says. A daily job in lead-service deletes leads (with
+  their notes) 24 months after they were made and `contact_reveals` 24 months
+  after the number was last shown (`nivas.lead.retention`); one in
+  notification-service deletes every delivery of that age with its in-app item
+  (`nivas.notification.retention`), because lead alerts repeat the buyer's name,
+  phone and message. Outbox events parked as FAILED go at the same age. A lead
+  leaves the seller's CRM, export and reminders with its row; analytics keeps
+  its counts (`lead_facts` has ids, status and times only).
 
 ## Payments lifecycle
 

@@ -45,7 +45,7 @@ class FollowUpScheduleTest {
         when(leads.findWithListing(leadId)).thenReturn(Optional.of(lead));
         when(leads.saveAndFlush(any(Lead.class))).thenAnswer(inv -> inv.getArgument(0));
         service = new LeadCrmService(leads, mock(LeadNoteRepository.class), mock(LeadEvents.class),
-                new LeadProperties(null, Duration.ofHours(24), null, null), Clock.fixed(NOW, ZoneOffset.UTC));
+                new LeadProperties(null, Duration.ofHours(24), null, null, null), Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
