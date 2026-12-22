@@ -187,6 +187,8 @@ class ShortlistServiceTest {
         when(refs.existsById(draft)).thenReturn(true);
         when(refs.findById(draft)).thenReturn(Optional.of(ref(with(listing(draft), "status", "DRAFT",
                 "publishedAt", null))));
+        // Even when listing-service cannot be asked: the replica knows it as a draft.
+        when(listingClient.snapshot(draft)).thenReturn(new ListingClient.Lookup(Optional.empty(), false));
 
         assertThatThrownBy(() -> service.save(UUID.randomUUID(), draft, null))
                 .isInstanceOf(NotFoundException.class);
@@ -212,6 +214,22 @@ class ShortlistServiceTest {
         assertThatThrownBy(() -> service.save(UUID.randomUUID(), fresh, null))
                 .isInstanceOf(NotFoundException.class);
         verify(shortlists, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("a draft that listing-service says is now live is saved, and its replica row is left to its events")
+    void aDraftPublishedAMomentAgoCanBeSaved() {
+        when(refs.existsById(draft)).thenReturn(true);
+        when(refs.findById(draft)).thenReturn(Optional.of(ref(with(listing(draft), "status", "DRAFT",
+                "publishedAt", null))));
+        when(listingClient.snapshot(draft))
+                .thenReturn(new ListingClient.Lookup(Optional.of(snapshot(listing(draft))), true));
+        when(shortlists.findByUserIdAndPropertyId(any(), any())).thenReturn(Optional.empty());
+
+        service.save(UUID.randomUUID(), draft, null);
+
+        verify(shortlists).save(any(Shortlist.class));
+        verify(refs, never()).save(any());
     }
 
     private static ComparisonRow row(ComparisonResponse response, String label) {

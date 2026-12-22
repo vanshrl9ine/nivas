@@ -156,9 +156,6 @@ public class ListingRef {
         this.availableFrom = s.availableFrom();
         this.publishedAt = s.publishedAt();
         this.replicatedAt = now;
-        if (s.status() == PropertyStatus.ACTIVE && firstSeenActiveAt == null) {
-            this.firstSeenActiveAt = now;
-        }
         return true;
     }
 
@@ -189,6 +186,13 @@ public class ListingRef {
 
     public boolean hasBeenSeenActive() {
         return firstSeenActiveAt != null;
+    }
+
+    /** An event announced this listing as live. Sticky: only the first one counts. */
+    public void markSeenActive(Instant at) {
+        if (firstSeenActiveAt == null) {
+            this.firstSeenActiveAt = at;
+        }
     }
 
     public List<String> amenityNames() {
