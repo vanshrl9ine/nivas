@@ -39,7 +39,10 @@ import com.nivas.contracts.listing.Amenity;
 import com.nivas.contracts.listing.PropertyStatus;
 import com.nivas.place.PlaceDirectory;
 import com.nivas.security.AppUserPrincipal;
+import com.nivas.moderation.checks.RestoreBlocked;
 import com.nivas.seller.ListingQuota;
+import com.nivas.seller.PlanLimitReached;
+import com.nivas.seller.SellerDisabled;
 import com.nivas.seller.SellerProfileRepository;
 
 /**
@@ -253,6 +256,7 @@ public class PropertyService {
             if (!property.getStatus().canTransitionTo(target)) {
                 property.transitionTo(target); // the state machine's own message
             }
+            quota.requireEnabled(property.getOwnerId());
             property.requireComplete(locationProblems(property));
             publishChecks.requireAllowed(property);
             property.submitForReview();
@@ -332,14 +336,49 @@ public class PropertyService {
         saveAndPublish(property);
     }
 
-    /** A moderator puts a listing back live, with a fresh period if its own ran out. */
+    /**
+     * A moderator undoes a takedown or a hold (B1-W2-9). The listing returns to
+     * what it was; if that is live, it passes the checks a publish does first.
+     */
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     @CacheEvict(cacheNames = CacheNames.PROPERTY_DETAIL, key = "#property.id")
     public void restore(Property property) {
-        // B1-W3-1: a held or taken-down listing can still be edited by its seller.
-        publishChecks.requireAllowedToRestore(property);
+        if (property.statusOnRestore() == PropertyStatus.ACTIVE) {
+            requireFitToRestore(property);
+        }
         property.restore(settings.activePeriod(), clock.instant());
         saveAndPublish(property);
+    }
+
+    /**
+     * B1-W3-1: a held or taken-down listing can still be edited by its seller.
+     *
+     * @throws RestoreBlocked 409 naming the failed checks
+     */
+    private void requireFitToRestore(Property property) {
+        try {
+            quota.requireEnabled(property.getOwnerId());
+        } catch (SellerDisabled e) {
+            throw new RestoreBlocked(List.of(new ApiException.FieldError("listing", e.getCode(),
+                    "The seller's account is deactivated, so this listing cannot go back on the site.")));
+        }
+        try {
+            publishChecks.requireAllowed(property);
+            property.requireComplete(locationProblems(property));
+            projectRera.require(property.getListingType(), property.getPossessionStatus(), property.getState(),
+                    property.getReraId());
+        } catch (ValidationException e) {
+            throw new RestoreBlocked(e.getErrors());
+        }
+        // A held listing never gave up its place in the plan (ListingQuota), so only a takedown has to find one.
+        if (property.getTakedownReason() != null) {
+            try {
+                quota.requireCapacity(property.getOwnerId());
+            } catch (PlanLimitReached e) {
+                throw new RestoreBlocked(List.of(new ApiException.FieldError("listing", e.getCode(),
+                        "The seller's plan is full. They need to close another listing first.")));
+            }
+        }
     }
 
     /**
@@ -367,6 +406,8 @@ public class PropertyService {
      */
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public int archiveAllOf(UUID ownerId) {
+        // A publish in flight finishes first, and its listing is found below; a later one sees the seller disabled.
+        quota.lock(ownerId);
         List<Property> open = propertyRepository.lockByOwnerIdAndStatusIn(ownerId, OPEN_STATES);
         java.time.Instant now = clock.instant();
         org.springframework.cache.Cache details = cacheManager.getCache(CacheNames.PROPERTY_DETAIL);
@@ -417,6 +458,7 @@ public class PropertyService {
             throw new ConflictException("Visitors reported this listing, so it is hidden while our team reviews it. "
                     + "We will tell you the outcome.");
         }
+        quota.requireEnabled(property.getOwnerId());
         // F-26 (BE1-18): a refused text or a copy of a live listing is the reason
         // to give, ahead of any quota message.
         publishChecks.requireAllowed(property);
@@ -542,6 +584,7 @@ public class PropertyService {
 
     private void apply(Property property, UpsertPropertyRequest request, PlaceDirectory.City city,
             AppUserPrincipal principal) {
+        quota.requireEnabled(principal.getId()); // the writer, not the owner: an admin may still edit the listing
         property.updateBasics(request.title().trim(), request.description(),
                 request.propertyType(), request.listingType());
 

@@ -19,6 +19,7 @@ import com.nivas.savedsearch.dto.SavedSearchDtos.UpsertSavedSearchRequest;
 import com.nivas.searchclient.SearchClient;
 import com.nivas.searchclient.SearchDtos.SearchRequest;
 import com.nivas.searchclient.SearchDtos.SearchResponse;
+import com.nivas.users.DeletedUsers;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
@@ -37,13 +38,15 @@ public class SavedSearchService {
     private final SavedSearchRepository repository;
     private final SearchClient searchClient;
     private final ObjectMapper objectMapper;
+    private final DeletedUsers deletedUsers;
     private final TransactionTemplate tx;
 
     public SavedSearchService(SavedSearchRepository repository, SearchClient searchClient,
-            ObjectMapper objectMapper, PlatformTransactionManager transactionManager) {
+            ObjectMapper objectMapper, DeletedUsers deletedUsers, PlatformTransactionManager transactionManager) {
         this.repository = repository;
         this.searchClient = searchClient;
         this.objectMapper = objectMapper;
+        this.deletedUsers = deletedUsers;
         this.tx = new TransactionTemplate(transactionManager);
     }
 
@@ -70,6 +73,7 @@ public class SavedSearchService {
     }
 
     private SavedSearch insert(UUID userId, UpsertSavedSearchRequest request) {
+        deletedUsers.refuse(userId);
         if (repository.countByUserId(userId) >= MAX_PER_USER) {
             throw new BadRequestException(
                     "You can keep at most " + MAX_PER_USER + " saved searches. Delete one to add another.");

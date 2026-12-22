@@ -970,6 +970,39 @@ class BillingFlowIT {
                 .getStatusCode().value()).isEqualTo(201);
     }
 
+    /** W3-QA1-BE1-3: what listing-service asks before it refuses a publish. */
+    @Test
+    void internalEntitlementsSayWhatTheSellerMayDoNow() {
+        UUID seller = UUID.randomUUID();
+        assertThat(http.get().uri("/internal/entitlements/{id}", seller).retrieve().toBodilessEntity()
+                .getStatusCode().value()).isEqualTo(401);
+        assertThat(get("/internal/entitlements/" + seller, seller).getStatusCode().value())
+                .as("a seller's own token is not a service token").isEqualTo(403);
+
+        JsonNode free = internalEntitlement(seller);
+        assertThat(free.path("packageCode").asString()).isEqualTo("FREE_LISTING");
+        assertThat(free.path("listingLimit").asInt()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM subscriptions WHERE user_id = ?", Long.class, seller))
+                .as("asking creates nothing").isZero();
+
+        JsonNode checkout = checkout(seller, Map.of("packageCode", "LISTING_5"));
+        pay(checkout.path("gatewayOrderId").asString(), "evt_" + UUID.randomUUID());
+        JsonNode paid = internalEntitlement(seller);
+        assertThat(paid.path("userId").asString()).isEqualTo(seller.toString());
+        assertThat(paid.path("packageCode").asString()).isEqualTo("LISTING_5");
+        assertThat(paid.path("listingLimit").asInt()).isEqualTo(5);
+        // The same answer as the event; the database keeps microseconds, the event nanoseconds.
+        JsonNode event = singleOutboxPayload(EventTypes.ENTITLEMENT_CHANGED, seller);
+        assertThat(paid.propertyNames()).containsExactlyInAnyOrderElementsOf(event.propertyNames());
+        assertThat(Duration.between(Instant.parse(event.path("validUntil").asString()),
+                Instant.parse(paid.path("validUntil").asString())).abs()).isLessThan(Duration.ofMillis(1));
+
+        // Lapsed, before the expiry job has run.
+        jdbc.update("UPDATE subscriptions SET started_at = now() - interval '91 days', "
+                + "expires_at = now() - interval '1 day' WHERE user_id = ?", seller);
+        assertThat(internalEntitlement(seller).path("packageCode").asString()).isEqualTo("FREE_LISTING");
+    }
+
     // -- expiry --------------------------------------------------------------
 
     @Test
@@ -1043,6 +1076,14 @@ class BillingFlowIT {
         var response = http.get().uri(b -> b.path("/internal/placements/live")
                         .queryParam("surface", surface).queryParam("scope", scope).build())
                 .header(HttpHeaders.AUTHORIZATION, TestTokens.bearer(TestTokens.service("search-service")))
+                .retrieve().toEntity(JsonNode.class);
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        return response.getBody();
+    }
+
+    private JsonNode internalEntitlement(UUID seller) {
+        var response = http.get().uri("/internal/entitlements/{id}", seller)
+                .header(HttpHeaders.AUTHORIZATION, TestTokens.bearer(TestTokens.service("listing-service")))
                 .retrieve().toEntity(JsonNode.class);
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         return response.getBody();

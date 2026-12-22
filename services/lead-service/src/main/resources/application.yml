@@ -104,6 +104,9 @@ nivas:
     stats-window: 30d
     follow-up-scan-interval: PT1M
     follow-up-batch-size: 200
+    # The privacy policy's limit for enquiries and records of numbers shown.
+    # Changing it means changing the policy page.
+    retention: P24M
 
 springdoc:
   swagger-ui:

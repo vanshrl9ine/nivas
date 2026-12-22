@@ -291,6 +291,38 @@ class PublishChecksIT {
         assertThat(openFlags(shortCopy)).doesNotContain("DUPLICATE_TEXT");
     }
 
+    /** W3-QA1-BE1-2: a pasted photo link has no hash, so the link itself is compared. */
+    @Test
+    void aPhotoLinkFromAnotherSellersLiveListingIsFlagged() {
+        String link = "https://cdn.test/" + UUID.randomUUID() + ".jpg";
+        Map<String, Object> withLink = Map.of("images", List.of(Map.of("url", link)));
+        User first = user(Role.OWNER);
+        UUID original = live(first, withLink);
+        assertThat(openFlags(original)).isEmpty();
+
+        UUID copy = live(user(Role.AGENT), withLink);
+        assertThat(statusOf(copy)).isEqualTo("ACTIVE");
+        assertThat(openFlags(copy)).containsExactly("DUPLICATE_PHOTO");
+        assertThat(openFlags(original)).as("the one that was there first").isEmpty();
+
+        // An edit of a live listing is compared too.
+        User third = user(Role.OWNER);
+        UUID edited = live(third, Map.of());
+        assertThat(openFlags(edited)).isEmpty();
+        assertThat(http.put().uri("/api/v1/properties/{id}", edited).header("Authorization", third.token())
+                .body(body(withLink)).retrieve().toBodilessEntity().getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(openFlags(edited)).containsExactly("DUPLICATE_PHOTO");
+
+        // Neither the seller's own photo on their next listing, nor one from a listing that is no longer live.
+        for (UUID closing : List.of(copy, edited)) {
+            jdbc.update("UPDATE properties SET status = 'ARCHIVED' WHERE id = ?", closing);
+        }
+        assertThat(status(first, original, "ARCHIVED").getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(openFlags(live(first, withLink))).isEmpty();
+        jdbc.update("UPDATE properties SET status = 'ARCHIVED' WHERE owner_id = ?", first.id());
+        assertThat(openFlags(live(user(Role.OWNER), withLink))).isEmpty();
+    }
+
     @Test
     void anOutlierPriceIsAWarningTheSellerConfirms() {
         STATS.set("{\"count\":6,\"median\":52000,\"p10\":40000,\"p90\":70000}");
@@ -367,7 +399,8 @@ class PublishChecksIT {
                 Map.entry("price", 40000), Map.entry("bedrooms", 2), Map.entry("bathrooms", 2),
                 Map.entry("carpetAreaSqft", 900), Map.entry("city", "Bengaluru"), Map.entry("state", "Karnataka"),
                 Map.entry("latitude", 12.97), Map.entry("longitude", 77.59),
-                Map.entry("images", List.of(Map.of("url", "https://cdn.test/1.jpg")))));
+                // Each listing its own photo: the same link on two sellers' listings is a flagged copy.
+                Map.entry("images", List.of(Map.of("url", "https://cdn.test/" + UUID.randomUUID() + ".jpg")))));
         body.putAll(overrides);
         return body;
     }

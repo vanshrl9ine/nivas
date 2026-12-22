@@ -14,6 +14,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import com.nivas.catalog.domain.Property;
+import com.nivas.catalog.domain.PropertyImage;
 import com.nivas.common.exception.ApiException;
 import com.nivas.common.exception.ValidationException;
 import com.nivas.common.text.ContactDetails;
@@ -30,7 +31,8 @@ import com.nivas.moderation.ListingFlags;
  *       {@code duplicate_own_listing};</li>
  *   <li>another seller's live listing in the same city with a near-identical
  *       description (SimHash, Hamming at most 3, descriptions of 200
- *       characters or more) or photo (dHash, Hamming at most 6): published and
+ *       characters or more) or photo (dHash, Hamming at most 6; for a pasted
+ *       link, the same link): published and
  *       flagged {@code DUPLICATE_TEXT} / {@code DUPLICATE_PHOTO};</li>
  *   <li>a price under 30 % or over 300 % of the locality median for that BHK
  *       and type, with at least 5 comparables: a warning the seller confirms,
@@ -97,19 +99,6 @@ public class PublishChecks {
         }
     }
 
-    /**
-     * The same checks for a moderator putting a listing back live (restore, or
-     * dismissing the reports that hid it): a seller may have edited it while it
-     * was held or taken down. A refusal is a 409 naming the checks.
-     */
-    public void requireAllowedToRestore(Property property) {
-        try {
-            requireAllowed(property);
-        } catch (ValidationException e) {
-            throw new RestoreBlocked(e.getErrors());
-        }
-    }
-
     private boolean hasOwnTwin(Property property) {
         if (property.getLocality() == null || property.getPrice() == null) {
             return false;
@@ -156,9 +145,31 @@ public class PublishChecks {
                   AND p.owner_id <> ? AND p.status = 'ACTIVE'
                 LIMIT 3
                 """, String.class, NEAR_PHOTO, property.getId(), property.getOwnerId());
+        if (photoRefs.isEmpty()) {
+            photoRefs = pastedFromOthers(property);
+        }
         if (!photoRefs.isEmpty()) {
             flags.raiseOnce(property.getId(), "DUPLICATE_PHOTO", detail("Photo close to", photoRefs), at);
         }
+    }
+
+    /**
+     * W3-QA1-BE1-2: a pasted link is never downloaded, so it has no hash. The
+     * same link on another seller's live listing, pasted or uploaded there, is
+     * the same photo.
+     */
+    private List<String> pastedFromOthers(Property property) {
+        String[] pasted = property.getImages().stream().filter(image -> image.getMediaId() == null)
+                .map(PropertyImage::getUrl).distinct().toArray(String[]::new);
+        if (pasted.length == 0) {
+            return List.of();
+        }
+        return jdbc.queryForList("""
+                SELECT DISTINCT coalesce(p.public_ref, p.id::text) FROM property_images i
+                JOIN properties p ON p.id = i.property_id
+                WHERE i.url = ANY (?) AND p.owner_id <> ? AND p.status = 'ACTIVE'
+                LIMIT 3
+                """, String.class, pasted, property.getOwnerId());
     }
 
     /** Listings saved before the hash existed get it on first comparison. */

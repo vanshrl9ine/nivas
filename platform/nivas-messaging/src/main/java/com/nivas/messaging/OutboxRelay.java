@@ -3,6 +3,8 @@ package com.nivas.messaging;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.Period;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -37,6 +39,8 @@ public class OutboxRelay {
     private static final int MAX_ATTEMPTS = 5;
     private static final Duration SEND_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration RETENTION = Duration.ofDays(7);
+    /** The privacy policy's limit: a parked event can carry a name, a phone number or a message. */
+    private static final Period FAILED_RETENTION = Period.ofMonths(24);
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
@@ -120,6 +124,17 @@ public class OutboxRelay {
                 Timestamp.from(Instant.now().minus(RETENTION)));
         if (deleted > 0) {
             log.info("Purged {} published outbox events older than {} days", deleted, RETENTION.toDays());
+        }
+    }
+
+    /** Drops events parked as FAILED that nobody replayed; PENDING ones are never dropped. */
+    @Scheduled(cron = "${nivas.outbox.cleanup-cron:0 15 3 * * *}")
+    public void purgeFailed() {
+        int deleted = jdbc.update("DELETE FROM outbox_events WHERE status = 'FAILED' AND created_at < ?",
+                Timestamp.from(Instant.now().atZone(ZoneOffset.UTC).minus(FAILED_RETENTION).toInstant()));
+        if (deleted > 0) {
+            log.warn("Purged {} outbox events that were never published, parked over {} months ago", deleted,
+                    FAILED_RETENTION.toTotalMonths());
         }
     }
 

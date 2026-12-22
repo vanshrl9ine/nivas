@@ -54,7 +54,14 @@ round-1 data. Nothing here is needed on a fresh database.
    curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "$API/api/v1/admin/users/republish"
    ```
 
-   It answers `{"published": <n>}`; running it again is harmless.
+   It answers `{"published": <n>}`; running it again is harmless. It also marks
+   every disabled seller in `seller_profiles.enabled` and archives whatever they
+   still have open. Listing's V16 marks only those whose listings were archived
+   when they were disabled, so run this after V16 is deployed.
+   It also makes engagement and notification delete what they still hold for
+   accounts that were deleted before `UserChanged` carried `deleted`. Run it
+   again if a deleted account's event is ever parked on `nivas.user.v1.DLT`: a
+   parked event means that person's saved data was not deleted.
 
 3. **Rebuild the search index.** Search also learns the refs, slugs and
    canonical cities from a rebuild. Sign in as an ADMIN

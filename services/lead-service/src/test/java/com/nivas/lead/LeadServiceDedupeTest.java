@@ -58,7 +58,7 @@ class LeadServiceDedupeTest {
         when(listings.findById(listingId)).thenReturn(Optional.of(listing));
         when(leads.saveAndFlush(any(Lead.class))).thenAnswer(inv -> inv.getArgument(0));
         service = new LeadService(leads, directory, listings, events, mock(JdbcTemplate.class), tx,
-                new LeadProperties(null, Duration.ofHours(24), null, null), Clock.fixed(NOW, ZoneOffset.UTC));
+                new LeadProperties(null, Duration.ofHours(24), null, null, null), Clock.fixed(NOW, ZoneOffset.UTC));
         service.notes(notes);
     }
 

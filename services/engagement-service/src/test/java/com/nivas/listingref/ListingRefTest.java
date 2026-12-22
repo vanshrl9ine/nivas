@@ -47,12 +47,11 @@ class ListingRefTest {
     @DisplayName("first-seen-active is set once and never moves")
     void firstSeenActiveIsSticky() {
         ListingRef ref = new ListingRef(id);
-        ref.apply(snapshot(with(listing(id), "version", 1, "status", "PENDING_REVIEW")), NOW);
-        assertThat(ref.hasBeenSeenActive()).isFalse();
+        ref.apply(snapshot(with(listing(id), "version", 1, "status", "ACTIVE")), NOW);
+        assertThat(ref.hasBeenSeenActive()).as("storing a snapshot is not the news of it").isFalse();
 
-        ref.apply(snapshot(with(listing(id), "version", 2, "status", "ACTIVE")), NOW);
-        ref.apply(snapshot(with(listing(id), "version", 3, "status", "EXPIRED")), NOW.plusSeconds(60));
-        ref.apply(snapshot(with(listing(id), "version", 4, "status", "ACTIVE")), NOW.plusSeconds(120));
+        ref.markSeenActive(NOW);
+        ref.markSeenActive(NOW.plusSeconds(120));
 
         assertThat(ref.getFirstSeenActiveAt()).isEqualTo(NOW);
     }

@@ -340,6 +340,7 @@ class AuthServiceTest {
         assertThat(changed.email()).isNull();
         assertThat(changed.phone()).isNull();
         assertThat(changed.phoneVerified()).isFalse();
+        assertThat(changed.deleted()).isTrue();
         assertThat(changed.toString()).doesNotContain("asha@example.test", "9812300001", "Asha");
 
         // Once deleted, there is nothing left to delete.
@@ -375,6 +376,7 @@ class AuthServiceTest {
         assertThat(changed.emailVerified()).isFalse();
         assertThat(changed.enabled()).isFalse();
         assertThat(changed.role()).isEqualTo(Role.AGENT);
+        assertThat(changed.deleted()).as("a deactivation deletes nothing").isFalse();
     }
 
     @Test

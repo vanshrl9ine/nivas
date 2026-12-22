@@ -433,6 +433,7 @@ stateDiagram-v2
     PENDING --> PENDING: send failed, attempts++
     PENDING --> FAILED: attempts reached 5
     PUBLISHED --> [*]: deleted after 7 days
+    FAILED --> [*]: deleted after 24 months
 ```
 
 ### Delivery guarantee: at-least-once, not exactly-once
@@ -502,7 +503,8 @@ and does not need to be.
 
 - At-least-once means every consumer must be idempotent, forever.
 - Extra latency (poll interval + Kafka + projection).
-- The outbox table needs housekeeping — published rows are deleted after 7 days.
+- The outbox table needs housekeeping — published rows are deleted after 7 days,
+  rows parked as FAILED after 24 months.
 - More operational surface: the backlog gauge exists because a stuck relay is
   otherwise invisible.
 

@@ -322,6 +322,7 @@ services:
       # The price outlier check reads search-service's price stats (BE1-18).
       NIVAS_SEARCH_URL: "http://search-service:8083"
       NIVAS_IDENTITY_URL: "http://identity-service:8081"
+      NIVAS_MONETIZATION_URL: "http://monetization-service:8086"
       NIVAS_DB_URL: "jdbc:postgresql://postgres:5432/listing"
       # Passed through only when set (shell or --env-file); unset keeps the service default.
       NIVAS_ENV: ${NIVAS_ENV:-local}

@@ -44,14 +44,44 @@ public class ListingReplica {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public Applied apply(ListingSnapshot snapshot) {
+        repository.lock(lockKey(snapshot.id()));
         ListingRef ref = repository.findById(snapshot.id()).orElseGet(() -> new ListingRef(snapshot.id()));
-        boolean wasSeenActive = ref.hasBeenSeenActive();
         java.math.BigDecimal before = ref.getPrice();
-        if (!ref.apply(snapshot, clock.instant())) {
-            return new Applied(ref, false, false, before);
+        boolean changed = ref.apply(snapshot, clock.instant());
+        // Not only when changed: learn() may already have stored this very version, and that is not the listing
+        // going live, so this event is still the first news of it.
+        boolean becameActive = snapshot.status() == PropertyStatus.ACTIVE && ref.isActive()
+                && !ref.hasBeenSeenActive();
+        if (becameActive) {
+            ref.markSeenActive(clock.instant());
         }
+        if (changed || becameActive) {
+            repository.save(ref);
+        }
+        return new Applied(ref, changed, becameActive, before);
+    }
+
+    /**
+     * Stores a listing read directly from listing-service because its events
+     * have not arrived yet, so it renders at once. A listing already in the
+     * replica is left alone: its events are on their way and also drive the
+     * alerts, which a write here would pre-empt. For the same reason this never
+     * counts as the listing going live.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void learn(ListingSnapshot snapshot) {
+        repository.lock(lockKey(snapshot.id()));
+        if (repository.existsById(snapshot.id())) {
+            return;
+        }
+        ListingRef ref = new ListingRef(snapshot.id());
+        ref.apply(snapshot, clock.instant());
         repository.save(ref);
-        return new Applied(ref, true, !wasSeenActive && ref.isActive(), before);
+    }
+
+    /** One lock per listing. A collision only makes two listings' writes take turns. */
+    private static long lockKey(UUID id) {
+        return id.getMostSignificantBits() ^ id.getLeastSignificantBits();
     }
 
     /**

@@ -8,6 +8,7 @@ import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
@@ -77,8 +78,30 @@ class BackfillMigrationIT {
                 WHERE title = 'Fixture listing 3'
                 """);
 
+        // V16: a disabled seller, one who only typed the same reason, and a disabled one with nothing to show it.
+        seller("Disabled", null, "Fixture listing 5");
+        seller("Typed it", "+919800000009", "Fixture listing 15");
+        seller("Not found", null, null);
+
         Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
                 .locations(LOCATIONS).load().migrate();
+    }
+
+    private static void seller(String name, String phone, String archivedListing) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO seller_profiles (user_id, full_name, phone, role, source_version, seller_type) "
+                + "VALUES (?, ?, ?, 'OWNER', 1, 'OWNER')", id, name, phone);
+        if (archivedListing != null) {
+            assertThat(jdbc.update("UPDATE properties SET owner_id = ?, closed_reason = 'SELLER_DISABLED' "
+                    + "WHERE title = ? AND status = 'ARCHIVED'", id, archivedListing)).isEqualTo(1);
+        }
+    }
+
+    /** V16 marks only the sellers it can prove disabled; the user republish sets the rest. */
+    @Test
+    void sellersArchivedAsDisabledAreMarkedDisabled() {
+        assertThat(jdbc.queryForList("SELECT full_name FROM seller_profiles WHERE NOT enabled", String.class))
+                .containsExactly("Disabled");
     }
 
     /** BE1-16: existing owners' addresses become private, agents' public; F-46 fields take today's behaviour. */

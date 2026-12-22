@@ -91,11 +91,12 @@ caller degrades as listed.
 | search → monetization | `GET /internal/placements/live?surface&scope` | Promoted serving and home pages | 300 ms timeout and circuit breaker; slots empty |
 | engagement → search | `POST /internal/search` | Matching homes for saved-search alerts | Alert run retried next cycle |
 | engagement → search | `POST /internal/search/promoted` | The alert's sponsored home (ALERT_EMAIL) | Alert goes out without the sponsor |
-| engagement → listing | `GET /internal/listings/{id}`, `GET /internal/localities/{slug}` | Replica miss; locality reviews | Falls back to the replica, or 503 |
+| engagement → listing | `GET /internal/listings/{id}`, `GET /internal/localities/{slug}` | A save of a listing the replica does not have, or still has as a draft; locality reviews | Falls back to the replica (an unknown id is saved, a draft is 404), or 503 |
 | lead → listing | `GET /internal/listings/{id}/contact` | Owner, status, contact preference and address for a reveal (§3.13) | Reveal 503 `temporarily_unavailable` (fails closed) |
 | lead → listing | `GET /internal/listings/{id}` | Replica miss on an enquiry | 503 |
 | listing → search | `GET /internal/search/price-stats` | F-26 price outlier check | Check skipped |
 | listing → identity | `GET /internal/users/{id}/phone-verification` | A reporter whose replica row says "unverified" (W3-QA1-BE1-1, DEC-108 b, DEC-109 a); 500 ms | The replica's answer stands: the report counts as unverified |
+| listing → monetization | `GET /internal/entitlements/{userId}` | A publish the replica would refuse because the plan is full: the seller may have just bought one (W3-QA1-BE1-3); 500 ms | The replica's answer stands: 409 `plan_limit_reached` |
 | monetization → listing | `GET /internal/listings/{id}` | A boost bought seconds after publishing, before the replica caught up | Checkout 409 or 503 |
 | monetization → analytics | `GET /internal/analytics/placements/stats` | The seller's placement report | "Figures temporarily unavailable" |
 | identity → otp, lead → otp | `POST /internal/otp/send`, `POST /internal/otp/verify` | Sign-in, phone verification, lead OTP | 503 `sms_unavailable` |
@@ -120,7 +121,7 @@ per-aggregate order; consumers ignore unknown fields (`EventCodec`,
 | --- | --- | --- | --- | --- |
 | `nivas.listing.v1` | listing id | `listing.changed` (`ListingSnapshot`, the public projection: a PRIVATE address has no street line and 2-dp coordinates) | listing | search, lead, engagement, monetization, analytics |
 | `nivas.listing-views.v1` | listing id | `listing.viewed` | listing | search (trending), analytics, engagement (recently viewed) |
-| `nivas.user.v1` | user id | `user.registered`, `user.updated` (`UserChanged`, including `enabled` and `emailVerified`) | identity | listing, lead, engagement, notification |
+| `nivas.user.v1` | user id | `user.registered`, `user.updated` (`UserChanged`, including `enabled` and `emailVerified`; `deleted` once the owner deleted the account, on which engagement deletes the saved data and notification the messages and preferences, while an admin deactivation is `enabled=false` only and deletes nothing) | identity | listing, lead, engagement, notification |
 | `nivas.lead.v1` | lead id | `lead.created`, `lead.updated` (`LeadEvent`, with `source` ENQUIRY or CONTACT_REVEAL, `phoneVerified`, `promotionToken`) | lead | analytics |
 | `nivas.billing.v1` | user id | `billing.order-paid`, `billing.entitlement-changed` | monetization | listing (quota) |
 | `nivas.notification.v1` | recipient id | `notification.requested` (commands: template id, channel, params, dedupe key) | identity, listing, lead, engagement, monetization, analytics | notification |
@@ -139,13 +140,13 @@ migrations.
 
 | Service | Migrations (round 1 → round 2) |
 | --- | --- |
-| listing | V1 schema · V2 localities · V3 entitlement versions · V4 deferrable image positions · V5 expiry reminders · V6 cities, place slugs, aliases · V7 public ref, listing number, closed time · V7_1 ref backfill (Java) · V7_2 seller profile fields · V7_3 sitemap index · V8 verified reset · V9 reports · V10 media uploads · V11 moderation · V12 privacy and RERA (`address_visibility`, `contact_preference`, `conquest_opt_out`, PIN prefixes) · V13 Jaipur · V13_1 server-side GA `listing_published` · V14 description SimHash (publish checks) |
+| listing | V1 schema · V2 localities · V3 entitlement versions · V4 deferrable image positions · V5 expiry reminders · V6 cities, place slugs, aliases · V7 public ref, listing number, closed time · V7_1 ref backfill (Java) · V7_2 seller profile fields · V7_3 sitemap index · V8 verified reset · V9 reports · V10 media uploads · V11 moderation · V12 privacy and RERA (`address_visibility`, `contact_preference`, `conquest_opt_out`, PIN prefixes) · V13 Jaipur · V13_1 server-side GA `listing_published` · V14 description SimHash (publish checks) · V15 status before a takedown, photo link index · V16 disabled sellers |
 | monetization | V1 schema · V2 refunds · V3 entitlement versions · V4 verified-only webhook event ids · V5 launch catalogue · V6 scope keys to slugs · V7 placement release and credit notes · V8 checkout idempotency · V9 gateway order fields and expiry · V10 placement moves · V11 billing details and GST · V12 billing notices · V13 GA purchases · V14 order closure and admin audit · V15 review-hold pauses |
 | analytics | V1 schema · V2 lead versions · V3 promotion counts (`promotion_seen`, `placement_daily`) · V4 listing status days · V5 weekly digest |
-| lead | V1 schema · V2 scoped idempotency keys · V3 user contacts · V4 contact reveals · V5 lead source and attribution · V6 enquiry notes · V7 listing ref for display |
+| lead | V1 schema · V2 scoped idempotency keys · V3 user contacts · V4 contact reveals · V5 lead source and attribution · V6 enquiry notes · V7 listing ref for display · V8 retention indexes |
 | identity | V1 schema · V2 password reset · V3 admin audit · V4 account deletion · V5 email verification and profile |
-| notification | V1 schema · V2 SMS provider status · V3 DEAD deliveries · V4 notification preferences · V5 WhatsApp channel |
-| engagement | V1 schema · V1_1 rename NONE frequencies · V2 alert frequency and channels · V3 alert sponsor exposures · V4 alert lease · V5 listing slug · V6 shortlist price alerts |
+| notification | V1 schema · V2 SMS provider status · V3 DEAD deliveries · V4 notification preferences · V5 WhatsApp channel · V6 delivery retention index · V7 deleted recipients |
+| engagement | V1 schema · V1_1 rename NONE frequencies · V2 alert frequency and channels · V3 alert sponsor exposures · V4 alert lease · V5 listing slug · V6 shortlist price alerts · V7 deleted users |
 
 search, otp and the gateway have no database. The search index is rebuilt from
 listing (`docs/runbooks/search-reindex.md`); round-1 data needs the one-off
@@ -262,7 +263,7 @@ reads; re-run it when a service gains a variable:
 | identity | `NIVAS_SIGNING_KEY`, `NIVAS_SIGNING_KEY_ID`, `NIVAS_CLIENT_<SERVICE>` (`{bcrypt}` hashes), `NIVAS_ADMIN_EMAILS` (optional), `NIVAS_ADMIN_REQUIRE_VERIFIED_EMAIL` (true), `NIVAS_OTP_URL`, `NIVAS_LOGIN_FAILURES_PER_ACCOUNT` (10), `NIVAS_LOGIN_FAILURES_PER_IP` (50), `NIVAS_REGISTER_PER_IP_HOUR` (20) |
 | every service calling another | `NIVAS_CLIENT_SECRET`, `NIVAS_TOKEN_URI`, `NIVAS_JWKS_URI` |
 | otp | `NIVAS_OTP_PEPPER`, `NIVAS_NOTIFICATION_URL` (synchronous OTP send; default `http://localhost:8088`, not checked by the guard: unset in production, every code answers 503 `sms_unavailable`) |
-| listing | `NIVAS_SEARCH_URL` (F-26 price-outlier check; default `http://localhost:8083`; unreachable means the check is silently skipped), `NIVAS_IDENTITY_URL` (identity's phone check for reporters, DEC-108 b; default `http://localhost:8081`; unreachable = not verified, so reports from just-verified reporters do not count towards auto-hide), `NIVAS_MEDIA_UPLOADS_ENABLED`, `NIVAS_MEDIA_S3_ENDPOINT/PRESIGN_ENDPOINT/REGION/PATH_STYLE/ACCESS_KEY/SECRET_KEY`, `NIVAS_MEDIA_BUCKET_UPLOADS`, `NIVAS_MEDIA_BUCKET_PUBLIC`, `NIVAS_MEDIA_BASE_URL`, `NIVAS_MEDIA_ORPHAN_TTL`, `NIVAS_IMAGE_URL_HOSTS`, `NIVAS_RERA_REQUIRED_STATES`, `NIVAS_REPORT_ACK_SLA`, `NIVAS_GA_MP_ENABLED`, `NIVAS_GA_MEASUREMENT_ID`, `NIVAS_GA_API_SECRET`, `NIVAS_GA_MP_BASE_URL` |
+| listing | `NIVAS_SEARCH_URL` (F-26 price-outlier check; default `http://localhost:8083`; unreachable means the check is silently skipped), `NIVAS_IDENTITY_URL` (identity's phone check for reporters, DEC-108 b; default `http://localhost:8081`; unreachable = not verified, so reports from just-verified reporters do not count towards auto-hide), `NIVAS_MONETIZATION_URL` (the seller's plan before a publish is refused as over the limit; default `http://localhost:8086`; unreachable = refused until the purchase event arrives), `NIVAS_MEDIA_UPLOADS_ENABLED`, `NIVAS_MEDIA_S3_ENDPOINT/PRESIGN_ENDPOINT/REGION/PATH_STYLE/ACCESS_KEY/SECRET_KEY`, `NIVAS_MEDIA_BUCKET_UPLOADS`, `NIVAS_MEDIA_BUCKET_PUBLIC`, `NIVAS_MEDIA_BASE_URL`, `NIVAS_MEDIA_ORPHAN_TTL`, `NIVAS_IMAGE_URL_HOSTS`, `NIVAS_RERA_REQUIRED_STATES`, `NIVAS_REPORT_ACK_SLA`, `NIVAS_GA_MP_ENABLED`, `NIVAS_GA_MEASUREMENT_ID`, `NIVAS_GA_API_SECRET`, `NIVAS_GA_MP_BASE_URL` |
 | search | `NIVAS_ES_URIS`, `NIVAS_LISTING_URL`, `NIVAS_MONETIZATION_URL`, `NIVAS_PROMOTION_TOKEN_SECRET` (+ `_PREVIOUS`), `NIVAS_TRENDING_MIN_VIEWS` (20), `NIVAS_TRENDING_MIN_LISTINGS` (4), `NIVAS_PROMOTED_TIMEOUT` (PT0.3S), `NIVAS_PROMOTED_PLACEMENT_CACHE_TTL` (PT30S), `NIVAS_PLACES_REFRESH` (PT5M) |
 | analytics | `NIVAS_PROMOTION_TOKEN_SECRET` (+ `_PREVIOUS`), `NIVAS_PROMOTION_IP_EVENTS_PER_MINUTE` (120), `NIVAS_WEEKLY_DIGEST_ENABLED` (true), `NIVAS_WEEKLY_DIGEST_CRON` (Monday 09:00 IST) |
 | lead | `NIVAS_LISTING_URL`, `NIVAS_OTP_URL`, `NIVAS_IDENTITY_URL` (the phone-verified check before a reveal or enquiry) — each defaults to localhost, and with `NIVAS_ENV=production` lead refuses to start while any of the three points at localhost, 127.x, `[::1]` or 0.0.0.0; `NIVAS_LEAD_PHONE_CHECK_TIMEOUT` (1s; identity's answer, after which the check fails closed), `NIVAS_LEAD_PHONE_CHECK_REPLICA_WAIT` (2s; how long lead waits for its own copy to catch up after identity says verified, then answers 503 `temporarily_unavailable`), `NIVAS_LEAD_VERIFY_SECRET` (+ `_PREVIOUS`), `NIVAS_LEAD_OTP_REQUIRED` (false), `NIVAS_SMS_PROVIDER` (read to tell whether phone OTP can work) |
@@ -417,6 +418,15 @@ new decision.
   client id, and only when the browser sent it with analytics consent.
   Promotion counts hold a random page-view id for 48 h and nothing else about
   the viewer.
+- **Enquiries and records of numbers shown are deleted after 24 months**, as the
+  website's privacy policy says. A daily job in lead-service deletes leads (with
+  their notes) 24 months after they were made and `contact_reveals` 24 months
+  after the number was last shown (`nivas.lead.retention`); one in
+  notification-service deletes every delivery of that age with its in-app item
+  (`nivas.notification.retention`), because lead alerts repeat the buyer's name,
+  phone and message. Outbox events parked as FAILED go at the same age. A lead
+  leaves the seller's CRM, export and reminders with its row; analytics keeps
+  its counts (`lead_facts` has ids, status and times only).
 
 ## Payments lifecycle
 
@@ -477,7 +487,9 @@ PENDING ──captured──▶ PAID
      (reveal and enquiry phone check, DEC-109): identity unreachable = not
      verified, so a just-verified user's report does not count and their
      reveal is refused;
-   - `NIVAS_SEARCH_URL` for listing (the price-outlier check is skipped).
+   - `NIVAS_SEARCH_URL` for listing (the price-outlier check is skipped);
+   - `NIVAS_MONETIZATION_URL` for listing (a publish within a second of buying
+     a plan is refused).
 2. **Kafka topics**, including `nivas.promotion.v1` if the cluster does not
    auto-create (OPS-4).
 3. **Deploy and migrate**: every service applies its own migrations on start;

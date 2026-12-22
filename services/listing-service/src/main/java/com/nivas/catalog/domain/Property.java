@@ -213,6 +213,18 @@ public class Property extends AuditableEntity {
     private String takedownReason;
 
     /**
+     * What a restore goes back to: the status the listing had when a moderator
+     * took it down, and its {@link #closedReason} then. Null when it is not taken
+     * down, or was before this was recorded.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "taken_down_from", length = 20)
+    private PropertyStatus takenDownFrom;
+
+    @Column(name = "taken_down_closed_reason", length = 32)
+    private String takenDownClosedReason;
+
+    /**
      * The permanent public reference in the web URL ({@code /properties/{slug}-{ref}}).
      * Assigned once and never changed: the slug may change with the listing, the
      * ref is what identifies it.
@@ -408,6 +420,10 @@ public class Property extends AuditableEntity {
      * cannot bring it back: ARCHIVED is final for them.
      */
     public void takeDown(String reasonCode, Instant at) {
+        if (this.takedownReason == null) { // a second takedown must not record the first one's ARCHIVED
+            this.takenDownFrom = statusOnRestore();
+            this.takenDownClosedReason = this.closedReason;
+        }
         this.status = PropertyStatus.ARCHIVED;
         this.closedReason = "TAKEN_DOWN";
         if (this.closedAt == null) {
@@ -435,21 +451,42 @@ public class Property extends AuditableEntity {
     }
 
     /**
-     * A moderator puts the listing back live (BE1-15), whatever state it was
-     * left in: held by reports or taken down. A listing whose period ran out
+     * Where {@link #restore} would put the listing (B1-W2-9). Live if it was live
+     * when it was taken down or hidden by reports; otherwise what it was, so a
+     * SOLD home does not come back to search. A seller may also close or
+     * withdraw a listing while it is hidden, and that stands.
+     */
+    public PropertyStatus statusOnRestore() {
+        if (takedownReason != null) {
+            return takenDownFrom == null ? PropertyStatus.ACTIVE : takenDownFrom;
+        }
+        return isHeldForReview() && status == PropertyStatus.PENDING_REVIEW ? PropertyStatus.ACTIVE : status;
+    }
+
+    /**
+     * A moderator undoes a takedown or a hold (BE1-15): the listing returns to
+     * {@link #statusOnRestore}. One that goes live and whose period ran out
      * meanwhile gets a fresh one, as a repost would.
      */
     public void restore(java.time.Duration activePeriod, Instant at) {
-        this.status = PropertyStatus.ACTIVE;
-        this.closedAt = null;
-        this.closedReason = null;
-        this.takedownReason = null;
-        this.heldForReviewAt = null;
-        if (this.publishedAt == null) {
-            this.publishedAt = at;
+        this.status = statusOnRestore();
+        if (!CLOSED.contains(this.status)) {
+            this.closedAt = null;
+            this.closedReason = null;
+        } else if (this.takedownReason != null) {
+            this.closedReason = this.takenDownClosedReason; // closedAt still says when it first closed
         }
-        if (this.expiresAt == null || !this.expiresAt.isAfter(at)) {
-            this.expiresAt = at.plus(activePeriod);
+        this.takedownReason = null;
+        this.takenDownFrom = null;
+        this.takenDownClosedReason = null;
+        this.heldForReviewAt = null;
+        if (this.status == PropertyStatus.ACTIVE) {
+            if (this.publishedAt == null) {
+                this.publishedAt = at;
+            }
+            if (this.expiresAt == null || !this.expiresAt.isAfter(at)) {
+                this.expiresAt = at.plus(activePeriod);
+            }
         }
         this.searchRelevantVersion = true;
     }

@@ -9,6 +9,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -97,6 +98,21 @@ public interface LeadRepository extends JpaRepository<Lead, UUID> {
             SELECT new com.nivas.lead.crm.LeadStatsRow(l.status, l.createdAt, l.firstRespondedAt)
             FROM Lead l WHERE l.listing.ownerId = :ownerId AND l.createdAt >= :since""")
     List<LeadStatsRow> statsRows(@Param("ownerId") UUID ownerId, @Param("since") Instant since);
+
+    /**
+     * Deletes up to {@code limit} leads created before {@code cutoff}, oldest
+     * first. Their notes go with them (ON DELETE CASCADE).
+     *
+     * @return how many were deleted
+     */
+    @Modifying
+    @Query(value = """
+            DELETE FROM leads WHERE id = ANY (ARRAY(
+                SELECT id FROM leads WHERE created_at < :cutoff
+                ORDER BY created_at
+                LIMIT :limit
+                FOR UPDATE SKIP LOCKED))""", nativeQuery = true)
+    int deleteCreatedBefore(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
 
     long countByListingIdAndStatus(UUID listingId, LeadStatus status);
 }

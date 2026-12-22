@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,6 +26,7 @@ import com.nivas.shortlist.domain.Shortlist;
 import com.nivas.shortlist.dto.ShortlistDtos.ComparisonResponse;
 import com.nivas.shortlist.dto.ShortlistDtos.ComparisonRow;
 import com.nivas.shortlist.dto.ShortlistDtos.SavedListing;
+import com.nivas.users.DeletedUsers;
 
 /**
  * A buyer's own list, and the comparison built from it.
@@ -41,13 +43,15 @@ public class ShortlistService {
     private final ShortlistRepository repository;
     private final ListingReplica replica;
     private final ListingClient listingClient;
+    private final DeletedUsers deletedUsers;
     private final TransactionTemplate tx;
 
     public ShortlistService(ShortlistRepository repository, ListingReplica replica, ListingClient listingClient,
-            PlatformTransactionManager transactionManager) {
+            DeletedUsers deletedUsers, PlatformTransactionManager transactionManager) {
         this.repository = repository;
         this.replica = replica;
         this.listingClient = listingClient;
+        this.deletedUsers = deletedUsers;
         this.tx = new TransactionTemplate(transactionManager);
     }
 
@@ -58,33 +62,35 @@ public class ShortlistService {
      * flaky connection, must not produce two rows or a 409 the UI has to explain.
      *
      * <p>The monolith's foreign key refused an id that was not a listing. Here the
-     * replica answers that, and when it has never heard of the id — a listing
-     * published a moment ago — listing-service is asked once and the answer is
-     * folded into the replica. If listing-service cannot be reached, the save is
-     * accepted anyway: refusing a buyer's heart because a dependency is having a
-     * bad minute is the wrong way round, and a bogus id merely renders as
-     * unavailable.
+     * replica answers that. It trails listing-service by about a second, so when
+     * it has never heard of the id, or still has the listing as a draft,
+     * listing-service is asked once: the listing may have been published a moment
+     * ago. If listing-service cannot be reached, an unknown id is accepted
+     * anyway: refusing a buyer's heart because a dependency is having a bad
+     * minute is the wrong way round, and a bogus id merely renders as
+     * unavailable. A known draft stays a 404.
      */
     public void save(UUID userId, UUID propertyId, String note) {
-        if (replica.knows(propertyId)) {
-            if (replica.isUnpublished(propertyId)) {
+        boolean known = replica.knows(propertyId);
+        if (!known || replica.isUnpublished(propertyId)) {
+            ListingClient.Lookup lookup = listingClient.snapshot(propertyId);
+            boolean published = lookup.snapshot().filter(s -> !ListingRef.isUnpublished(s.status())).isPresent();
+            if (!published && (known || lookup.answered())) {
                 // Same answer as listing-service gives for a draft: it does not exist yet.
                 throw NotFoundException.of("Listing", propertyId);
             }
-        } else {
-            ListingClient.Lookup lookup = listingClient.snapshot(propertyId);
-            if (lookup.answered() && lookup.snapshot().isEmpty()) {
-                throw NotFoundException.of("Listing", propertyId);
-            }
-            lookup.snapshot().ifPresent(snapshot -> tx.executeWithoutResult(status -> replica.apply(snapshot)));
-            if (lookup.snapshot().filter(snapshot -> ListingRef.isUnpublished(snapshot.status())).isPresent()) {
-                throw NotFoundException.of("Listing", propertyId);
-            }
+            lookup.snapshot().ifPresent(snapshot -> tx.executeWithoutResult(status -> replica.learn(snapshot)));
         }
-        tx.executeWithoutResult(status -> upsert(userId, propertyId, note));
+        try {
+            tx.executeWithoutResult(status -> upsert(userId, propertyId, note));
+        } catch (DataIntegrityViolationException e) {
+            // A double tap: the other request saved it between our read and our insert. This time it is found.
+            tx.executeWithoutResult(status -> upsert(userId, propertyId, note));
+        }
     }
 
     private void upsert(UUID userId, UUID propertyId, String note) {
+        deletedUsers.refuse(userId);
         repository.findByUserIdAndPropertyId(userId, propertyId)
                 .ifPresentOrElse(
                         existing -> {

@@ -12,11 +12,12 @@ import jakarta.persistence.Table;
  * listing-service's copy of what a seller has paid for.
  *
  * <p>monetization-service owns subscriptions; this row is a replica fed by
- * {@code billing.entitlement-changed}. Keeping it here means publishing a
- * listing never makes a synchronous call to billing: if billing is down,
- * sellers can still publish within the limits they already have.
+ * {@code billing.entitlement-changed}. Keeping it here means publishing within
+ * the limits held here never calls billing: if billing is down, sellers can
+ * still publish within the limits they already have.
  *
- * <p>The cost is a short lag after a purchase (ADR 0008). {@code asOf} keeps a
+ * <p>The cost is a short lag after a purchase (ADR 0008), so {@link ListingQuota}
+ * asks billing before it refuses. {@code asOf} keeps a
  * late, older event from overwriting a newer one.
  */
 @Entity

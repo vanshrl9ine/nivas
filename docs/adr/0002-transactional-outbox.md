@@ -61,7 +61,8 @@ single number that goes up the moment the pipeline breaks.
 - The relay holds row locks while publishing, so a Kafka stall blocks that batch.
   Batches are kept small and the send has a hard timeout.
 - `outbox_events` grows and needs pruning. A scheduled job drops published rows
-  after seven days; the hot query uses a partial index so the backlog scan stays
+  after seven days, and rows parked as FAILED after 24 months (they can carry
+  personal data); the hot query uses a partial index so the backlog scan stays
   proportional to pending work rather than to the full log.
 
 ## Alternatives considered
