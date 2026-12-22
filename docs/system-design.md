@@ -565,6 +565,28 @@ analyzer is the correct pairing.
 changing the synonym list then means reindexing everything. At search time,
 editing the list takes effect immediately.
 
+### Type-ahead places come from memory, not the index
+
+`GET /api/v1/search/suggest` answers two lists. `suggestions` are phrasings of
+live listings from the completion suggester. `places` are at most six cities and
+localities, matched in memory against the places directory (`PlaceSuggester`), so
+a keystroke costs no extra query and places still answer while Elasticsearch is
+down.
+
+- **Match:** the start of the name, or of any word in it, or of a city alias
+  (`bangalore`), blind to case and accents. From 4 characters, one wrong,
+  missing, extra or swapped letter is forgiven.
+- **Order:** the places of the city being searched, then exact, prefix, word
+  start, typo; then more live homes; then name.
+- **"2 bhk in kora":** when the whole text names no place, leading words are
+  dropped one at a time until the rest does. An ending needs 3 characters, and 6
+  before a typo in it is forgiven: "sale" is one letter from Saket.
+- **Counts** (`listings`) are one terms aggregation cached for 10 minutes. They
+  are null when Elasticsearch could not answer.
+
+`city` takes a slug, a name or an alias, for both lists. An unknown city is not
+an error.
+
 ### Filters must never score
 
 ```java
@@ -608,8 +630,8 @@ each one is *not* Postgres.
 
 ### (a) Cache-aside on listing detail
 
-TTLs are per-cache, not global: detail 10 min, search results 60 s, locality
-reference data 6 h. One global TTL is always wrong for something.
+TTLs are per-cache, not global: detail 10 min, search results 60 s, type-ahead
+place counts 10 min, locality reference data 6 h. One global TTL is always wrong for something.
 
 Two details worth knowing:
 

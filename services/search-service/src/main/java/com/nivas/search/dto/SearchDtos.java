@@ -411,9 +411,23 @@ public final class SearchDtos {
             long tookMillis) {
     }
 
-    public record SuggestionResponse(List<Suggestion> suggestions) {
+    public record SuggestionResponse(List<Suggestion> suggestions, List<Place> places) {
 
         public record Suggestion(String text, String propertyId, String city) {
+        }
+
+        /**
+         * A city or locality the typed text names.
+         *
+         * @param localitySlug global slug, the key of the {@code localitySlugs} filter; null for a city
+         * @param listings     live homes there; null when the count is not known
+         */
+        public record Place(PlaceType type, String name, String city, String citySlug, String localitySlug,
+                String localityUrlSlug, Long listings) {
+        }
+
+        public enum PlaceType {
+            LOCALITY, CITY
         }
     }
 }

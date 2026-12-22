@@ -1,6 +1,8 @@
 package com.nivas.search;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +26,8 @@ import org.springframework.stereotype.Service;
 
 import com.nivas.trending.TrendingViews;
 import com.nivas.contracts.listing.PropertyStatus;
+import com.nivas.places.PlacesClient;
+import com.nivas.search.SuggestCityScope.PlaceCounts;
 import com.nivas.search.document.PropertyDocument;
 import com.nivas.search.dto.SearchDtos.PropertySummary;
 import com.nivas.search.dto.SearchDtos.SuggestionResponse;
@@ -67,21 +71,57 @@ public class PropertyDiscoveryService {
      */
     static final int TRENDING_CANDIDATES = 500;
 
+    /** More localities than the directory will hold, so a place missing from the counts has no homes. */
+    private static final int MAX_COUNTED_PLACES = 10_000;
+
     private final ElasticsearchOperations operations;
     private final TrendingViews viewCounter;
     private final SuggestCityScope cityScope;
+    private final PlacesClient places;
+    private final PlaceSuggester placeSuggester;
 
     public PropertyDiscoveryService(ElasticsearchOperations operations, TrendingViews viewCounter,
-            SuggestCityScope cityScope) {
+            SuggestCityScope cityScope, PlacesClient places, PlaceSuggester placeSuggester) {
         this.operations = operations;
         this.viewCounter = viewCounter;
         this.cityScope = cityScope;
+        this.places = places;
+        this.placeSuggester = placeSuggester;
     }
 
     // -- type-ahead ----------------------------------------------------------
 
     /**
-     * Completion suggestions for a partial query.
+     * Completion suggestions for a partial query, and the places it names.
+     *
+     * <p>The places come from the directory in memory, so they still answer when
+     * Elasticsearch does not; only their counts are then unknown.
+     *
+     * @param city optional; a slug, name or alias
+     */
+    public SuggestionResponse suggest(String prefix, String city) {
+        if (prefix == null || prefix.isBlank()) {
+            return new SuggestionResponse(List.of(), List.of());
+        }
+        PlacesClient.City known = places.cachedKnownCity(city).orElse(null);
+
+        List<Suggestion> suggestions = List.of();
+        PlaceCounts counts = null;
+        try {
+            suggestions = completions(prefix, known == null ? city : known.name());
+            // After the completions, so an outage costs a keystroke one failed call, not two.
+            counts = cityScope.placeCounts();
+        } catch (RuntimeException ex) {
+            // A dropdown that fails should show less, not break the page the
+            // user is typing into.
+            log.warn("Suggestion lookup failed for prefix '{}'", prefix, ex);
+        }
+        return new SuggestionResponse(suggestions,
+                placeSuggester.suggest(prefix, known == null ? null : known.slug(), counts));
+    }
+
+    /**
+     * Phrasings of live listings that start with what was typed.
      *
      * <p>Uses the completion suggester rather than a prefix query on an
      * edge-ngram field. The suggester is backed by an in-memory FST built at
@@ -92,11 +132,7 @@ public class PropertyDiscoveryService {
      * @param city optional; scopes suggestions using the category context in the
      *             mapping, so typing in the Pune UI does not surface Delhi
      */
-    public SuggestionResponse suggest(String prefix, String city) {
-        if (prefix == null || prefix.isBlank()) {
-            return new SuggestionResponse(List.of());
-        }
-
+    private List<Suggestion> completions(String prefix, String city) {
         Suggester suggester = Suggester.of(s -> s
                 .suggesters(SUGGESTION_NAME, FieldSuggester.of(fs -> fs
                         .prefix(prefix.trim())
@@ -142,15 +178,7 @@ public class PropertyDiscoveryService {
                 .withMaxResults(0)
                 .build();
 
-        try {
-            SearchHits<PropertyDocument> hits = operations.search(query, PropertyDocument.class);
-            return new SuggestionResponse(readSuggestions(hits.getSuggest()));
-        } catch (RuntimeException ex) {
-            // A dropdown that fails should show nothing, not break the page the
-            // user is typing into.
-            log.warn("Suggestion lookup failed for prefix '{}'", prefix, ex);
-            return new SuggestionResponse(List.of());
-        }
+        return readSuggestions(operations.search(query, PropertyDocument.class).getSuggest());
     }
 
     /**
@@ -162,7 +190,7 @@ public class PropertyDiscoveryService {
      *
      * <p>Cached on a separate bean, not with {@code @Cacheable} here.
      * {@code @Cacheable} is applied by a proxy, and this is called from
-     * {@link #suggest} on {@code this}, so the annotation would be silently
+     * {@link #completions} on {@code this}, so the annotation would be silently
      * ignored and every keystroke would run the aggregation.
      */
     List<String> knownCities() {
@@ -170,26 +198,37 @@ public class PropertyDiscoveryService {
     }
 
     List<String> loadCityNames() {
-        SearchHits<PropertyDocument> hits = operations.search(
-                new NativeQueryBuilder()
-                        .withQuery(Query.of(q -> q.term(t -> t.field("status")
-                                .value(PropertyStatus.ACTIVE.name()))))
-                        .withAggregation("cities", Aggregation.of(a -> a.terms(t -> t.field("city").size(100))))
-                        .withMaxResults(0)
-                        .build(),
-                PropertyDocument.class);
+        return liveCounts(Map.of("city", 100)).get("city").keySet().stream().toList();
+    }
 
-        if (!hits.hasAggregations()
-                || !(hits.getAggregations() instanceof ElasticsearchAggregations container)) {
-            return List.of();
+    /** Live homes in every city and locality, for {@link SuggestCityScope} to cache. */
+    PlaceCounts loadPlaceCounts() {
+        Map<String, Map<String, Long>> counts = liveCounts(
+                Map.of("citySlug", MAX_COUNTED_PLACES, "localitySlug", MAX_COUNTED_PLACES));
+        return new PlaceCounts(counts.get("citySlug"), counts.get("localitySlug"));
+    }
+
+    /** Live listings per value of each field, most first; {@code fields} maps a field to how many values. */
+    private Map<String, Map<String, Long>> liveCounts(Map<String, Integer> fields) {
+        NativeQueryBuilder query = new NativeQueryBuilder()
+                .withQuery(Query.of(q -> q.term(t -> t.field("status").value(PropertyStatus.ACTIVE.name()))))
+                .withMaxResults(0);
+        fields.forEach((field, size) -> query.withAggregation(field,
+                Aggregation.of(a -> a.terms(t -> t.field(field).size(size)))));
+        SearchHits<PropertyDocument> hits = operations.search(query.build(), PropertyDocument.class);
+
+        Map<String, Map<String, Long>> counts = new HashMap<>();
+        for (String field : fields.keySet()) {
+            Map<String, Long> values = new LinkedHashMap<>();
+            if (hits.getAggregations() instanceof ElasticsearchAggregations container
+                    && container.get(field) instanceof ElasticsearchAggregation found
+                    && found.aggregation().getAggregate().isSterms()) {
+                found.aggregation().getAggregate().sterms().buckets().array()
+                        .forEach(bucket -> values.put(bucket.key().stringValue(), bucket.docCount()));
+            }
+            counts.put(field, values);
         }
-        ElasticsearchAggregation cities = container.get("cities");
-        if (cities == null || !cities.aggregation().getAggregate().isSterms()) {
-            return List.of();
-        }
-        return cities.aggregation().getAggregate().sterms().buckets().array().stream()
-                .map(bucket -> bucket.key().stringValue())
-                .toList();
+        return counts;
     }
 
     private List<Suggestion> readSuggestions(Suggest suggest) {

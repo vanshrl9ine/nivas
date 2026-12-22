@@ -336,7 +336,7 @@ system working, so those are excluded from the failure rate.
 | `GET` | `/api/v1/me/enquiries` | Enquiries the signed-in user has sent (listing, title, date) |
 | `GET` | `/api/v1/saved-searches` | Stored filters, each with a new-match count |
 | `POST` | `/api/v1/saved-searches` | Saves criteria; optional alerting |
-| `GET` | `/api/v1/search/suggest` | Type-ahead from the completion suggester |
+| `GET` | `/api/v1/search/suggest` | Type-ahead: `suggestions` from the completion suggester, `places` (cities and localities, with live homes) from the places directory in memory |
 | `GET` | `/api/v1/search/trending` | Today's most-viewed, from a Redis sorted set |
 | `GET` | `/api/v1/properties/{id}/similar` | More-like-this, narrowed by price and distance |
 | `GET` | `/api/v1/home` | The all-India home page, composed server-side |

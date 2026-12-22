@@ -82,17 +82,27 @@ public class PlacesClient {
     }
 
     /**
+     * {@link #knownCity} without any network call, for the type-ahead: it must
+     * not wait on another service while someone types. Empty before the first load.
+     */
+    public Optional<City> cachedKnownCity(String input) {
+        return activeCity(current.get(), input);
+    }
+
+    /**
      * The active city this slug, name or alias denotes, from the directory.
      * For search filters, where an unknown city simply matches nothing.
      */
     public Optional<City> knownCity(String input) {
-        String key = Slugs.slugify(input == null ? "" : input.trim());
-        Loaded loaded = key.isEmpty() ? null : refreshIfStale();
-        if (loaded == null) {
+        return input == null || input.isBlank() ? Optional.empty() : activeCity(refreshIfStale(), input);
+    }
+
+    private static Optional<City> activeCity(Loaded loaded, String input) {
+        String key = Slugs.slugify(input);
+        if (loaded == null || key.isEmpty()) {
             return Optional.empty();
         }
-        City city = loaded.find(input.trim(), key);
-        return city != null && city.active() ? Optional.of(city) : Optional.empty();
+        return Optional.ofNullable(loaded.find(input.trim(), key)).filter(City::active);
     }
 
     /**
