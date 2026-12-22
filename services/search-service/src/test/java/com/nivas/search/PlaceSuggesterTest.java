@@ -18,7 +18,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
+import org.springframework.data.elasticsearch.core.SearchHits;
 import org.springframework.data.elasticsearch.core.query.Query;
+import org.springframework.data.elasticsearch.core.suggest.response.CompletionSuggestion;
+import org.springframework.data.elasticsearch.core.suggest.response.Suggest;
 
 import com.nivas.places.PlacesClient;
 import com.nivas.places.PlacesClient.Alias;
@@ -63,7 +66,7 @@ class PlaceSuggesterTest {
                         locality("shimla", "mall-road", "Mall Road"),
                         locality("gone", "lost-road", "Lost Road")),
                 List.of(new Alias("bangalore", "bengaluru"), new Alias("blr", "bengaluru"),
-                        new Alias("bombay", "mumbai"), new Alias("simla", "shimla"))));
+                        new Alias("bombay", "mumbai"), new Alias("new-delhi", "delhi"), new Alias("simla", "shimla"))));
     }
 
     @ParameterizedTest(name = "[{0}] offers {1} first")
@@ -152,6 +155,44 @@ class PlaceSuggesterTest {
         assertThat(names(typed, null)).startsWith(first);
     }
 
+    @ParameterizedTest(name = "[{0}] offers only {1}")
+    @DisplayName("a locality followed by its city, whole or half typed, stays the locality")
+    @CsvSource(delimiter = '|', value = {
+            "koramangala, bengaluru | Koramangala",
+            "Koramangala Bangalore | Koramangala",
+            "koramangala b | Koramangala",
+            "koramangala ban | Koramangala",
+            "koramangla bangalore | Koramangala",
+            "hsr bangalore | HSR Layout",
+            "saket delhi | Saket",
+            "saket new del | Saket",
+            "andheri west mumbai | Andheri West",
+            "2 bhk in koramangala bengaluru | Koramangala",
+    })
+    void aLocalityFollowedByItsCity(String typed, String expected) {
+        assertThat(names(typed, null)).containsExactly(expected);
+    }
+
+    @ParameterizedTest(name = "[{0}] offers only {1}")
+    @DisplayName("other words before a city leave the city")
+    @CsvSource({
+            "2 bhk in bengaluru, Bengaluru",
+            "flats bengaluru, Bengaluru",
+            "flat for sale delhi, Delhi",
+            "saket pune, Pune",
+            "new delhi, Delhi",
+    })
+    void otherWordsBeforeACity(String typed, String expected) {
+        assertThat(names(typed, null)).containsExactly(expected);
+    }
+
+    @Test
+    void aShortTypoIsForgivenOnlyWhereAPlaceIsExpected() {
+        assertThat(names("2 bhk in sakt", null)).containsExactly("Saket");
+        assertThat(names("2 bhk near punr", null)).containsExactly("Pune");
+        assertThat(names("2 bhk sakt", null)).isEmpty();
+    }
+
     @ParameterizedTest
     @ValueSource(strings = { "2 bhk", "2 bhk in", "2 bhk for sale", "2 bhk in k", "koramangala atlantis" })
     void anEndingThatNamesNoPlaceOffersNothing(String typed) {
@@ -204,6 +245,27 @@ class PlaceSuggesterTest {
                 assertThat(place.listings()).isNull();
             });
         }
+    }
+
+    @Test
+    void aFailedCountKeepsTheSuggestions() {
+        ElasticsearchOperations up = mock(ElasticsearchOperations.class);
+        var option = new CompletionSuggestion.Entry.Option<PropertyDocument>("Koramangala 2 BHK", null, 1.0, false,
+                Map.of(), null, null, null);
+        var completions = new CompletionSuggestion<>("listing-suggest", 8,
+                List.of(new CompletionSuggestion.Entry<>("koram", 0, 5, List.of(option))));
+        SearchHits<PropertyDocument> hits = mock();
+        when(hits.getSuggest()).thenReturn(new Suggest(List.of(completions), false));
+        when(up.search(any(Query.class), eq(PropertyDocument.class))).thenReturn(hits);
+        SuggestCityScope scope = mock(SuggestCityScope.class);
+        when(scope.placeCounts()).thenThrow(new IllegalStateException("down"));
+
+        SuggestionResponse response = new PropertyDiscoveryService(up, null, scope, places, suggester)
+                .suggest("koram", "bengaluru");
+
+        assertThat(response.suggestions()).extracting(SuggestionResponse.Suggestion::text)
+                .containsExactly("Koramangala 2 BHK");
+        assertThat(response.places()).singleElement().extracting(Place::listings).isNull();
     }
 
     private List<String> names(String typed, String citySlug) {
