@@ -24,11 +24,14 @@ public class RecipientContacts {
     /** Applies the change unless a newer version is already stored. */
     public void apply(UserChanged user, long version) {
         jdbc.sql("""
-                INSERT INTO recipient_contacts (user_id, email, phone, full_name, enabled, version, updated_at)
-                VALUES (:userId, :email, :phone, :fullName, :enabled, :version, now())
+                INSERT INTO recipient_contacts (user_id, email, phone, full_name, enabled, deleted, version, updated_at)
+                VALUES (:userId, :email, :phone, :fullName, :enabled, :deleted, :version, now())
                 ON CONFLICT (user_id) DO UPDATE SET
                     email = EXCLUDED.email, phone = EXCLUDED.phone, full_name = EXCLUDED.full_name,
-                    enabled = EXCLUDED.enabled, version = EXCLUDED.version, updated_at = now()
+                    enabled = EXCLUDED.enabled,
+                    -- Deleting an account is final.
+                    deleted = recipient_contacts.deleted OR EXCLUDED.deleted,
+                    version = EXCLUDED.version, updated_at = now()
                 -- <= rather than <: producers without a version send 0 every
                 -- time, and then the latest delivery should win.
                 WHERE recipient_contacts.version <= EXCLUDED.version
@@ -38,6 +41,7 @@ public class RecipientContacts {
                 .param("phone", user.phone())
                 .param("fullName", user.fullName())
                 .param("enabled", user.enabled())
+                .param("deleted", user.deleted())
                 .param("version", version)
                 .update();
     }

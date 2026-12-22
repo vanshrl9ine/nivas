@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.nivas.notification.NotificationChannel;
+import com.nivas.notification.delivery.DeletedRecipients;
 import com.nivas.notification.template.NotificationCategory;
 
 /**
@@ -38,10 +39,12 @@ public class NotificationPreferences {
 
     private final JdbcClient jdbc;
     private final Clock clock;
+    private final DeletedRecipients deletedRecipients;
 
-    public NotificationPreferences(JdbcClient jdbc, Clock clock) {
+    public NotificationPreferences(JdbcClient jdbc, Clock clock, DeletedRecipients deletedRecipients) {
         this.jdbc = jdbc;
         this.clock = clock;
+        this.deletedRecipients = deletedRecipients;
     }
 
     static CategoryPreference defaults(NotificationCategory category) {
@@ -65,10 +68,14 @@ public class NotificationPreferences {
     /**
      * Applies the choosable rows of {@code changes}; locked and unknown keys are
      * ignored, and a field left out keeps its current value. Turning WhatsApp on
-     * records when (the consent, BE3-20).
+     * records when (the consent, BE3-20). Nothing is stored for a deleted
+     * account, whose old emails still carry unsubscribe links.
      */
     @Transactional
     public void update(UUID userId, List<CategoryPreference> changes) {
+        if (deletedRecipients.contains(userId)) {
+            return;
+        }
         Map<NotificationCategory, CategoryPreference> current = stored(userId);
         for (CategoryPreference change : changes) {
             NotificationCategory category = choosable(change.key());

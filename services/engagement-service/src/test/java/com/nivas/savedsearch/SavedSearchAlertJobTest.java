@@ -30,6 +30,7 @@ import com.nivas.savedsearch.domain.SavedSearch;
 import com.nivas.searchclient.SearchClient;
 import com.nivas.searchclient.SearchDtos.PropertySummary;
 import com.nivas.searchclient.SearchDtos.SearchResponse;
+import com.nivas.users.DeletedUsers;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -51,7 +52,7 @@ class SavedSearchAlertJobTest {
     @BeforeEach
     void setUp() {
         SavedSearchService service = new SavedSearchService(repository, search, JsonMapper.builder().build(),
-                mock(PlatformTransactionManager.class));
+                mock(DeletedUsers.class), mock(PlatformTransactionManager.class));
         job = new SavedSearchAlertJob(repository, service, search, notifier, quota,
                 mock(PlatformTransactionManager.class), Clock.fixed(NOW, ZoneOffset.UTC));
 

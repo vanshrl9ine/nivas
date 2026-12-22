@@ -31,6 +31,7 @@ import com.nivas.listingref.ListingReplica;
 import com.nivas.shortlist.domain.Shortlist;
 import com.nivas.shortlist.dto.ShortlistDtos.ComparisonResponse;
 import com.nivas.shortlist.dto.ShortlistDtos.ComparisonRow;
+import com.nivas.users.DeletedUsers;
 
 /** Comparison and saving, rendered from the replica rather than the search index. */
 class ShortlistServiceTest {
@@ -52,7 +53,8 @@ class ShortlistServiceTest {
     @BeforeEach
     void setUp() {
         ListingReplica replica = new ListingReplica(refs, Clock.systemUTC());
-        service = new ShortlistService(shortlists, replica, listingClient, mock(PlatformTransactionManager.class));
+        service = new ShortlistService(shortlists, replica, listingClient, mock(DeletedUsers.class),
+                mock(PlatformTransactionManager.class));
 
         when(refs.findByIdIn(any())).thenReturn(List.of(
                 ref(listing(a)),

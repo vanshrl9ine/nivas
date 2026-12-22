@@ -69,6 +69,19 @@ public class PriceDropAlerts {
         return alerted;
     }
 
+    /** For a deleted account, once it is in {@code deleted_users}: an alert under way finishes first, a later one stops. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void forget(UUID user) {
+        lock(user);
+        jdbc.sql("DELETE FROM shortlist_price_alerts WHERE user_id = :u").param("u", user).update();
+    }
+
+    /** One person's count at a time, across listings arriving on other partitions. */
+    private void lock(UUID user) {
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtext(:key))").param("key", "price-drop:" + user)
+                .query(Object.class).single();
+    }
+
     static boolean isDrop(BigDecimal before, BigDecimal after) {
         if (before == null || after == null || before.signum() <= 0 || after.signum() <= 0
                 || after.compareTo(before) >= 0) {
@@ -78,9 +91,7 @@ public class PriceDropAlerts {
     }
 
     private boolean alert(UUID user, ListingRef listing, BigDecimal before, BigDecimal after) {
-        // One person's count at a time, across listings arriving on other partitions.
-        jdbc.sql("SELECT pg_advisory_xact_lock(hashtext(:key))").param("key", "price-drop:" + user)
-                .query(Object.class).single();
+        lock(user);
         long today = jdbc.sql("""
                 SELECT count(*) FROM shortlist_price_alerts
                 WHERE user_id = :u AND sent_at > now() - interval '24 hours'""")
@@ -90,7 +101,8 @@ public class PriceDropAlerts {
         }
         int recorded = jdbc.sql("""
                 INSERT INTO shortlist_price_alerts (user_id, listing_id, listing_version, old_price, new_price)
-                VALUES (:u, :l, :v, :old, :new)
+                SELECT :u, :l, :v, :old, :new
+                WHERE NOT EXISTS (SELECT 1 FROM deleted_users WHERE user_id = :u)
                 ON CONFLICT DO NOTHING""")
                 .param("u", user).param("l", listing.getId()).param("v", listing.getVersion())
                 .param("old", before).param("new", after).update();

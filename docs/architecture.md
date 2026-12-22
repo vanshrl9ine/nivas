@@ -121,7 +121,7 @@ per-aggregate order; consumers ignore unknown fields (`EventCodec`,
 | --- | --- | --- | --- | --- |
 | `nivas.listing.v1` | listing id | `listing.changed` (`ListingSnapshot`, the public projection: a PRIVATE address has no street line and 2-dp coordinates) | listing | search, lead, engagement, monetization, analytics |
 | `nivas.listing-views.v1` | listing id | `listing.viewed` | listing | search (trending), analytics, engagement (recently viewed) |
-| `nivas.user.v1` | user id | `user.registered`, `user.updated` (`UserChanged`, including `enabled` and `emailVerified`) | identity | listing, lead, engagement, notification |
+| `nivas.user.v1` | user id | `user.registered`, `user.updated` (`UserChanged`, including `enabled` and `emailVerified`; `deleted` once the owner deleted the account, on which engagement deletes the saved data and notification the messages and preferences, while an admin deactivation is `enabled=false` only and deletes nothing) | identity | listing, lead, engagement, notification |
 | `nivas.lead.v1` | lead id | `lead.created`, `lead.updated` (`LeadEvent`, with `source` ENQUIRY or CONTACT_REVEAL, `phoneVerified`, `promotionToken`) | lead | analytics |
 | `nivas.billing.v1` | user id | `billing.order-paid`, `billing.entitlement-changed` | monetization | listing (quota) |
 | `nivas.notification.v1` | recipient id | `notification.requested` (commands: template id, channel, params, dedupe key) | identity, listing, lead, engagement, monetization, analytics | notification |
@@ -145,8 +145,8 @@ migrations.
 | analytics | V1 schema · V2 lead versions · V3 promotion counts (`promotion_seen`, `placement_daily`) · V4 listing status days · V5 weekly digest |
 | lead | V1 schema · V2 scoped idempotency keys · V3 user contacts · V4 contact reveals · V5 lead source and attribution · V6 enquiry notes · V7 listing ref for display · V8 retention indexes |
 | identity | V1 schema · V2 password reset · V3 admin audit · V4 account deletion · V5 email verification and profile |
-| notification | V1 schema · V2 SMS provider status · V3 DEAD deliveries · V4 notification preferences · V5 WhatsApp channel · V6 delivery retention index |
-| engagement | V1 schema · V1_1 rename NONE frequencies · V2 alert frequency and channels · V3 alert sponsor exposures · V4 alert lease · V5 listing slug · V6 shortlist price alerts |
+| notification | V1 schema · V2 SMS provider status · V3 DEAD deliveries · V4 notification preferences · V5 WhatsApp channel · V6 delivery retention index · V7 deleted recipients |
+| engagement | V1 schema · V1_1 rename NONE frequencies · V2 alert frequency and channels · V3 alert sponsor exposures · V4 alert lease · V5 listing slug · V6 shortlist price alerts · V7 deleted users |
 
 search, otp and the gateway have no database. The search index is rebuilt from
 listing (`docs/runbooks/search-reindex.md`); round-1 data needs the one-off

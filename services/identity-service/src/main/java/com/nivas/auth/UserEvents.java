@@ -38,7 +38,8 @@ public class UserEvents {
      * contact details scrubbed: no email, no phone, nothing verified. Replicas
      * overwrite what they held, so no other service keeps a way to reach
      * someone who can no longer use Nivas. A deleted account's name is already
-     * {@link User#DELETED_NAME}.
+     * {@link User#DELETED_NAME}, and {@code deleted} tells the other services to
+     * delete what they hold for that person; a deactivated one keeps its data.
      */
     static UserChanged payload(User user) {
         boolean scrub = !user.isEnabled();
@@ -46,6 +47,7 @@ public class UserEvents {
         return new UserChanged(user.getId(), scrub ? null : user.getEmail(), user.getFullName(),
                 scrub ? null : user.getPhone(), !scrub && user.isPhoneVerified(), user.getRole(), user.isEnabled(),
                 !scrub && user.isEmailVerified(), scrub ? null : user.getAgencyName(),
-                scrub ? null : user.getAgentReraNumber(), scrub ? null : user.getAgentReraState());
+                scrub ? null : user.getAgentReraNumber(), scrub ? null : user.getAgentReraState(),
+                user.isDeleted());
     }
 }

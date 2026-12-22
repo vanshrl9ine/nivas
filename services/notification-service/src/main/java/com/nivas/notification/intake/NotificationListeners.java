@@ -19,6 +19,7 @@ import com.nivas.contracts.events.UserChanged;
 import com.nivas.messaging.EventCodec;
 import com.nivas.messaging.InboxGuard;
 import com.nivas.notification.NotificationChannel;
+import com.nivas.notification.delivery.DeletedRecipients;
 import com.nivas.notification.delivery.DeliveryDispatcher;
 import com.nivas.notification.delivery.DeliveryLog;
 import com.nivas.notification.delivery.RecipientContacts;
@@ -42,7 +43,7 @@ import com.nivas.notification.whatsapp.WhatsAppSender;
  * are expected to send {@code lead.new} and {@code billing.receipt} commands.
  *
  * <p>It does consume {@code nivas.user.v1}, only to keep contact details for
- * recipients addressed by id.
+ * recipients addressed by id, and to delete a deleted account's messages.
  */
 @Component
 public class NotificationListeners {
@@ -56,10 +57,12 @@ public class NotificationListeners {
     private final RecipientContacts contacts;
     private final NotificationPreferences preferences;
     private final WhatsAppSender whatsApp;
+    private final DeletedRecipients deletedRecipients;
 
     public NotificationListeners(EventCodec codec, InboxGuard inbox, DeliveryLog deliveries,
             DeliveryDispatcher dispatcher, RecipientContacts contacts, NotificationPreferences preferences,
-            WhatsAppSender whatsApp) {
+            WhatsAppSender whatsApp, DeletedRecipients deletedRecipients) {
+        this.deletedRecipients = deletedRecipients;
         this.preferences = preferences;
         this.whatsApp = whatsApp;
         this.codec = codec;
@@ -85,6 +88,12 @@ public class NotificationListeners {
             // Nothing to deliver to and nothing a retry could change; dead-lettering
             // would only park it. Logged so the producer's bug is visible.
             log.warn("Dropped notification {} ({}): no recipient, address or channel", event.eventId(),
+                    request.template());
+            return;
+        }
+
+        if (request.recipientId() != null && deletedRecipients.contains(request.recipientId())) {
+            log.debug("Dropped notification {} ({}): the recipient deleted their account", event.eventId(),
                     request.template());
             return;
         }
@@ -132,6 +141,10 @@ public class NotificationListeners {
         if (!inbox.firstDelivery(event.eventId(), "recipient-contacts")) {
             return;
         }
-        contacts.apply(codec.payload(event, UserChanged.class), event.aggregateVersion());
+        UserChanged user = codec.payload(event, UserChanged.class);
+        contacts.apply(user, event.aggregateVersion());
+        if (user.deleted()) {
+            deletedRecipients.erase(user.userId());
+        }
     }
 }

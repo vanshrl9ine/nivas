@@ -293,6 +293,7 @@ class EventCodecTest {
             assertThat(u.agencyName()).isNull();
             assertThat(u.agentReraNumber()).isNull();
             assertThat(u.agentReraState()).isNull();
+            assertThat(u.deleted()).isFalse();
         }
 
         @Test
@@ -326,7 +327,7 @@ class EventCodecTest {
         @SuppressWarnings("deprecation")
         void roundTripAndLegacy() {
             UserChanged original = new UserChanged(UUID.randomUUID(), "a@example.test", "A B", null, false,
-                    Role.AGENT, true, true, "Agency", "RERA-1", "Maharashtra");
+                    Role.AGENT, false, true, "Agency", "RERA-1", "Maharashtra", true);
             EventEnvelope written = codec.envelope(EventTypes.USER_UPDATED, original.userId().toString(), 0,
                     original);
             assertThat(codec.payload(codec.read(codec.write(written)), UserChanged.class)).isEqualTo(original);
@@ -335,6 +336,7 @@ class EventCodecTest {
                     Role.OWNER, true);
             assertThat(legacy.emailVerified()).isFalse();
             assertThat(legacy.agencyName()).isNull();
+            assertThat(legacy.deleted()).isFalse();
         }
     }
 

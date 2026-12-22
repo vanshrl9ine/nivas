@@ -1075,7 +1075,7 @@ class AuthFlowIT {
                   AND status = 'PUBLISHED' AND (payload -> 'payload' ->> 'enabled')::boolean = false""",
                 String.class, userId)).singleElement().satisfies(payload -> assertThat(payload)
                         .doesNotContainIgnoringCase(email).doesNotContain(digits)
-                        .contains("\"email\": null", "\"phone\": null")));
+                        .contains("\"email\": null", "\"phone\": null", "\"deleted\": true")));
 
         // The address and number are free again: a new account, not the old one.
         JsonNode again = register(email, PASSWORD, null).getBody();
@@ -1109,6 +1109,11 @@ class AuthFlowIT {
         JsonNode seller = register(uniqueEmail(), PASSWORD, "OWNER").getBody();
         String sellerId = seller.get("user").get("id").asString();
         long before = userEvents(sellerId);
+        JsonNode leaver = register(uniqueEmail(), PASSWORD, null).getBody();
+        String leaverId = leaver.get("user").get("id").asString();
+        assertThat(deleteMe(leaver.get("accessToken").asString(), Map.of("confirm", "DELETE",
+                "currentPassword", PASSWORD)).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        long leaverBefore = userEvents(leaverId);
 
         String service = token("client_credentials", "lead-service", "dev-lead-secret", null).getBody()
                 .get("access_token").asString();
@@ -1121,6 +1126,10 @@ class AuthFlowIT {
                 SELECT payload -> 'payload' ->> 'email' FROM outbox_events
                 WHERE aggregate_id = ? AND event_type = 'user.updated' ORDER BY id DESC LIMIT 1""",
                 String.class, sellerId)).isNotNull();
+        // Accounts deleted before the event said so are cleaned up elsewhere by this.
+        assertThat(userEvents(leaverId)).isEqualTo(leaverBefore + 1);
+        assertThat(latestUserChanged(leaverId).get("deleted").asBoolean()).isTrue();
+        assertThat(latestUserChanged(sellerId).get("deleted").asBoolean()).isFalse();
 
         ResponseEntity<JsonNode> byAdmin = http.post().uri("/api/v1/admin/users/republish")
                 .header("Authorization", "Bearer " + admin).retrieve().toEntity(JsonNode.class);
@@ -1227,7 +1236,7 @@ class AuthFlowIT {
                 SELECT payload::text FROM outbox_events WHERE aggregate_id = ? AND event_type = 'user.updated'
                   AND status = 'PUBLISHED' AND (payload -> 'payload' ->> 'enabled')::boolean = false""",
                 String.class, sellerId)).singleElement().satisfies(payload -> assertThat(payload)
-                        .doesNotContainIgnoringCase(email).contains("\"role\": \"AGENT\"")));
+                        .doesNotContainIgnoringCase(email).contains("\"role\": \"AGENT\"", "\"deleted\": false")));
     }
 
     @Test

@@ -88,7 +88,9 @@ public class AlertSponsor {
 
     /** Records that the seeker was shown it; inside the alert's transaction, so a rolled-back alert counts nothing. */
     public void recordExposure(UUID userId, Sponsor sponsor) {
-        jdbc.sql("INSERT INTO alert_sponsor_exposures (user_id, listing_id, exposed_at) VALUES (:u, :l, :at)")
+        jdbc.sql("""
+                INSERT INTO alert_sponsor_exposures (user_id, listing_id, exposed_at)
+                SELECT :u, :l, CAST(:at AS timestamptz) WHERE NOT EXISTS (SELECT 1 FROM deleted_users WHERE user_id = :u)""")
                 .param("u", userId).param("l", sponsor.listingId())
                 .param("at", java.sql.Timestamp.from(clock.instant()))
                 .update();

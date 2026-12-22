@@ -26,6 +26,7 @@ import com.nivas.shortlist.domain.Shortlist;
 import com.nivas.shortlist.dto.ShortlistDtos.ComparisonResponse;
 import com.nivas.shortlist.dto.ShortlistDtos.ComparisonRow;
 import com.nivas.shortlist.dto.ShortlistDtos.SavedListing;
+import com.nivas.users.DeletedUsers;
 
 /**
  * A buyer's own list, and the comparison built from it.
@@ -42,13 +43,15 @@ public class ShortlistService {
     private final ShortlistRepository repository;
     private final ListingReplica replica;
     private final ListingClient listingClient;
+    private final DeletedUsers deletedUsers;
     private final TransactionTemplate tx;
 
     public ShortlistService(ShortlistRepository repository, ListingReplica replica, ListingClient listingClient,
-            PlatformTransactionManager transactionManager) {
+            DeletedUsers deletedUsers, PlatformTransactionManager transactionManager) {
         this.repository = repository;
         this.replica = replica;
         this.listingClient = listingClient;
+        this.deletedUsers = deletedUsers;
         this.tx = new TransactionTemplate(transactionManager);
     }
 
@@ -87,6 +90,7 @@ public class ShortlistService {
     }
 
     private void upsert(UUID userId, UUID propertyId, String note) {
+        deletedUsers.refuse(userId);
         repository.findByUserIdAndPropertyId(userId, propertyId)
                 .ifPresentOrElse(
                         existing -> {

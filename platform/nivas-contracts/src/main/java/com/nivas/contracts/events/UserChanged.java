@@ -23,6 +23,10 @@ import com.nivas.contracts.identity.Role;
  * @param agentReraNumber an agent's own RERA registration number; never put in
  *                        structured data
  * @param agentReraState  the state that issued {@code agentReraNumber}
+ * @param deleted         true once the owner has deleted the account, which is
+ *                        final: services delete what they hold for the person.
+ *                        An admin deactivation is {@code enabled=false} only and
+ *                        deletes nothing. False when the producer predates the field
  */
 public record UserChanged(
         UUID userId,
@@ -35,7 +39,25 @@ public record UserChanged(
         boolean emailVerified,
         String agencyName,
         String agentReraNumber,
-        String agentReraState) {
+        String agentReraState,
+        boolean deleted) {
+
+    /** An account that has not been deleted; also the shape before {@code deleted} was added. */
+    public UserChanged(
+            UUID userId,
+            String email,
+            String fullName,
+            String phone,
+            boolean phoneVerified,
+            Role role,
+            boolean enabled,
+            boolean emailVerified,
+            String agencyName,
+            String agentReraNumber,
+            String agentReraState) {
+        this(userId, email, fullName, phone, phoneVerified, role, enabled, emailVerified, agencyName,
+                agentReraNumber, agentReraState, false);
+    }
 
     /**
      * The pre-round-2 shape, kept so producers and tests written before the new
