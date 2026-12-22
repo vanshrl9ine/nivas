@@ -85,7 +85,7 @@ caller degrades as listed.
 
 | Caller → callee | Call | Used for | When the callee fails |
 | --- | --- | --- | --- |
-| search → listing | `GET /internal/places` | Cities, localities, aliases for search and SEO buckets (BE2-02) | Cached copy, stale on error |
+| search → listing | `GET /internal/places` | Cities, localities, aliases for search, type-ahead places and SEO buckets (BE2-02) | Cached copy, stale on error |
 | search → listing | `GET /internal/localities` | Locality directory | Cached copy |
 | search → listing | `GET /internal/listings/snapshots` | Index rebuild, paged | Rebuild fails; the live alias is untouched |
 | search → monetization | `GET /internal/placements/live?surface&scope` | Promoted serving and home pages | 300 ms timeout and circuit breaker; slots empty |

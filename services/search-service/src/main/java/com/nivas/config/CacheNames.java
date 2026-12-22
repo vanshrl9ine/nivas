@@ -12,6 +12,9 @@ public final class CacheNames {
     /** Reference data derived from the index (e.g. the suggest city scope). */
     public static final String LOCALITIES = "localities";
 
+    /** Live homes per city and locality, shown beside type-ahead places. */
+    public static final String PLACE_COUNTS = "place-counts";
+
     private CacheNames() {
     }
 }

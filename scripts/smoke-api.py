@@ -261,6 +261,17 @@ def _(ctx, a):
     a.that(dig(r2.json, "city", "slug") == "bengaluru", f"resolve gave {r2.short()}")
 
 
+@check("smoke.search.suggest", "GET /search/suggest: 'bangalore' offers the city Bengaluru among at most 6 places")
+def _(ctx, a):
+    r = ctx.get("/search/suggest", {"q": "bangalore"})
+    a.status(r, 200)
+    a.that(isinstance(dig(r.json, "suggestions"), list), "no suggestions list")
+    places = dig(r.json, "places") or []
+    a.that(0 < len(places) <= 6, f"{len(places)} places")
+    a.that(any(dig(p, "type") == "CITY" and dig(p, "citySlug") == "bengaluru" for p in places),
+           f"no Bengaluru in {places}")
+
+
 # ---------------------------------------------------------------------------------------------- home, status
 @check("smoke.home.city", "GET /home/mumbai is 200 with sections")
 def _(ctx, a):

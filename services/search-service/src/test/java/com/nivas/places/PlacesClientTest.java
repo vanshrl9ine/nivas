@@ -184,6 +184,19 @@ class PlacesClientTest {
         assertThat(places.cached()).isEmpty();
     }
 
+    @Test
+    void aFailedFirstLoadIsRetriedAndAFreshCopyIsNotFetchedAgain() {
+        directoryStatus.set(503);
+        places.warmUp();
+        assertThat(places.cached()).isEmpty();
+
+        directoryStatus.set(200);
+        places.warmUp();
+        assertThat(places.cached()).isPresent();
+        places.warmUp();
+        assertThat(directoryCalls).as("a fresh copy is not fetched again").hasValue(2);
+    }
+
     private static void respond(HttpExchange exchange, int status, String body) throws IOException {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().add("Content-Type", "application/json");

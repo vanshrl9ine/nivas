@@ -73,6 +73,7 @@ nivas:
     ttls:
       search-results: 60s
       localities: 6h
+      place-counts: 10m
   rate-limit:
     # Sliding-window limits, enforced in Redis so they hold across instances.
     search:
