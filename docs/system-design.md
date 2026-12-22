@@ -433,6 +433,7 @@ stateDiagram-v2
     PENDING --> PENDING: send failed, attempts++
     PENDING --> FAILED: attempts reached 5
     PUBLISHED --> [*]: deleted after 7 days
+    FAILED --> [*]: deleted after 24 months
 ```
 
 ### Delivery guarantee: at-least-once, not exactly-once

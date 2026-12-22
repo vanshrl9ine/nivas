@@ -17,7 +17,8 @@ import com.nivas.shortlist.RecentlyViewedService;
  *
  * <p>No inbox: deleting again changes nothing. The Redis trail is cleared after
  * the deletion has committed (see {@code ListingViewListener}); if that fails,
- * the record is retried from the start.
+ * the record is retried from the start. One that still fails is parked on the
+ * DLT, and a user republish repairs it (docs/runbooks/launch-backfill.md).
  */
 @Component
 public class DeletedUserListener {

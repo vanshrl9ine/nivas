@@ -11,7 +11,7 @@ import com.nivas.common.exception.ApiException;
  * reports that hid it) and it fails a publish check (B1-W3-1, DEC-99 a) or its
  * seller's plan is full (B1-W2-9) or account is disabled: 409
  * {@code publish_check_failed}, with the checks in {@code errors}. Nothing
- * changes; the listing stays held or taken down until its seller fixes it.
+ * changes; the listing stays held or taken down.
  */
 public class RestoreBlocked extends ApiException {
 
@@ -19,6 +19,6 @@ public class RestoreBlocked extends ApiException {
 
     public RestoreBlocked(List<FieldError> errors) {
         super(HttpStatus.CONFLICT, CODE,
-                "This listing fails a publish check and stays off the site until its seller fixes it", errors);
+                "This listing can't go live yet, so it stays off the site", errors);
     }
 }
