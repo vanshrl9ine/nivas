@@ -79,7 +79,8 @@ nivas:
       property-public: 10m
       localities: 6h
   # Calls to other services: search-service's price stats for the publish
-  # checks (BE1-18), and identity's phone verification for a reporter whose
+  # checks (BE1-18), monetization-service's word on a plan that looks full
+  # (W3-QA1-BE1-3), and identity's phone verification for a reporter whose
   # replica row says unverified (W3-QA1-BE1-1, DEC-108 b). The client is the
   # identity-registered listing-service.
   client:
@@ -89,6 +90,7 @@ nivas:
   services:
     search: ${NIVAS_SEARCH_URL:http://localhost:8083}
     identity: ${NIVAS_IDENTITY_URL:http://localhost:8081}
+    monetization: ${NIVAS_MONETIZATION_URL:http://localhost:8086}
   listing:
     active-period: 60d
     refresh-cooldown: 24h
@@ -97,6 +99,8 @@ nivas:
     # project RERA id (F-30). Legal confirms the list; empty means none.
     rera-required-states: ${NIVAS_RERA_REQUIRED_STATES:}
     identity-check-timeout: PT0.5S
+    # Before refusing a publish because the plan is full, monetization-service is asked for the plan as it is now.
+    entitlement-check-timeout: PT0.5S
     # The price outlier check gives search-service this long, then skips (§3.12).
     price-stats-timeout: PT0.3S
   analytics:

@@ -112,6 +112,9 @@ public interface PropertyRepository extends JpaRepository<Property, UUID> {
     /** Drives the plan quota: what is live now, not what was ever created. */
     long countByOwnerIdAndStatus(UUID ownerId, PropertyStatus status);
 
+    /** Live listings that reports have hidden for now (DEC-15). */
+    long countByOwnerIdAndStatusAndHeldForReviewAtIsNotNull(UUID ownerId, PropertyStatus status);
+
     /** Same reasoning as {@link #findByIdWithDetail}: to-one only, collections batched. */
     @EntityGraph(attributePaths = { "locality" })
     List<Property> findByIdIn(List<UUID> ids);

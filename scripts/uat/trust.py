@@ -531,18 +531,14 @@ def _(ctx, a):
     copy = draft(ctx, owner, "dup-copy", price=40500)
     r = publish(ctx, owner, copy)
     a.that(r.status == 400 and "duplicate_own_listing" in r.text, f"same-seller copy at 40,500: HTTP {r.status}")
-    if dig(ctx.get("/media/config").json, "enabled") is False:
-        # DEC-99 (d): only uploaded photos are hashed (dHash); a pasted link is never compared, so the copy
-        # needs uploads (MinIO) on the stack. W3-QA1-BE1-2 asks whether a reused pasted link should flag too.
-        a.note("reused-photo part NOTRUN: uploads are off on this stack (GET /media/config enabled=false)")
-    else:
-        other = seller(ctx, "dup-other")
-        photo = listing_body(ctx, "dup-original")["images"]
-        reused = live_listing(ctx, other, "dup-photo", images=photo, price=52000, bedrooms=3)
-        flagged = items_of(ctx.get("/admin/moderation/queue", query={"type": "AUTO_FLAGGED", "size": 100},
-                                   auth="admin").json)
-        a.that(any(dig(f, "listing", "id") == reused for f in flagged), "a reused photo is not in AUTO_FLAGGED")
-        a.that(ctx.get(f"/properties/{reused}").status == 200, "the reused-photo listing is not live")
+    # A pasted link is compared as a link, an upload by its picture (DEC-99 d, W3-QA1-BE1-2).
+    other = seller(ctx, "dup-other")
+    photo = listing_body(ctx, "dup-original")["images"]
+    reused = live_listing(ctx, other, "dup-photo", images=photo, price=52000, bedrooms=3)
+    flagged = items_of(ctx.get("/admin/moderation/queue", query={"type": "AUTO_FLAGGED", "size": 100},
+                               auth="admin").json)
+    a.that(any(dig(f, "listing", "id") == reused for f in flagged), "a reused photo is not in AUTO_FLAGGED")
+    a.that(ctx.get(f"/properties/{reused}").status == 200, "the reused-photo listing is not live")
     comparables = [c for c in ("C1", "C2", "C3", "C4", "C5") if dig(ctx.fixtures, "fixtures", c, "id")]
     if len(comparables) < 5:
         a.note("outlier part NOTRUN: needs the C1-C5 fixtures (seed-demo.py --placement-fixtures)")

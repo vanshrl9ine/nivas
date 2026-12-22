@@ -168,6 +168,8 @@ both, so services cannot drift apart.
   quota reaches `listing-service` through an event, usually within a second.
   The checkout success page shows the entitlement from `monetization-service`
   itself, so the seller does not see the lag.
+  `listing-service` asks `monetization-service` before it refuses a publish as
+  over the limit, so a seller who publishes within that second is not refused.
 - **Ten deployables instead of one.** Local development needs
   `docker compose up`, and the integration tests need Docker.
 - **Joins across domains are gone.** Seller analytics used to join listings,

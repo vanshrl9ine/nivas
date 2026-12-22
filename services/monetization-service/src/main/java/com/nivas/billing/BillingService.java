@@ -121,6 +121,20 @@ public class BillingService {
     }
 
     /**
+     * What the user may do right now, as the latest {@code entitlement-changed}
+     * event says it or will once it is delivered. Changes nothing: a lapsed plan
+     * reads as the free tier here and is retired by the expiry job.
+     */
+    @Transactional(readOnly = true)
+    public EntitlementChanged currentEntitlement(UUID userId) {
+        Instant now = clock.instant();
+        return subscriptionRepository.findByUserIdAndStatus(userId, SubscriptionStatus.ACTIVE)
+                .filter(subscription -> subscription.isActiveAt(now))
+                .map(BillingService::entitlement)
+                .orElseGet(() -> freeTier(userId));
+    }
+
+    /**
      * How many more listings this user may publish.
      *
      * <p>Counts what is live rather than what was ever created: archiving a
@@ -292,9 +306,13 @@ public class BillingService {
     }
 
     private void publish(Subscription subscription) {
+        record(entitlement(subscription));
+    }
+
+    private static EntitlementChanged entitlement(Subscription subscription) {
         SalesPackage salesPackage = subscription.getSalesPackage();
-        record(new EntitlementChanged(subscription.getUserId(), salesPackage.getCode(),
-                subscription.listingQuota(), salesPackage.isAutoVerify(), subscription.getExpiresAt()));
+        return new EntitlementChanged(subscription.getUserId(), salesPackage.getCode(),
+                subscription.listingQuota(), salesPackage.isAutoVerify(), subscription.getExpiresAt());
     }
 
     /**
@@ -304,10 +322,13 @@ public class BillingService {
      * lapse in any way a consumer needs to act on.
      */
     private void publishFreeTier(UUID userId) {
+        record(freeTier(userId));
+    }
+
+    private EntitlementChanged freeTier(UUID userId) {
         SalesPackage free = requirePackage(FREE_PACKAGE_CODE);
         Integer quota = free.getListingQuota();
-        record(new EntitlementChanged(userId, free.getCode(), quota == null ? 0 : quota,
-                free.isAutoVerify(), null));
+        return new EntitlementChanged(userId, free.getCode(), quota == null ? 0 : quota, free.isAutoVerify(), null);
     }
 
     private void record(EntitlementChanged change) {

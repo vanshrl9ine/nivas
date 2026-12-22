@@ -334,6 +334,97 @@ class ModerationFlowIT {
         assertThat(status(listing.id())).isEqualTo("ACTIVE");
     }
 
+    /** B1-W2-9: a home that was sold before the takedown comes back as sold, not into search. */
+    @Test
+    void aSoldListingIsRestoredAsSold() {
+        Listing listing = live(user(Role.OWNER, true));
+        assertThat(call(HttpMethod.PATCH, "/api/v1/properties/" + listing.id() + "/status",
+                Map.of("status", "SOLD", "reason", "SOLD_ON_NIVAS"), listing.owner().token()).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        Map<String, Object> before = jdbc.queryForMap(
+                "SELECT status, closed_at, closed_reason FROM properties WHERE id = ?", listing.id());
+        takeDown(listing.id());
+        takeDown(listing.id()); // a second takedown must not overwrite what the first one recorded
+
+        ResponseEntity<JsonNode> restored = call(HttpMethod.POST, "/api/v1/admin/listings/" + listing.id()
+                + "/restore", null, admin);
+        assertThat(restored.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(restored.getBody().get("status").asString()).isEqualTo("SOLD");
+        assertThat(jdbc.queryForMap("SELECT status, closed_at, closed_reason FROM properties WHERE id = ?",
+                listing.id())).isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM properties WHERE id = ? AND takedown_reason IS NULL "
+                + "AND taken_down_from IS NULL AND taken_down_closed_reason IS NULL", Long.class, listing.id()))
+                .isEqualTo(1);
+        assertThat(latest(listing.id(), EventTypes.LISTING_CHANGED).get("status").asString()).isEqualTo("SOLD");
+        assertThat(http.get().uri("/api/v1/seo/listings/{ref}", listing.ref()).retrieve().toBodilessEntity()
+                .getStatusCode()).isEqualTo(HttpStatus.GONE);
+    }
+
+    /** B1-W2-9: on the free plan, a listing published after the takedown has taken its place. */
+    @Test
+    void aRestoreThatWouldExceedThePlanIsRefusedUntilThereIsRoom() {
+        User seller = user(Role.OWNER, true);
+        Listing first = live(seller);
+        takeDown(first.id());
+        Map<String, Object> other = new HashMap<>(listingBody());
+        other.put("price", 90000); // not a twin of the first
+        Listing second = live(seller, other);
+
+        ResponseEntity<JsonNode> refused = call(HttpMethod.POST, "/api/v1/admin/listings/" + first.id()
+                + "/restore", null, admin);
+        assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(refused.getBody().get("code").asString()).isEqualTo("publish_check_failed");
+        assertThat(refused.getBody().get("errors").get(0).get("code").asString()).isEqualTo("plan_limit_reached");
+        assertThat(status(first.id())).isEqualTo("ARCHIVED");
+
+        assertThat(call(HttpMethod.PATCH, "/api/v1/properties/" + second.id() + "/status",
+                Map.of("status", "ARCHIVED"), seller.token()).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(call(HttpMethod.POST, "/api/v1/admin/listings/" + first.id() + "/restore", null, admin)
+                .getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(status(first.id())).isEqualTo("ACTIVE");
+    }
+
+    /**
+     * B1-W2-9: a listing hidden by reports keeps its place in the plan, so
+     * dismissing the reports can always put it back. If its seller withdraws it
+     * meanwhile, dismissing them does not publish it again.
+     */
+    @Test
+    void aHiddenListingKeepsItsPlaceAndStaysWithdrawnIfItsSellerWithdrewIt() {
+        User seller = user(Role.OWNER, true);
+        Listing hidden = live(seller);
+        for (int i = 0; i < 3; i++) {
+            report(hidden.id(), user(Role.SEEKER, true), "WRONG_PRICE");
+        }
+        assertThat(status(hidden.id())).isEqualTo("PENDING_REVIEW");
+        Map<String, Object> other = new HashMap<>(listingBody());
+        other.put("price", 90000);
+        UUID second = UUID.fromString(call(HttpMethod.POST, "/api/v1/properties", other, seller.token())
+                .getBody().get("id").asString());
+        assertThat(call(HttpMethod.PATCH, "/api/v1/properties/" + second + "/status",
+                Map.of("status", "PENDING_REVIEW"), seller.token()).getStatusCode()).isEqualTo(HttpStatus.OK);
+        ResponseEntity<JsonNode> full = call(HttpMethod.PATCH, "/api/v1/properties/" + second + "/status",
+                Map.of("status", "ACTIVE"), seller.token());
+        assertThat(full.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(full.getBody().get("code").asString()).isEqualTo("plan_limit_reached");
+
+        assertThat(call(HttpMethod.PATCH, "/api/v1/properties/" + hidden.id() + "/status",
+                Map.of("status", "ARCHIVED"), seller.token()).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(call(HttpMethod.POST, "/api/v1/admin/listings/" + hidden.id() + "/reports/dismiss", Map.of(),
+                admin).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+        assertThat(status(hidden.id())).isEqualTo("ARCHIVED");
+        assertThat(jdbc.queryForObject("SELECT held_for_review_at IS NULL AND closed_at IS NOT NULL FROM properties "
+                + "WHERE id = ?", Boolean.class, hidden.id())).isTrue();
+        assertThat(call(HttpMethod.PATCH, "/api/v1/properties/" + second + "/status", Map.of("status", "ACTIVE"),
+                seller.token()).getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    private void takeDown(UUID listing) {
+        assertThat(call(HttpMethod.POST, "/api/v1/admin/listings/" + listing + "/takedown",
+                Map.of("reasonCode", "OTHER", "note", "Checking an appeal"), admin).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+    }
+
     @Test
     void aNewSellersFirstListingGoesLiveAndIntoTheNewSellersQueue() {
         User seller = user(Role.OWNER, false);
@@ -470,8 +561,12 @@ class ModerationFlowIT {
     }
 
     Listing live(User owner) {
+        return live(owner, listingBody());
+    }
+
+    Listing live(User owner, Map<String, Object> body) {
         JsonNode created = http.post().uri("/api/v1/properties").header("Authorization", owner.token())
-                .body(listingBody()).retrieve().body(JsonNode.class);
+                .body(body).retrieve().body(JsonNode.class);
         UUID id = UUID.fromString(created.get("id").asString());
         for (String status : List.of("PENDING_REVIEW", "ACTIVE")) {
             var response = http.patch().uri("/api/v1/properties/{id}/status", id)
@@ -526,7 +621,8 @@ class ModerationFlowIT {
                 Map.entry("price", 40000), Map.entry("bedrooms", 2), Map.entry("bathrooms", 2),
                 Map.entry("carpetAreaSqft", 900), Map.entry("city", "Bengaluru"), Map.entry("state", "Karnataka"),
                 Map.entry("latitude", 12.97), Map.entry("longitude", 77.59),
-                Map.entry("images", List.of(Map.of("url", "https://cdn.test/1.jpg")))));
+                // Each listing its own photo: the same link on two sellers' listings is a flagged copy.
+                Map.entry("images", List.of(Map.of("url", "https://cdn.test/" + UUID.randomUUID() + ".jpg")))));
     }
 
     void replicate(String topic, String type, UUID aggregate, Object payload) {

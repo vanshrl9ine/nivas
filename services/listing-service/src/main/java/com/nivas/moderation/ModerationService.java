@@ -137,7 +137,7 @@ public class ModerationService {
         flags.resolve(listingId, now);
         audit.record(listingId, adminId, ModerationAudit.Action.RESTORE, null, null, now);
         tellReporters(listing, reporters, "NO_ACTION", "No action", now);
-        log.info("Listing {} restored", listingId);
+        log.info("Listing {} restored to {}", listingId, listing.getStatus());
         return new AdminListing(listingId, listing.getStatus().name());
     }
 
@@ -161,7 +161,8 @@ public class ModerationService {
             params.put("outcomeText", "No action");
             notify(listing, listing.getOwnerId(), TEMPLATE_OUTCOME, "outcome:" + listing.getOwnerId() + ":"
                     + now.toEpochMilli(), params);
-            log.info("Listing {} is live again: its reports were dismissed", listingId);
+            log.info("Listing {} is released from its hold ({}): its reports were dismissed", listingId,
+                    listing.getStatus());
         }
         tellReporters(listing, reporters, "NO_ACTION", "No action", now);
     }

@@ -13,12 +13,16 @@ import com.nivas.catalog.PropertyRepository;
 import com.nivas.contracts.listing.PropertyStatus;
 
 /**
- * The publish gate, decided entirely from local data.
+ * The publish gate, decided from local data.
  *
  * <p>Limits come from the entitlement replica, usage from this service's own
  * listings. Counting what is live rather than what was ever created means
  * archiving a listing genuinely frees a slot: the free tier is "one at a time",
- * not "one, ever".
+ * not "one, ever". A listing hidden by reports still counts (B1-W2-9): it goes
+ * back live if the reports are dismissed, and must have a place to go back to.
+ *
+ * <p>The replica trails a purchase by about a second, so a refusal is first
+ * checked with monetization-service (W3-QA1-BE1-3).
  */
 @Component
 public class ListingQuota {
@@ -32,13 +36,15 @@ public class ListingQuota {
     private final PropertyRepository properties;
     private final JdbcTemplate jdbc;
     private final Clock clock;
+    private final EntitlementClient billing;
 
     public ListingQuota(SellerEntitlementRepository entitlements, PropertyRepository properties, JdbcTemplate jdbc,
-            Clock clock) {
+            Clock clock, EntitlementClient billing) {
         this.entitlements = entitlements;
         this.properties = properties;
         this.jdbc = jdbc;
         this.clock = clock;
+        this.billing = billing;
     }
 
     @Transactional(readOnly = true)
@@ -48,7 +54,13 @@ public class ListingQuota {
                 .orElse(null);
         String plan = entitlement == null ? FREE_PACKAGE : entitlement.getPackageCode();
         int allowed = entitlement == null ? FREE_LISTING_LIMIT : entitlement.getListingLimit();
-        long used = properties.countByOwnerIdAndStatus(sellerId, PropertyStatus.ACTIVE);
+        long used = properties.countByOwnerIdAndStatus(sellerId, PropertyStatus.ACTIVE)
+                + properties.countByOwnerIdAndStatusAndHeldForReviewAtIsNotNull(sellerId,
+                        PropertyStatus.PENDING_REVIEW);
+        return quota(plan, allowed, used);
+    }
+
+    private static Quota quota(String plan, int allowed, long used) {
         return new Quota(plan, allowed, used, Math.max(0, allowed - used));
     }
 
@@ -71,7 +83,13 @@ public class ListingQuota {
         if (quota.remaining() > 0) {
             return quota;
         }
-        throw new PlanLimitReached(quota.plan(), quota.allowed(), quota.used());
+        // Used for this decision only. Writing it to the replica would race the event that is about to do so.
+        Quota latest = billing.current(sellerId)
+                .map(e -> quota(e.packageCode(), e.listingLimit(), quota.used())).orElse(quota);
+        if (latest.remaining() > 0) {
+            return latest;
+        }
+        throw new PlanLimitReached(latest.plan(), latest.allowed(), latest.used());
     }
 
     /** One advisory-lock key per seller. A collision only serialises two sellers' publishes. */
