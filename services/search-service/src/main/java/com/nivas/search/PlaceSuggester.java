@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.stream.Stream;
 
 import org.springframework.stereotype.Component;
@@ -28,7 +29,9 @@ import com.nivas.search.dto.SearchDtos.SuggestionResponse.PlaceType;
  *
  * <p>People type "2 bhk in kora", not "kora". When the whole text names no
  * place, leading words are dropped one at a time until what is left does, so
- * the longest ending that names a place wins.
+ * the longest ending that names a place wins. Such an ending must be the start
+ * of a name: the directory does not know every locality, and "layout", left of
+ * "btm layout", is not HSR Layout.
  *
  * <p>A locality may be followed by its city, whole or half typed: "sector 62,
  * noida", "koramangala ban".
@@ -47,7 +50,14 @@ class PlaceSuggester {
     /** Higher than {@link #MIN_TYPO}: in "2 bhk for sale", "sale" is one edit from Saket. */
     private static final int MIN_ENDING_TYPO = 6;
 
-    /** After one of these comes a place, so a short typo is worth forgiving. */
+    /** Shorter city names are too close to other words, as "noda" is to "node". */
+    private static final int MIN_CITY_TYPO = 5;
+
+    /**
+     * After one of these comes a place, so a typo from {@link #MIN_TYPO} letters
+     * is forgiven when it is in a whole name: "sakt" is Saket, but "mall" is not
+     * the start of Malad.
+     */
     private static final Set<String> BEFORE_A_PLACE = Set.of("in", "near", "at", "around");
 
     /** Best first. */
@@ -82,13 +92,14 @@ class PlaceSuggester {
             return List.of();
         }
         List<Entry> entries = entries();
-        List<Match> matches = match(entries, text, MIN_TYPO, counts);
+        List<Match> matches = match(entries, text, PlaceSuggester::rank, counts);
         while (matches.isEmpty() && text.indexOf('-') > 0) {
             String dropped = text.substring(0, text.indexOf('-'));
             text = text.substring(text.indexOf('-') + 1);
             if (text.length() >= MIN_ENDING) {
+                boolean placeFollows = BEFORE_A_PLACE.contains(dropped);
                 matches = match(entries, text,
-                        BEFORE_A_PLACE.contains(dropped) ? MIN_TYPO : MIN_ENDING_TYPO, counts);
+                        (key, ending) -> rankFromStart(key, ending, MIN_ENDING_TYPO, placeFollows), counts);
             }
         }
         return matches.stream()
@@ -102,13 +113,18 @@ class PlaceSuggester {
                 .toList();
     }
 
-    private static List<Match> match(List<Entry> entries, String text, int minTypo, PlaceCounts counts) {
+    private static List<Match> match(List<Entry> entries, String text, BiFunction<String, String, Rank> ranking,
+            PlaceCounts counts) {
         List<Match> matches = new ArrayList<>();
+        Map<City, List<String>> beforeCity = new HashMap<>();
         for (Entry entry : entries) {
-            Stream.concat(
-                    entry.keys().stream().map(key -> rank(key, text, text.length() >= minTypo)),
-                    Stream.of(rankBeforeCity(entry, text)))
-                    .filter(Objects::nonNull)
+            Stream<Rank> ranks = entry.keys().stream().map(key -> ranking.apply(key, text));
+            if (entry.type() == PlaceType.LOCALITY) {
+                ranks = Stream.concat(ranks, beforeCity
+                        .computeIfAbsent(entry.city(), city -> beforeCity(text, entry.cityKeys())).stream()
+                        .map(name -> rankFinished(entry.keys().getFirst(), name)));
+            }
+            ranks.filter(Objects::nonNull)
                     .min(Comparator.naturalOrder())
                     .ifPresent(rank -> matches.add(new Match(rank, toPlace(entry, counts))));
         }
@@ -126,42 +142,69 @@ class PlaceSuggester {
                 entry.localitySlug(), entry.localityUrlSlug(), listings);
     }
 
-    /** How the text before the locality's city, whole or half typed, matches the locality; null when it does not. */
-    private static Rank rankBeforeCity(Entry entry, String text) {
-        Rank best = null;
+    /** What is left of {@code text} before each ending that is this city, whole or half typed. */
+    private static List<String> beforeCity(String text, List<String> cityKeys) {
+        List<String> names = new ArrayList<>();
         // From MIN_ENDING, so that the "in" of "in bengaluru" is not the start of Indiranagar.
-        for (int dash = text.indexOf('-', MIN_ENDING); dash > 0 && best == null; dash = text.indexOf('-', dash + 1)) {
+        for (int dash = text.indexOf('-', MIN_ENDING); dash > 0; dash = text.indexOf('-', dash + 1)) {
             String city = text.substring(dash + 1);
-            if (entry.cityKeys().stream().anyMatch(key -> key.startsWith(city))) {
-                String name = text.substring(0, dash);
-                best = rank(entry.keys().getFirst(), name, name.length() >= MIN_ENDING_TYPO);
+            if (cityKeys.stream().anyMatch(key -> key.startsWith(city)
+                    || city.length() >= MIN_CITY_TYPO && startsWithOneTypo(key, city))) {
+                names.add(text.substring(0, dash));
             }
+        }
+        return names;
+    }
+
+    /** How {@code name}, finished because its city is typed after it, matches the start of {@code key}. */
+    private static Rank rankFinished(String key, String name) {
+        // "sector 6" is not Sector 62 any more.
+        boolean numberGoesOn = key.startsWith(name) && key.length() > name.length()
+                && Character.isDigit(key.charAt(name.length()));
+        return numberGoesOn ? null : rankFromStart(key, name, MIN_ENDING_TYPO, true);
+    }
+
+    /** How {@code text} matches the start of {@code key} or of a word in it; null when it does not. */
+    private static Rank rank(String key, String text) {
+        Rank best = rankFromStart(key, text, MIN_TYPO, false);
+        if (best == Rank.EXACT || best == Rank.PREFIX) {
+            return best;
+        }
+        for (int dash = key.indexOf('-'); dash > 0; dash = key.indexOf('-', dash + 1)) {
+            Rank word = rankFromStart(key.substring(dash + 1), text, MIN_TYPO, false);
+            if (word == Rank.EXACT || word == Rank.PREFIX) {
+                return Rank.WORD_START;
+            }
+            best = best == null ? word : best;
         }
         return best;
     }
 
-    /** How {@code text} matches the start of {@code key} or of a word in it; null when it does not. */
-    private static Rank rank(String key, String text, boolean allowTypo) {
+    /**
+     * @param minTypo       length from which one typo is forgiven
+     * @param wholeNameTypo whether one is forgiven from {@link #MIN_TYPO} already when the rest is the whole name
+     */
+    private static Rank rankFromStart(String key, String text, int minTypo, boolean wholeNameTypo) {
         if (key.equals(text)) {
             return Rank.EXACT;
         }
         if (key.startsWith(text)) {
             return Rank.PREFIX;
         }
-        if (key.contains("-" + text)) {
-            return Rank.WORD_START;
-        }
-        if (!allowTypo) {
-            return null;
-        }
-        String rest = key;
-        while (!startsWithOneTypo(rest, text)) {
-            if (rest.indexOf('-') < 0) {
-                return null;
-            }
-            rest = rest.substring(rest.indexOf('-') + 1);
-        }
-        return Rank.TYPO;
+        boolean typo = text.length() >= minTypo && startsWithOneTypo(key, text)
+                || wholeNameTypo && text.length() >= MIN_TYPO && isOneTypoFrom(key, text);
+        return typo && sameNumbers(key, text) ? Rank.TYPO : null;
+    }
+
+    /** Sector 63 is not a typo of Sector 62. */
+    private static boolean sameNumbers(String key, String text) {
+        String typed = text.replaceAll("\\D+", " ").trim();
+        return typed.isEmpty() || typed.equals(key.replaceAll("\\D+", " ").trim());
+    }
+
+    /** Whether one typo is all that separates the two, rather than {@code text} from a start of {@code name}. */
+    private static boolean isOneTypoFrom(String name, String text) {
+        return startsWithOneTypo(name, text) && startsWithOneTypo(text, name);
     }
 
     /** Whether one wrong, missing, extra or swapped letter turns {@code text} into a prefix of {@code name}. */
@@ -169,6 +212,9 @@ class PlaceSuggester {
         int i = 0;
         while (i < name.length() && i < text.length() && name.charAt(i) == text.charAt(i)) {
             i++;
+        }
+        if (i == text.length()) {
+            return true;
         }
         if (i == name.length()) {
             return text.length() == i + 1;

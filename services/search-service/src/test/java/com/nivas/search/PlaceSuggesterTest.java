@@ -53,6 +53,7 @@ class PlaceSuggesterTest {
                         new City("navi-mumbai", "Navi Mumbai", "Maharashtra", true),
                         new City("pune", "Pune", "Maharashtra", true),
                         new City("delhi", "Delhi", "Delhi", true),
+                        new City("noida", "Noida", "Uttar Pradesh", true),
                         new City("shimla", "Shimla", "Himachal Pradesh", false)),
                 List.of(locality("bengaluru", "koramangala", "Koramangala"),
                         locality("bengaluru", "hsr-layout", "HSR Layout"),
@@ -63,6 +64,10 @@ class PlaceSuggesterTest {
                         locality("pune", "koregaon-park", "Koregaon Park"),
                         locality("pune", "cafe-road", "Café Road"),
                         locality("delhi", "saket", "Saket"),
+                        locality("noida", "sector-62", "Sector 62"),
+                        locality("mumbai", "malad-west", "Malad West"),
+                        locality("mumbai", "lower-parel", "Lower Parel"),
+                        locality("pune", "baner", "Baner"),
                         locality("shimla", "mall-road", "Mall Road"),
                         locality("gone", "lost-road", "Lost Road")),
                 List.of(new Alias("bangalore", "bengaluru"), new Alias("blr", "bengaluru"),
@@ -120,7 +125,7 @@ class PlaceSuggesterTest {
     @Test
     void moreLiveHomesFirstThenName() {
         assertThat(names("kor", null)).containsExactly("Koregaon Park", "Koramangala");
-        assertThat(names("west", null)).containsExactly("Andheri West", "Bandra West");
+        assertThat(names("west", null)).containsExactly("Andheri West", "Bandra West", "Malad West");
         assertThat(suggester.suggest("kor", null, null)).extracting(Place::name)
                 .containsExactly("Koramangala", "Koregaon Park");
     }
@@ -166,6 +171,12 @@ class PlaceSuggesterTest {
             "hsr bangalore | HSR Layout",
             "saket delhi | Saket",
             "saket new del | Saket",
+            "koramangala banglore | Koramangala",
+            "saket dehli | Saket",
+            "sakt delhi | Saket",
+            "sector 62, noida | Sector 62",
+            "sectr 62 noida | Sector 62",
+            "sector noida | Sector 62",
             "andheri west mumbai | Andheri West",
             "2 bhk in koramangala bengaluru | Koramangala",
     })
@@ -180,10 +191,36 @@ class PlaceSuggesterTest {
             "flats bengaluru, Bengaluru",
             "flat for sale delhi, Delhi",
             "saket pune, Pune",
+            "btm layout bangalore, Bengaluru",
+            "kalyani park pune, Pune",
+            "sector 63 noida, Noida",
+            "sector 6 noida, Noida",
+            "sector 162 noida, Noida",
             "new delhi, Delhi",
     })
     void otherWordsBeforeACity(String typed, String expected) {
         assertThat(names(typed, null)).containsExactly(expected);
+    }
+
+    @Test
+    void theLastWordOfAnUnknownLocalityIsNotAnotherOne() {
+        assertThat(names("borivali west mumbai", null)).containsExactly("Mumbai");
+        assertThat(names("btm layout", null)).isEmpty();
+        assertThat(names("2 bhk near park", null)).isEmpty();
+    }
+
+    @Test
+    void anotherNumberIsNotATypo() {
+        assertThat(names("sector 6", null)).containsExactly("Sector 62");
+        assertThat(names("sectro 62", null)).containsExactly("Sector 62");
+        assertThat(names("sector 63", null)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "2 bhk near bank", "2 bhk near mall", "2 bhk near lake",
+            "flat at sale", "2 bhk in land", "2 bhk in best", "near tower" })
+    void aLandmarkIsNotATypoOfAPlace(String typed) {
+        assertThat(names(typed, null)).isEmpty();
     }
 
     @Test
@@ -203,7 +240,7 @@ class PlaceSuggesterTest {
     void onlyActiveCitiesAndTheirLocalities() {
         assertThat(names("shimla", null)).isEmpty();
         assertThat(names("simla", null)).isEmpty();
-        assertThat(names("mall", null)).isEmpty();
+        assertThat(names("mall road", null)).isEmpty();
         assertThat(names("lost", null)).isEmpty();
     }
 

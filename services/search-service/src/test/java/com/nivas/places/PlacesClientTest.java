@@ -185,7 +185,7 @@ class PlacesClientTest {
     }
 
     @Test
-    void theDirectoryLoadsByItselfOnceListingServiceIsUp() {
+    void aFailedFirstLoadIsRetriedAndAFreshCopyIsNotFetchedAgain() {
         directoryStatus.set(503);
         places.warmUp();
         assertThat(places.cached()).isEmpty();
