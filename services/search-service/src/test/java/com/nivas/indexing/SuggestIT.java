@@ -17,6 +17,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.cache.CacheManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.web.client.RestClient;
 
@@ -65,6 +66,9 @@ class SuggestIT {
     @Autowired
     CacheManager caches;
 
+    @Autowired
+    ScheduledTaskHolder scheduled;
+
     private RestClient http;
     private String tag;
     private String cityName;
@@ -99,6 +103,13 @@ class SuggestIT {
     void clearCaches() {
         caches.getCache(CacheNames.LOCALITIES).clear();
         caches.getCache(CacheNames.PLACE_COUNTS).clear();
+    }
+
+    /** Typing never loads the directory, so a start before listing-service must be made good without it. */
+    @Test
+    void theDirectoryIsReloadedInTheBackground() {
+        assertThat(scheduled.getScheduledTasks())
+                .anySatisfy(task -> assertThat(task.toString()).endsWith("PlacesClient.warmUp"));
     }
 
     @Test
